@@ -4869,6 +4869,12 @@ describe("TableMetadata", () => {
               target: "Swatch",
               foreignKey: "sampleOfId",
               uniDirectional: true
+            },
+            featuredPoster: {
+              type: "HasOne",
+              propertyName: "featuredPoster",
+              target: "Poster",
+              foreignKey: "placementId"
             }
           }
         },
@@ -4905,6 +4911,19 @@ describe("TableMetadata", () => {
               target: "Swatch",
               foreignKey: "sampleOfId",
               uniDirectional: true
+            },
+            decals: {
+              type: "HasMany",
+              propertyName: "decals",
+              target: "Decal",
+              foreignKey: "appliedToId",
+              uniDirectional: true
+            },
+            posters: {
+              type: "HasMany",
+              propertyName: "posters",
+              target: "Poster",
+              foreignKey: "placementId"
             }
           }
         },
@@ -5004,6 +5023,46 @@ describe("TableMetadata", () => {
             Body: stringAttribute("body", "Body")
           },
           relationships: {}
+        },
+        Decal: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            appliedToId: foreignKeyTo(
+              "appliedToId",
+              "AppliedToId",
+              "appliedToType"
+            ),
+            appliedToType: typeFieldOf(
+              "appliedToType",
+              "AppliedToType",
+              "appliedToId"
+            ),
+            pattern: stringAttribute("pattern", "Pattern")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            AppliedToId: foreignKeyTo(
+              "appliedToId",
+              "AppliedToId",
+              "appliedToType"
+            ),
+            AppliedToType: typeFieldOf(
+              "appliedToType",
+              "AppliedToType",
+              "appliedToId"
+            ),
+            Pattern: stringAttribute("pattern", "Pattern")
+          },
+          relationships: {
+            // Only Product keeps its decals
+            appliedToId: {
+              type: "OwnedBy",
+              propertyName: "appliedToId",
+              targets: ["Product"],
+              foreignKey: "appliedToId"
+            }
+          }
         },
         Thumbnail: {
           tableClassName: "GalleryTable",

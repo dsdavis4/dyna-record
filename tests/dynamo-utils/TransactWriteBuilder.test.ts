@@ -585,6 +585,57 @@ describe("TransactWriteBuilder", () => {
       ]);
     });
 
+    it("merges a library pin with no value as the attribute's absence, binding no value", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(
+        {
+          TableName: tableName,
+          Key: orderKey,
+          UpdateExpression: "SET #Status = :Status",
+          ConditionExpression: "attribute_exists(PK)",
+          ExpressionAttributeNames: { "#Status": "Status" },
+          ExpressionAttributeValues: { ":Status": "cancelled" }
+        },
+        orderNotFound
+      );
+      builder.addPin(
+        {
+          TableName: tableName,
+          Key: orderKey,
+          missingRowMessage: orderNotFound
+        },
+        { attribute: "CustomerId", failureMessage: orderMoved }
+      );
+
+      await builder.executeTransaction();
+
+      expect(mockedTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: orderKey,
+                  UpdateExpression: "SET #Status = :Status",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (attribute_not_exists(#CustomerId))",
+                  ExpressionAttributeNames: {
+                    "#Status": "Status",
+                    "#CustomerId": "CustomerId"
+                  },
+                  ExpressionAttributeValues: { ":Status": "cancelled" },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
     it("throws rather than rebind a queued value placeholder to a different value", () => {
       expect.assertions(1);
 
@@ -831,6 +882,30 @@ describe("TransactWriteBuilder", () => {
       queueOrderUpdate(builder);
       builder.addPin(orderRow, customerPin);
       builder.addGuard(orderRow, selfGuard);
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ ...orderKey, Status: "pending", CustomerId: "c2" })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new ConditionalCheckFailedError(`ConditionalCheckFailed: ${orderMoved}`)
+      ]);
+      expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+    });
+
+    it("reports a failed absence pin as a concurrent change when the attribute was set", async () => {
+      expect.assertions(2);
+
+      const builder = newBuilder();
+      queueOrderUpdate(builder);
+      builder.addPin(orderRow, {
+        attribute: "CustomerId",
+        failureMessage: orderMoved
+      });
       cancelWith([
         {
           Code: "ConditionalCheckFailed",

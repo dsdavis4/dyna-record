@@ -338,7 +338,19 @@ class EntityMetadata {
     if (!(foreignKey in this.attributes)) return undefined;
     const { typeField } = this.attributes[foreignKey];
     if (typeField === undefined) return undefined;
-    return (row as Record<string, unknown>)[typeField];
+    return this.attributeValue(row, typeField);
+  }
+
+  /**
+   * Returns the value a row holds for an attribute, by attribute name.
+   *
+   * @param row - The row's attributes, keyed by attribute name.
+   * @param attribute - The attribute's name.
+   */
+  public attributeValue(row: object, attribute: string): unknown {
+    // Rows reach here as entity-shaped objects whose keys are only known by
+    // name at run time; this is the one place they are read by that name
+    return (row as Record<string, unknown>)[attribute];
   }
 
   /**
@@ -350,13 +362,13 @@ class EntityMetadata {
    * @throws {ValidationError} When a polymorphic foreign key and its type field are not written together.
    */
   public assertPolymorphicPairs(attributes: object): void {
-    const values = attributes as Record<string, unknown>;
-
     for (const { name, typeField } of this.polymorphicForeignKeyAttributes) {
-      const hasKey = name in values && values[name] !== undefined;
-      const hasType = typeField in values && values[typeField] !== undefined;
-      const keySet = hasKey && values[name] !== null;
-      const typeSet = hasType && values[typeField] !== null;
+      const key = this.attributeValue(attributes, name);
+      const type = this.attributeValue(attributes, typeField);
+      const hasKey = key !== undefined;
+      const hasType = type !== undefined;
+      const keySet = hasKey && key !== null;
+      const typeSet = hasType && type !== null;
 
       if (hasKey !== hasType || keySet !== typeSet) {
         const entityName = this.EntityClass.name;

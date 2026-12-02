@@ -1219,6 +1219,9 @@ class Showroom extends GalleryTable {
 
   @HasMany(() => Swatch, { foreignKey: "sampleOfId", uniDirectional: true })
   public readonly swatches: Swatch[];
+
+  @HasOne(() => Poster, { foreignKey: "placementId" })
+  public readonly featuredPoster?: Poster;
 }
 
 @Entity
@@ -1233,6 +1236,12 @@ class Product extends GalleryTable {
 
   @HasMany(() => Swatch, { foreignKey: "sampleOfId", uniDirectional: true })
   public readonly swatches: Swatch[];
+
+  @HasMany(() => Decal, { foreignKey: "appliedToId", uniDirectional: true })
+  public readonly decals: Decal[];
+
+  @HasMany(() => Poster, { foreignKey: "placementId" })
+  public readonly posters: Poster[];
 }
 
 @Entity
@@ -1316,6 +1325,25 @@ class Annotation extends GalleryTable {
 
   @StringAttribute({ alias: "Body" })
   public readonly body: string;
+}
+
+// A Decal is applied to a Product or a Showroom through a foreign key alone;
+// only Product keeps its decals, so a Showroom-typed Decal has no link
+@Entity
+class Decal extends GalleryTable {
+  declare readonly type: "Decal";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "AppliedToId",
+    discriminator: "appliedToType",
+    discriminatorAlias: "AppliedToType"
+  })
+  public readonly appliedToId: ForeignKey<Product | Showroom>;
+
+  declare readonly appliedToType: EntityType<Product | Showroom, "appliedToId">;
+
+  @StringAttribute({ alias: "Pattern" })
+  public readonly pattern: string;
 }
 
 // A Thumbnail takes its owner's id as its own, through @IdAttribute on the
@@ -1406,5 +1434,6 @@ export {
   Poster,
   Swatch,
   Annotation,
+  Decal,
   Thumbnail
 };

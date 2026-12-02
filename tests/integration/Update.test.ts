@@ -49,7 +49,11 @@ import {
   mockEmbeddingProviderCalls,
   mockArticleEmbeddingProviderCalls,
   Photo,
-  Poster
+  Poster,
+  Product,
+  Showroom,
+  Decal,
+  Annotation
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -86,6 +90,7 @@ import {
   type PartitionKey,
   type SortKey,
   type ForeignKey,
+  type EntityType,
   type Searchable as SearchableText
 } from "../../src/types.js";
 import {
@@ -11096,6 +11101,1117 @@ describe("Update", () => {
           });
           dbOperationAssertions();
         });
+      });
+    });
+  });
+
+  describe("polymorphic foreign keys", () => {
+    const at = "2024-01-01T00:00:00.000Z";
+    const photoItem = (ownerId: string, ownerType: string) => ({
+      PK: "Photo#1",
+      SK: "Photo",
+      id: "1",
+      type: "Photo",
+      OwnerId: ownerId,
+      OwnerType: ownerType,
+      Url: "a.png",
+      createdAt: at,
+      updatedAt: at
+    });
+    const showroomItem = (id: string) => ({
+      PK: `Showroom#${id}`,
+      SK: "Showroom",
+      id,
+      type: "Showroom",
+      Name: "N",
+      createdAt: at,
+      updatedAt: at
+    });
+    const productItem = (id: string) => ({
+      PK: `Product#${id}`,
+      SK: "Product",
+      id,
+      type: "Product",
+      Title: "T",
+      createdAt: at,
+      updatedAt: at
+    });
+    const posterItem = (placement: Record<string, string>) => ({
+      PK: "Poster#1",
+      SK: "Poster",
+      id: "1",
+      type: "Poster",
+      Caption: "c",
+      ...placement,
+      createdAt: at,
+      updatedAt: at
+    });
+    const decalItem = (appliedToId: string, appliedToType: string) => ({
+      PK: "Decal#1",
+      SK: "Decal",
+      id: "1",
+      type: "Decal",
+      AppliedToId: appliedToId,
+      AppliedToType: appliedToType,
+      Pattern: "p",
+      createdAt: at,
+      updatedAt: at
+    });
+
+    beforeEach(() => {
+      vi.setSystemTime(new Date("2023-10-16T03:31:35.918Z"));
+    });
+
+    afterEach(() => {
+      mockSend.mockReset();
+    });
+
+    it("updates an attribute on the child and its copy in the parent's partition, pinning the stored pair", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("s1", "Showroom")] });
+      await Photo.update("1", { url: "b.png" });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeValues: {
+                    ":Url": "b.png",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_OwnerId": "s1",
+                    ":wc2_OwnerType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#Url": "Url",
+                    "#updatedAt": "updatedAt",
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType"
+                  },
+                  UpdateExpression: "SET #Url = :Url, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Photo" },
+                  ConditionExpression: "attribute_exists(PK)",
+                  ExpressionAttributeValues: {
+                    ":Url": "b.png",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  ExpressionAttributeNames: {
+                    "#Url": "Url",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression: "SET #Url = :Url, #updatedAt = :updatedAt"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("changes to another parent of the same type in place", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("s1", "Showroom")] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: showroomItem("s2") }]
+      });
+      await Photo.update("1", { ownerId: "s2", ownerType: "Showroom" });
+
+      // The copy of the parent in the child's partition is replaced in place,
+      // never deleted and put again in one transaction
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s2", SK: "Showroom" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeValues: {
+                    ":OwnerId": "s2",
+                    ":OwnerType": "Showroom",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_OwnerId": "s1",
+                    ":wc2_OwnerType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #OwnerId = :OwnerId, #OwnerType = :OwnerType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Photo" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s2", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Photo",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Showroom#s2",
+                    SK: "Photo",
+                    OwnerId: "s2",
+                    OwnerType: "Showroom",
+                    Url: "a.png"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "s2",
+                    type: "Showroom",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Photo#1",
+                    SK: "Showroom",
+                    Name: "N"
+                  },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("moves to a parent of another type, removing the old links and adding the new ones", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("s1", "Showroom")] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: productItem("p1") }]
+      });
+      await Photo.update("1", { ownerId: "p1", ownerType: "Product" });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeValues: {
+                    ":OwnerId": "p1",
+                    ":OwnerType": "Product",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_OwnerId": "s1",
+                    ":wc2_OwnerType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #OwnerId = :OwnerId, #OwnerType = :OwnerType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Showroom" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Photo" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Photo",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Product#p1",
+                    SK: "Photo#1",
+                    OwnerId: "p1",
+                    OwnerType: "Product",
+                    Url: "a.png"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "p1",
+                    type: "Product",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Photo#1",
+                    SK: "Product",
+                    Title: "T"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("treats a change of type alone, with the same id, as a move", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("x", "Showroom")] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: productItem("x") }]
+      });
+      await Photo.update("1", { ownerId: "x", ownerType: "Product" });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#x", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeValues: {
+                    ":OwnerId": "x",
+                    ":OwnerType": "Product",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_OwnerId": "x",
+                    ":wc2_OwnerType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #OwnerId = :OwnerId, #OwnerType = :OwnerType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Showroom" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#x", SK: "Photo" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#x", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Photo",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Product#x",
+                    SK: "Photo#1",
+                    OwnerId: "x",
+                    OwnerType: "Product",
+                    Url: "a.png"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "x",
+                    type: "Product",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Photo#1",
+                    SK: "Product",
+                    Title: "T"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("moves from a HasMany parent to a HasOne parent, whose link refuses a second child", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("p1", "Product")] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: showroomItem("s1") }]
+      });
+      await Photo.update("1", { ownerId: "s1", ownerType: "Showroom" });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeValues: {
+                    ":OwnerId": "s1",
+                    ":OwnerType": "Showroom",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_OwnerId": "p1",
+                    ":wc2_OwnerType": "Product"
+                  },
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #OwnerId = :OwnerId, #OwnerType = :OwnerType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Product" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Photo#1" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Photo",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Showroom#s1",
+                    SK: "Photo",
+                    OwnerId: "s1",
+                    OwnerType: "Showroom",
+                    Url: "a.png"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "s1",
+                    type: "Showroom",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Photo#1",
+                    SK: "Showroom",
+                    Name: "N"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("clears a nullable pair, removing the parent's copy and link", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({
+        Items: [posterItem({ PlacementId: "s1", PlacementType: "Showroom" })]
+      });
+      await Poster.update("1", { placementId: null, placementType: null });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#1", SK: "Poster" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#PlacementId = :wc1_PlacementId) AND (#PlacementType = :wc2_PlacementType)",
+                  ExpressionAttributeValues: {
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_PlacementId": "s1",
+                    ":wc2_PlacementType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#updatedAt": "updatedAt",
+                    "#PlacementId": "PlacementId",
+                    "#PlacementType": "PlacementType"
+                  },
+                  UpdateExpression:
+                    "SET #updatedAt = :updatedAt REMOVE #PlacementId, #PlacementType",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#1", SK: "Showroom" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Poster" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("sets a pair on a child that had none, pinning both as absent", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [posterItem({})] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: productItem("p1") }]
+      });
+      await Poster.update("1", { placementId: "p1", placementType: "Product" });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#1", SK: "Poster" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType))",
+                  ExpressionAttributeValues: {
+                    ":PlacementId": "p1",
+                    ":PlacementType": "Product",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  ExpressionAttributeNames: {
+                    "#PlacementId": "PlacementId",
+                    "#PlacementType": "PlacementType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #PlacementId = :PlacementId, #PlacementType = :PlacementType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Poster",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Product#p1",
+                    SK: "Poster#1",
+                    PlacementId: "p1",
+                    PlacementType: "Product",
+                    Caption: "c"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "p1",
+                    type: "Product",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Poster#1",
+                    SK: "Product",
+                    Title: "T"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("moves a foreign-key-only child from an uncovered type to a covered one", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [decalItem("s1", "Showroom")] });
+      await Decal.update("1", { appliedToId: "p1", appliedToType: "Product" });
+
+      // Showroom keeps no decals, so there is no old link to remove
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Decal#1", SK: "Decal" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType)",
+                  ExpressionAttributeValues: {
+                    ":AppliedToId": "p1",
+                    ":AppliedToType": "Product",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_AppliedToId": "s1",
+                    ":wc2_AppliedToType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#AppliedToId": "AppliedToId",
+                    "#AppliedToType": "AppliedToType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #AppliedToId = :AppliedToId, #AppliedToType = :AppliedToType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Decal",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Product#p1",
+                    SK: "Decal#1",
+                    AppliedToId: "p1",
+                    AppliedToType: "Product",
+                    Pattern: "p"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("moves a foreign-key-only child from a covered type to an uncovered one", async () => {
+      expect.assertions(3);
+      mockQuery.mockResolvedValueOnce({ Items: [decalItem("p1", "Product")] });
+      await Decal.update("1", { appliedToId: "s1", appliedToType: "Showroom" });
+
+      // The uncovered parent's existence is checked; Product's link is removed
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Decal#1", SK: "Decal" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType)",
+                  ExpressionAttributeValues: {
+                    ":AppliedToId": "s1",
+                    ":AppliedToType": "Showroom",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_AppliedToId": "p1",
+                    ":wc2_AppliedToType": "Product"
+                  },
+                  ExpressionAttributeNames: {
+                    "#AppliedToId": "AppliedToId",
+                    "#AppliedToType": "AppliedToType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #AppliedToId = :AppliedToId, #AppliedToType = :AppliedToType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Decal#1" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("checks a new parent for a child with no relationships, without reading it first", async () => {
+      expect.assertions(3);
+
+      await Annotation.update("1", {
+        subjectId: "s1",
+        subjectType: "Showroom"
+      });
+
+      // Nothing is copied or linked, so nothing is read or pinned
+      expect(mockSend.mock.calls).toEqual([[{ name: "TransactWriteCommand" }]]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Annotation#1", SK: "Annotation" },
+                  ConditionExpression: "attribute_exists(PK)",
+                  ExpressionAttributeValues: {
+                    ":SubjectId": "s1",
+                    ":SubjectType": "Showroom",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  ExpressionAttributeNames: {
+                    "#SubjectId": "SubjectId",
+                    "#SubjectType": "SubjectType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #SubjectId = :SubjectId, #SubjectType = :SubjectType, #updatedAt = :updatedAt"
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("updates through the instance method exactly as the static one", async () => {
+      expect.assertions(1);
+
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("s1", "Showroom")] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: productItem("p1") }]
+      });
+
+      const photo = createInstance(Photo, {
+        pk: "Photo#1" as PartitionKey,
+        sk: "Photo" as SortKey,
+        id: "1",
+        type: "Photo",
+        ownerId: "s1" as ForeignKey<Product | Showroom>,
+        ownerType: "Showroom" as EntityType<Product | Showroom, "ownerId">,
+        url: "a.png",
+        createdAt: new Date(at),
+        updatedAt: new Date(at)
+      });
+      await photo.update({ ownerId: "p1", ownerType: "Product" });
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeValues: {
+                    ":OwnerId": "p1",
+                    ":OwnerType": "Product",
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_OwnerId": "s1",
+                    ":wc2_OwnerType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #OwnerId = :OwnerId, #OwnerType = :OwnerType, #updatedAt = :updatedAt",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Showroom" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Photo" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "1",
+                    type: "Photo",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Product#p1",
+                    SK: "Photo#1",
+                    OwnerId: "p1",
+                    OwnerType: "Product",
+                    Url: "a.png"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  Item: {
+                    id: "p1",
+                    type: "Product",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Photo#1",
+                    SK: "Product",
+                    Title: "T"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("fails as a concurrent change when the stored pair changed before the commit", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({ Items: [photoItem("s1", "Showroom")] });
+      mockSend.mockImplementation((command: { name: string }) => {
+        if (command.name === "TransactWriteCommand") {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Photo#1" },
+                  SK: { S: "Photo" },
+                  OwnerId: { S: "p9" },
+                  OwnerType: { S: "Product" }
+                }
+              },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        }
+      });
+
+      const e = await Photo.update("1", { url: "b.png" }).catch(
+        (error: unknown) => error
+      );
+
+      expect(e).toBeInstanceOf(TransactionWriteFailedError);
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Photo with ID '1' no longer references Showroom with ID 's1': its foreign key 'ownerId' was changed by a concurrent write"
+        )
+      ]);
+    });
+
+    it("fails as a concurrent change when a child with no parent was given one before the commit", async () => {
+      expect.assertions(1);
+
+      mockQuery.mockResolvedValueOnce({ Items: [posterItem({})] });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: productItem("p1") }]
+      });
+      mockSend.mockImplementation((command: { name: string }) => {
+        if (command.name === "TransactWriteCommand") {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Poster#1" },
+                  SK: { S: "Poster" },
+                  PlacementId: { S: "s1" },
+                  PlacementType: { S: "Showroom" }
+                }
+              },
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        }
+      });
+
+      const e = await Poster.update("1", {
+        placementId: "p1",
+        placementType: "Product"
+      }).catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Poster with ID '1' was given a parent through its foreign key 'placementId' by a concurrent write"
+        )
+      ]);
+    });
+
+    describe("runtime backstop", () => {
+      it.each([
+        ["the foreign key without its type field", { ownerId: "p1" }],
+        ["the type field without its foreign key", { ownerType: "Product" }]
+      ])("rejects %s before anything is sent", async (_label, attributes) => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: half of the pair; this exercises the runtime backstop
+          Photo.update("1", attributes)
+        ).rejects.toThrow(
+          new ValidationError(
+            "Photo.ownerId and Photo.ownerType identify the parent together: set both, clear both, or leave both out"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects clearing only one of a nullable pair before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: one half cleared; this exercises the runtime backstop
+          Poster.update("1", { placementId: null, placementType: "Product" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType identify the parent together: set both, clear both, or leave both out"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a type name that is not a target before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: 'Order' is not a target; this exercises the runtime backstop
+          Photo.update("1", { ownerId: "o1", ownerType: "Order" })
+        ).rejects.toThrow(ValidationError);
+        expect(mockSend).not.toHaveBeenCalled();
       });
     });
   });
