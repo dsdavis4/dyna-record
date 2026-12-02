@@ -21,30 +21,60 @@ interface HasManyProps<T extends DynaRecord, K extends DynaRecord> {
 }
 
 /**
- * A decorator for establishing a one-to-many relationship between entities in a single-table design ORM system. This relationship indicates that a single instance of the entity where this decorator is applied can be associated with multiple instances of another entity. The decorator facilitates the definition and management of such relationships by automatically handling the necessary metadata registration, thereby simplifying the implementation of relational data models.
+ * Declares that this entity has many entities of another type: each target
+ * entity's foreign key references this entity.
  *
- * @template T The source entity class that has many instances of another entity. This is the entity class to which the decorator is applied.
- * @template K The target entity class that is related to `T` through a one-to-many relationship.
- * @param getTarget A function that returns the constructor of the target entity class `T`. This function is crucial for establishing the relationship dynamically and avoids issues related to circular dependencies.
- * @param props Configuration options for the one-to-many relationship, specifically the foreign key in the target entity that links back to the source entity. This configuration ensures the correct association and navigation between related entities.
- * @returns A class field decorator function that, when applied to a field of type array of `T`, registers the one-to-many relationship in the ORM's metadata system. This registration is essential for the ORM to recognize and correctly handle the relationship between the source and target entities, facilitating operations such as retrieval and update of related entities.
+ * `foreignKey` names that foreign key on the target entity, and it must be
+ * declared to reference this entity: `ForeignKey<ThisEntity>` (or
+ * `NullableForeignKey<ThisEntity>`), a polymorphic foreign key that lists this
+ * entity, or a bare `ForeignKey`. dyna-record writes a foreign key's links only
+ * into the partitions of the entities it references, so a relationship
+ * through a foreign key to another entity could never be populated: the types
+ * reject it, and metadata initialization logs a warning for it (or fails, for
+ * a polymorphic foreign key) when types are bypassed.
  *
- * Usage example:
+ * Set `uniDirectional: true` to keep the children in this entity's partition
+ * without copying this entity into each child's partition.
+ *
+ * @typeParam T - The target entity, which declares the foreign key.
+ * @typeParam K - The entity the decorator is applied to.
+ * @param getTarget - Returns the target entity class. A function, so classes can reference each other.
+ * @param props - The target's foreign key that references this entity, and whether the relationship is uni-directional.
+ * @returns A class field decorator for a property typed as an array of the target entity.
+ *
+ * @example
  * ```typescript
- * class User extends TableClass {
- *   @HasMany(() => Post, { foreignKey: 'userId' })
- *   public posts: Post[];
+ * @Entity
+ * class Store extends MyTable {
+ *   declare readonly type: "Store";
+ *
+ *   @HasMany(() => Listing, { foreignKey: "storeId" })
+ *   public readonly listings: Listing[];
  * }
  *
- * class Post extends TableClass {
- *   @ForeignKeyProperty()
- *   public readonly userId: ForeignKey<User>;
+ * @Entity
+ * class Listing extends MyTable {
+ *   declare readonly type: "Listing";
  *
- *   @BelongsTo(() => User, { foreignKey: "userId" })
- *   public readonly user: User;
+ *   @ForeignKeyAttribute(() => Store)
+ *   public readonly storeId: ForeignKey<Store>;
+ *
+ *   @BelongsTo(() => Store, { foreignKey: "storeId" })
+ *   public readonly store: Store;
  * }
  * ```
- * In this example, each `User` entity is associated with multiple `Post` entities through a one-to-many relationship. The `@HasMany` decorator is applied to the `posts` field of the `User` class, indicating that a user can have many posts. The `foreignKey` property specifies the attribute in the `Post` entity that establishes the connection back to the `User` entity, enabling the ORM to manage the relationship effectively.
+ *
+ * @example A parent of a polymorphic child
+ * ```typescript
+ * // Image.ownerId is ForeignKey<Listing | Store>, so Listing can name it
+ * @Entity
+ * class Listing extends MyTable {
+ *   declare readonly type: "Listing";
+ *
+ *   @HasMany(() => Image, { foreignKey: "ownerId" })
+ *   public readonly images: Image[];
+ * }
+ * ```
  */
 function HasMany<T extends DynaRecord, K extends DynaRecord>(
   getTarget: () => EntityClass<T>,

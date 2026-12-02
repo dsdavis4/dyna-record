@@ -51,32 +51,39 @@ function BelongsTo<
   } & ExactPropertyType<Source, Name, BelongsToField<Source, FK>>
 ) => void;
 /**
- * A decorator for defining a "BelongsTo" relationship between entities in a single-table design using DynaRecord. This relationship indicates that the decorated field is a reference to another entity, effectively establishing a parent-child linkage. The decorator dynamically enforces the presence or optionality of this reference based on the nature of the foreign key, enhancing type safety and relationship integrity within the ORM model.
+ * Declares that this entity belongs to another entity, through a foreign key
+ * declared on this entity.
  *
- * The decorator must reference a foreign key defined on the model.
+ * The property is optional exactly when the foreign key is a
+ * `NullableForeignKey`, and required otherwise. A BelongsTo also keeps a copy
+ * of the parent in this entity's partition, so the parent can be included
+ * when this entity is read.
  *
- * IMPORTANT - If referenced through a {@link NullableForeignKey} then set the belongs to attribute to optional.
+ * @typeParam Source - The entity the decorator is applied to.
+ * @typeParam FK - The foreign key property on `Source`.
+ * @param getTarget - Returns the parent entity class. A function, so classes can reference each other.
+ * @param props - The foreign key on this entity that references the parent.
+ * @returns A class field decorator for a property typed as the parent entity.
  *
- * The decorator takes into consideration whether the relationship is defined by a `NullableForeignKey`, allowing the field to be optional if so, otherwise ensuring it is not optional. This behavior aligns with relational database design principles, where a foreign key can either strictly enforce a relationship or allow for its absence.
- *
- * @template T The source entity type, from which the relationship originates.
- * @template K The target entity type, to which the relationship points.
- * @template FK The type of the foreign key attribute within the source entity, used to establish the relationship. Must be defined on the model.
- * @param getTarget A function returning the class (constructor function) of the target entity. This enables late binding and avoids circular dependency issues.
- * @param props Configuration object for the relationship, including the name of the foreign key attribute.
- * @returns A class field decorator function that initializes the source entity's class prototype, registering the relationship with the ORM's metadata system. This registration process includes specifying the relationship type as "BelongsTo", along with detailing the target entity and foreign key.
- *
- * Usage example:
+ * @example
  * ```typescript
- * class Order extends TableClass {
- *   @ForeignKeyProperty({ alias: "UserId" })
- *   public readonly userId: ForeignKey<User>;
+ * @Entity
+ * class Listing extends MyTable {
+ *   declare readonly type: "Listing";
  *
- *   @BelongsTo(() => User, { foreignKey: 'userId' })
- *   public user: User;
+ *   @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+ *   public readonly storeId: ForeignKey<Store>;
+ *
+ *   @BelongsTo(() => Store, { foreignKey: "storeId" })
+ *   public readonly store: Store; // required: the foreign key is not nullable
+ *
+ *   @ForeignKeyAttribute(() => Brand, { alias: "BrandId", nullable: true })
+ *   public readonly brandId?: NullableForeignKey<Brand>;
+ *
+ *   @BelongsTo(() => Brand, { foreignKey: "brandId" })
+ *   public readonly brand?: Brand; // optional: the foreign key is nullable
  * }
  * ```
- * In this example, `@BelongsTo` decorates the `user` field of the `Order` entity, establishing a "BelongsTo" relationship with the `User` entity via the `userId` foreign key. This decoration signifies that each `Order` instance is related to a specific `User` instance.
  */
 function BelongsTo<
   Source extends DynaRecord,
