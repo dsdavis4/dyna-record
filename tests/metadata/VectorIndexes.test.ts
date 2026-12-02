@@ -10,6 +10,7 @@ import DynaRecordBase, {
   TitanTextEmbedV2 as TitanModel
 } from "../../index.js";
 import type {
+  EntityType,
   ForeignKey,
   PartitionKey,
   Searchable as SearchableText,
@@ -1384,6 +1385,72 @@ describe("vectorIndexes", () => {
         @Searchable()
         @StringAttribute({ alias: "Label" })
         public readonly label: SearchableText;
+      }
+
+      FreshTable.vectorIndexes({
+        supportIndex: {
+          name: "support-index",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider: testProvider,
+          scopedBy: () => Store,
+          members: [() => Tag]
+        }
+      });
+
+      expect(() => FreshTable.metadata()).toThrow(
+        "Entity Tag is a member of vector index support-index but has no foreign key attribute referencing Store on its own record (HasAndBelongsToMany relationships store foreign keys on the join table). Add a @ForeignKeyAttribute referencing Store to Tag"
+      );
+    });
+
+    it("throws when a member's only foreign key to the scope parent is polymorphic, since one scope value can name parents of different types", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const {
+        default: DynaRecord,
+        Table,
+        Entity,
+        PartitionKeyAttribute,
+        SortKeyAttribute,
+        StringAttribute,
+        ForeignKeyAttribute,
+        Searchable,
+        TitanTextEmbedV2
+      } = modules;
+
+      @Table({ name: "fresh-table" })
+      abstract class FreshTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Listing extends FreshTable {
+        declare readonly type: "Listing";
+      }
+
+      @Entity
+      class Tag extends FreshTable {
+        declare readonly type: "Tag";
+
+        @Searchable()
+        @StringAttribute({ alias: "Label" })
+        public readonly label: SearchableText;
+
+        @ForeignKeyAttribute(() => [Listing, Store], {
+          discriminator: "taggedType"
+        })
+        public readonly taggedId: ForeignKey<Listing | Store>;
+
+        declare readonly taggedType: EntityType<Listing | Store, "taggedId">;
       }
 
       FreshTable.vectorIndexes({

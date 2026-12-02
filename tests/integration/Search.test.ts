@@ -21,6 +21,7 @@ import {
   Entity,
   ForeignKeyAttribute,
   HasMany,
+  HasOne,
   PartitionKeyAttribute,
   Searchable,
   SearchFilterable,
@@ -34,6 +35,7 @@ import {
   type EmbeddingModelDescriptor
 } from "../../src/embedding/types.js";
 import Metadata from "../../src/metadata/index.js";
+import Logger from "../../src/Logger.js";
 import { type SearchFilter } from "../../src/filter-utils/index.js";
 import {
   EmbeddingError,
@@ -41,6 +43,7 @@ import {
   ValidationError
 } from "../../src/errors.js";
 import type {
+  EntityType,
   ForeignKey,
   NullableForeignKey,
   PartitionKey,
@@ -1278,6 +1281,217 @@ const { dualIndexOne, dualIndexTwo } = DualIndexTable.vectorIndexes({
   }
 });
 
+// A searchable child with a polymorphic parent, on its own vector-indexed
+// table so the other tables' projections are unchanged
+@Table({
+  name: "gallery-search-table",
+  defaultFields: {
+    id: { alias: "Id" },
+    type: { alias: "Type" },
+    createdAt: { alias: "CreatedAt" },
+    updatedAt: { alias: "UpdatedAt" }
+  }
+})
+abstract class GallerySearchTable extends DynaRecord {
+  @PartitionKeyAttribute({ alias: "PK" })
+  public readonly pk: PartitionKey;
+
+  @SortKeyAttribute({ alias: "SK" })
+  public readonly sk: SortKey;
+}
+
+@Entity
+class Showcase extends GallerySearchTable {
+  declare readonly type: "Showcase";
+
+  @StringAttribute({ alias: "Name" })
+  public readonly name: string;
+
+  @HasOne(() => Testimonial, { foreignKey: "aboutId" })
+  public readonly featuredTestimonial?: Testimonial;
+}
+
+@Entity
+class Collection extends GallerySearchTable {
+  declare readonly type: "Collection";
+
+  @StringAttribute({ alias: "Title" })
+  public readonly title: string;
+
+  @HasMany(() => Testimonial, { foreignKey: "aboutId" })
+  public readonly testimonials: Testimonial[];
+}
+
+@Entity
+class Testimonial extends GallerySearchTable {
+  declare readonly type: "Testimonial";
+
+  @Searchable()
+  @StringAttribute({ alias: "Body" })
+  public readonly body: SearchableText;
+
+  @ForeignKeyAttribute(() => [Collection, Showcase], {
+    alias: "AboutId",
+    discriminator: "aboutType",
+    discriminatorAlias: "AboutType"
+  })
+  public readonly aboutId: ForeignKey<Collection | Showcase>;
+
+  declare readonly aboutType: EntityType<Collection | Showcase, "aboutId">;
+
+  @BelongsTo(() => [Collection, Showcase], { foreignKey: "aboutId" })
+  public readonly about: Collection | Showcase;
+}
+
+const { testimonialIndex } = GallerySearchTable.vectorIndexes({
+  testimonialIndex: {
+    name: "testimonial-index",
+    vectorAttribute: "__dyna_vector",
+    model: TitanTextEmbedV2,
+    provider: mockEmbeddingProvider,
+    members: [() => Testimonial]
+  }
+});
+
+describe("polymorphic foreign keys", () => {
+  // Every alias on the table but the vector, the type field's among them
+  const expectedProjection = {
+    ProjectionExpression:
+      "#_p0,#_p1,#_p2,#_p3,#_p4,#_p5,#_p6,#_p7,#_p8,#_p9,#_pa",
+    ExpressionAttributeNames: {
+      "#_p0": "AboutId",
+      "#_p1": "AboutType",
+      "#_p2": "Body",
+      "#_p3": "CreatedAt",
+      "#_p4": "Id",
+      "#_p5": "Name",
+      "#_p6": "PK",
+      "#_p7": "SK",
+      "#_p8": "Title",
+      "#_p9": "Type",
+      "#_pa": "UpdatedAt"
+    }
+  };
+
+  const testimonialItem = {
+    PK: "Testimonial#t1",
+    SK: "Testimonial",
+    Id: "t1",
+    Type: "Testimonial",
+    Body: "Lovely glaze",
+    AboutId: "c1",
+    AboutType: "Collection",
+    CreatedAt: "2023-10-01T00:00:00.000Z",
+    UpdatedAt: "2023-10-02T00:00:00.000Z"
+  };
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    mockEmbeddingProviderCalls.length = 0;
+  });
+
+  it("returns search results carrying the type field", async () => {
+    expect.assertions(2);
+
+    mockSearchVectors.mockResolvedValueOnce({
+      SearchResults: [
+        { Item: { ...testimonialItem, __dyna_vector: [0.1] }, Score: 0.25 }
+      ]
+    });
+
+    const [result] = await testimonialIndex.search("glaze");
+
+    expect(result.entity).toBeInstanceOf(Testimonial);
+    expect(result.entity).toEqual({
+      pk: "Testimonial#t1",
+      sk: "Testimonial",
+      id: "t1",
+      type: "Testimonial",
+      body: "Lovely glaze",
+      aboutId: "c1",
+      aboutType: "Collection",
+      createdAt: new Date("2023-10-01T00:00:00.000Z"),
+      updatedAt: new Date("2023-10-02T00:00:00.000Z")
+    });
+  });
+
+  it("projects the foreign key's and type field's aliases on ordinary reads of a vector-indexed table", async () => {
+    expect.assertions(2);
+
+    mockGet.mockResolvedValueOnce({ Item: testimonialItem });
+
+    const testimonial = await Testimonial.findById("t1");
+
+    expect(testimonial?.aboutType).toEqual("Collection");
+    expect(mockedGetCommand.mock.calls).toEqual([
+      [
+        {
+          TableName: "gallery-search-table",
+          Key: { PK: "Testimonial#t1", SK: "Testimonial" },
+          ...expectedProjection,
+          ConsistentRead: false
+        }
+      ]
+    ]);
+  });
+
+  it("includes the parent its type names, as that parent's class, through the projected query", async () => {
+    expect.assertions(3);
+
+    mockQuery.mockResolvedValueOnce({
+      Items: [
+        testimonialItem,
+        {
+          PK: "Testimonial#t1",
+          SK: "Collection",
+          Id: "c1",
+          Type: "Collection",
+          Title: "Stoneware",
+          CreatedAt: "2023-09-01T00:00:00.000Z",
+          UpdatedAt: "2023-09-02T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const testimonial = await Testimonial.findById("t1", {
+      include: [{ association: "about" }]
+    });
+
+    expect(testimonial?.about).toBeInstanceOf(Collection);
+    expect(testimonial?.about).toEqual({
+      pk: "Testimonial#t1",
+      sk: "Collection",
+      id: "c1",
+      type: "Collection",
+      title: "Stoneware",
+      createdAt: new Date("2023-09-01T00:00:00.000Z"),
+      updatedAt: new Date("2023-09-02T00:00:00.000Z")
+    });
+    expect(mockedQueryCommand.mock.calls).toEqual([
+      [
+        {
+          TableName: "gallery-search-table",
+          KeyConditionExpression: "#PK = :PK4",
+          FilterExpression: "(#Type IN (:Type1,:Type2,:Type3))",
+          ...expectedProjection,
+          ExpressionAttributeNames: {
+            ...expectedProjection.ExpressionAttributeNames,
+            "#PK": "PK",
+            "#Type": "Type"
+          },
+          ExpressionAttributeValues: {
+            ":PK4": "Testimonial#t1",
+            ":Type1": "Testimonial",
+            ":Type2": "Collection",
+            ":Type3": "Showcase"
+          },
+          ConsistentRead: false
+        }
+      ]
+    ]);
+  });
+});
+
 describe("public search surfaces", () => {
   const expectedTitanVector = new Array<number>(1024).fill(0.1);
 
@@ -1629,6 +1843,21 @@ describe("types", () => {
 
       // @ts-expect-error: the array form is reserved for future widening
       await storeSearchIndex.search("1", "q", { in: ["Listing"] });
+    };
+
+    expect(_test).toBeDefined();
+  });
+
+  it("types a polymorphic type field on search results as the targets' type names", () => {
+    const _test = async (): Promise<void> => {
+      const [result] = await testimonialIndex.search("glaze");
+
+      // @ts-expect-no-error: the type field reads as the target type names
+      const name: "Collection" | "Showcase" = result.entity.aboutType;
+      // @ts-expect-error: never a name the foreign key does not reference
+      const other: "Store" = result.entity.aboutType;
+      // @ts-expect-error: search results carry no relationships
+      Logger.log(result.entity.about, name, other);
     };
 
     expect(_test).toBeDefined();
