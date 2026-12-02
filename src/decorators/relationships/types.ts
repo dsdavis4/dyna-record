@@ -38,6 +38,21 @@ export type BelongsToField<
 /**
  * The error a BelongsTo presents when it names a polymorphic foreign key with
  * a single target class.
+ *
+ * Never written by hand: it is the type `foreignKey` takes in that case, so the
+ * compile error quotes its message. A polymorphic foreign key's parent may be
+ * any of its targets, so the BelongsTo lists every one of them.
+ *
+ * @example
+ * ```typescript
+ * // Compile error naming this surface: ownerId targets Listing and Store
+ * @BelongsTo(() => Store, { foreignKey: "ownerId" })
+ * public readonly owner: Store;
+ *
+ * // List every target instead
+ * @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+ * public readonly owner: Listing | Store;
+ * ```
  */
 export interface PolymorphicBelongsToTargetError {
   __belongsToError: "This foreign key is polymorphic: list every class it targets, as the foreign key does";
@@ -46,6 +61,17 @@ export interface PolymorphicBelongsToTargetError {
 /**
  * The error a polymorphic BelongsTo presents when its classes differ from its
  * foreign key's targets.
+ *
+ * Never written by hand: it is the type the relationship's props take when the
+ * two lists disagree, so the compile error quotes its message.
+ *
+ * @example
+ * ```typescript
+ * // ownerId: ForeignKey<Listing | Store>
+ * // Compile error naming this surface: Order is not a target of ownerId
+ * @BelongsTo(() => [Listing, Order], { foreignKey: "ownerId" })
+ * public readonly owner: Listing | Order;
+ * ```
  */
 export interface PolymorphicBelongsToTargetsMismatchError {
   __belongsToError: "List exactly the classes the foreign key targets";
@@ -53,7 +79,22 @@ export interface PolymorphicBelongsToTargetsMismatchError {
 
 /**
  * `FK` when it references a single entity, so a single-class BelongsTo can
- * name it; otherwise the error a polymorphic foreign key presents there.
+ * name it; otherwise {@link PolymorphicBelongsToTargetError}, which a
+ * polymorphic foreign key presents there.
+ *
+ * It is the type of `foreignKey` in a single-class {@link BelongsTo}.
+ *
+ * @typeParam T - The entity declaring the relationship.
+ * @typeParam FK - The foreign key the relationship names.
+ *
+ * @example
+ * ```typescript
+ * // SingleTargetForeignKey<Listing, "storeId"> is "storeId"
+ * @BelongsTo(() => Store, { foreignKey: "storeId" })
+ * public readonly store: Store;
+ *
+ * // SingleTargetForeignKey<Image, "ownerId"> is PolymorphicBelongsToTargetError
+ * ```
  */
 export type SingleTargetForeignKey<
   T extends DynaRecord,
@@ -66,7 +107,29 @@ export type SingleTargetForeignKey<
 
 /**
  * Props for a polymorphic {@link BelongsTo}: the foreign key, which must target
- * exactly the listed classes.
+ * exactly the listed classes, or the props present
+ * {@link PolymorphicBelongsToTargetsMismatchError}.
+ *
+ * @typeParam T - The entity declaring the relationship.
+ * @typeParam FK - The polymorphic foreign key the relationship names.
+ * @typeParam Classes - The classes the relationship lists.
+ *
+ * @example
+ * ```typescript
+ * @Entity
+ * class Image extends MyTable {
+ *   declare readonly type: "Image";
+ *
+ *   @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+ *   public readonly ownerId: ForeignKey<Listing | Store>;
+ *
+ *   declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+ *
+ *   // { foreignKey: "ownerId" } is PolymorphicBelongsToProps<Image, "ownerId", [typeof Listing, typeof Store]>
+ *   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+ *   public readonly owner: Listing | Store;
+ * }
+ * ```
  */
 export type PolymorphicBelongsToProps<
   T extends DynaRecord,
@@ -80,9 +143,25 @@ export type PolymorphicBelongsToProps<
     : unknown);
 
 /**
- * Requires the `Name` property of `T` to be declared exactly as `V`. A
- * decorator's context alone accepts a property declared narrower than its
- * value type.
+ * Requires the `Name` property of `T` to be declared exactly as `V`, resolving
+ * to `never` otherwise. A decorator's context alone accepts a property
+ * declared narrower than its value type.
+ *
+ * A polymorphic {@link BelongsTo} uses it so its property is declared as the
+ * union of every target, never as one of them.
+ *
+ * @typeParam T - The entity declaring the property.
+ * @typeParam Name - The property's name.
+ * @typeParam V - The type the property must be declared as.
+ *
+ * @example
+ * ```typescript
+ * @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+ * public readonly owner: Listing | Store; // accepted
+ *
+ * @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+ * public readonly owner: Store; // compile error: declared narrower than Listing | Store
+ * ```
  */
 export type ExactPropertyType<T, Name, V> = Name extends keyof T
   ? Equals<T[Name], V> extends true

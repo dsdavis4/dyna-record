@@ -24,6 +24,7 @@ Note: ACID compliant according to DynamoDB [limitations](https://docs.aws.amazon
   - [Entity inheritance and shared base classes](#entity-inheritance-and-shared-base-classes)
   - [Attributes](#attributes)
   - [Relationships](#relationships)
+  - [Polymorphic relationships](#polymorphic-relationships)
 - [CRUD Operations](#crud-operations)
   - [Create](#create)
   - [FindById](#findbyid)
@@ -39,6 +40,7 @@ Note: ACID compliant according to DynamoDB [limitations](https://docs.aws.amazon
     - [The entity's own row](#the-entitys-own-row)
     - [Related entities](#related-entities)
     - [Foreign keys and `target`](#foreign-keys-and-target)
+    - [Polymorphic parents](#polymorphic-parents)
     - [Conditions on create](#conditions-on-create)
     - [Join tables](#join-tables)
     - [When a condition fails](#when-a-condition-fails)
@@ -533,6 +535,7 @@ Define foreign keys in order to support [@BelongsTo](https://docs.dyna-record.co
 - Attempting to remove an entity from a non-nullable foreign key will result in a [NullConstrainViolationError](https://docs.dyna-record.com/classes/NullConstraintViolationError.html)
 - Always provide the referenced entity class to `@ForeignKeyAttribute` (for example `@ForeignKeyAttribute(() => Customer)`); this allows DynaRecord to enforce referential integrity even when no relationship decorator is defined.
 - `Create` and `Update` automatically add DynamoDB condition checks for standalone foreign keys (those without a relationship decorator) to ensure the referenced entity exists, enabling referential integrity even when no denormalised access pattern is required.
+- A foreign key that can reference one of several entity types lists them all and records the current one in a type field. See [Polymorphic relationships](#polymorphic-relationships).
 
 ```typescript
 import {
@@ -574,6 +577,9 @@ A relationship can be defined as nullable or non-nullable. Non-nullable relation
 
 - [@ForeignKeyAttribute](https://docs.dyna-record.com/functions/ForeignKeyAttribute.html) is used to define a foreign key that links to another entity
 - Relationship decorators ([@HasOne](#hasone), [@HasMany](#hasmany), [@BelongsTo](https://docs.dyna-record.com/functions/BelongsTo.html), [@HasAndBelongsToMany](#hasandbelongstomany)) define how entities relate to each other.
+- A child can belong to a parent of one of several types through a single foreign key. See [Polymorphic relationships](#polymorphic-relationships).
+
+A parent's `@HasOne` or `@HasMany` names, as its `foreignKey`, a foreign key on the child that references that parent: `ForeignKey<Teacher>` for a Teacher's courses, or a polymorphic foreign key that lists Teacher among its targets. A foreign key that references another entity is a compile error, because dyna-record writes links only for the entity a foreign key references, so the relationship would always be empty. A bare `ForeignKey`, which names no target, is accepted. Where the types are bypassed, metadata initialization logs a warning for such a relationship (visible with [debug logging](#debug-logging) on), or throws for a polymorphic foreign key.
 
 #### HasOne
 
@@ -744,6 +750,241 @@ await CustomerStore.delete(
 ```
 
 Neither link record is written or deleted unless every guard holds. A guard also requires its entity to exist, even with `referentialIntegrityCheck: false`. A `target` guard on a bare `ForeignKey` is a compile error that points at the missing type parameter.
+
+### Polymorphic relationships
+
+[Docs](https://docs.dyna-record.com/functions/ForeignKeyAttribute.html)
+
+Some entities belong to one parent at a time, but the parent can be one of several entity types. An Image might be a Store's logo or one of a Listing's photos. Instead of a foreign key per parent type and code that keeps all but one of them empty, declare a single polymorphic foreign key that lists every type it can reference. A second property, its **type field**, records which type the current parent is.
+
+The parents can relate to the child differently: here a Store has one Image and a Listing has many.
+
+```typescript
+import {
+  Entity,
+  StringAttribute,
+  EnumAttribute,
+  ForeignKeyAttribute,
+  BelongsTo,
+  HasOne,
+  HasMany,
+  type ForeignKey,
+  type EntityType
+} from "dyna-record";
+
+@Entity
+class Store extends MyTable {
+  declare readonly type: "Store";
+
+  @StringAttribute({ alias: "Name" })
+  public readonly name: string;
+
+  @EnumAttribute({ alias: "Status", values: ["open", "closed"] })
+  public readonly status: "open" | "closed";
+
+  @HasOne(() => Image, { foreignKey: "ownerId" })
+  public readonly logo?: Image;
+}
+
+@Entity
+class Listing extends MyTable {
+  declare readonly type: "Listing";
+
+  @StringAttribute({ alias: "Title" })
+  public readonly title: string;
+
+  @EnumAttribute({ alias: "Status", values: ["draft", "published"] })
+  public readonly status: "draft" | "published";
+
+  @HasMany(() => Image, { foreignKey: "ownerId" })
+  public readonly images: Image[];
+}
+
+@Entity
+class Image extends MyTable {
+  declare readonly type: "Image";
+
+  @StringAttribute({ alias: "Url" })
+  public readonly url: string;
+
+  // The foreign key lists every type it can reference, and names its type field
+  @ForeignKeyAttribute(() => [Listing, Store], {
+    alias: "OwnerId",
+    discriminator: "ownerType",
+    discriminatorAlias: "OwnerType"
+  })
+  public readonly ownerId: ForeignKey<Listing | Store>;
+
+  // The type field: "Listing" | "Store", declared, never decorated
+  declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+
+  // Optional: the parent itself, typed as the union of the targets
+  @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+  public readonly owner: Listing | Store;
+}
+```
+
+- The foreign key is declared as `ForeignKey` (or `NullableForeignKey`) of exactly the classes the decorator lists. Listing a class the declaration leaves out, or the reverse, is a compile error.
+- The type field is declared with `declare readonly` as `EntityType<Targets, "foreignKey">` and named by `discriminator`. dyna-record stores it under its property name, or under `discriminatorAlias` when given. Its values are the targets' `type` names.
+- The BelongsTo is optional. When present, it lists the same classes as the foreign key, and its property is typed as their union.
+
+#### Writing the pair
+
+A parent is identified by the foreign key and its type field together, so they are always written together. `create` requires both. `update` takes both or neither. Either one alone is a compile error, and, if the types are bypassed, a `ValidationError` before anything is sent. So is a type name that is not one of the targets.
+
+```typescript
+// A Store's logo
+const logo = await Image.create({
+  ownerId: "store-1",
+  ownerType: "Store",
+  url: "logo.png"
+});
+
+// One of a Listing's photos
+await Image.create({
+  ownerId: "listing-1",
+  ownerType: "Listing",
+  url: "front.png"
+});
+
+// Move the logo to a Listing: the Store's link and copy are removed, the Listing's written
+await Image.update(logo.id, { ownerId: "listing-1", ownerType: "Listing" });
+```
+
+Every write checks, in the same transaction, that the parent exists as the stated type. The same id under another type is another parent: `{ ownerId: "x", ownerType: "Listing" }` fails when only Store `x` exists. `referentialIntegrityCheck: false` skips the check, as for any foreign key.
+
+The links follow the parent's relationship. A Store's HasOne link is keyed by the child's type, so a second logo for the same Store fails, as for any HasOne. A Listing's HasMany link is keyed by the child's id. The child's partition holds a copy of its current parent, whichever type it is.
+
+Update and delete pin the stored pair on the child's own row. If another write moves the child between the read and the commit, the write fails with a `ConditionalCheckFailedError` inside `TransactionWriteFailedError` naming the concurrent change, instead of leaving links in the wrong parent's partition.
+
+#### Reading
+
+`findById`, `query` and search results carry the foreign key and its type field. An included parent is an instance of its own class and is typed as the union of the targets, which narrows on `type`:
+
+```typescript
+const image = await Image.findById("image-1", {
+  include: [{ association: "owner" }]
+});
+
+if (image?.owner.type === "Store") {
+  console.log(image.owner.name); // Store
+} else if (image !== undefined) {
+  console.log(image.owner.title); // Listing
+}
+
+// The parents include their images as any children
+const store = await Store.findById("store-1", {
+  include: [{ association: "logo" }]
+});
+const listing = await Listing.findById("listing-1", {
+  include: [{ association: "images" }]
+});
+
+// The type field filters like any attribute
+const storeImages = await Image.query("image-1", {
+  filter: { type: "Image", ownerType: "Store" }
+});
+```
+
+#### Foreign-key-only children
+
+A child does not need the BelongsTo. Without it, each parent declares a `uniDirectional` HasMany over the polymorphic foreign key, and dyna-record writes the link only in the partition of the parent the type field names:
+
+```typescript
+@Entity
+class Tag extends MyTable {
+  declare readonly type: "Tag";
+
+  @StringAttribute({ alias: "Label" })
+  public readonly label: string;
+
+  @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "taggedType" })
+  public readonly taggedId: ForeignKey<Listing | Store>;
+
+  declare readonly taggedType: EntityType<Listing | Store, "taggedId">;
+}
+
+// On Store and on Listing:
+// @HasMany(() => Tag, { foreignKey: "taggedId", uniDirectional: true })
+// public readonly tags: Tag[];
+```
+
+A target type that no relationship covers is still checked to exist on every write; there is just no link to write.
+
+#### Nullable parents
+
+A nullable polymorphic foreign key is declared optional, as `NullableForeignKey<Targets>`, with `nullable: true`, and its type field is optional too. Leave both out of a create for a child with no parent, and clear both with `null` in an update:
+
+```typescript
+@Entity
+class Banner extends MyTable {
+  declare readonly type: "Banner";
+
+  @StringAttribute({ alias: "Caption" })
+  public readonly caption: string;
+
+  @ForeignKeyAttribute(() => [Listing, Store], {
+    nullable: true,
+    discriminator: "placementType"
+  })
+  public readonly placementId?: NullableForeignKey<Listing | Store>;
+
+  declare readonly placementType?: EntityType<Listing | Store, "placementId">;
+
+  @BelongsTo(() => [Listing, Store], { foreignKey: "placementId" })
+  public readonly placement?: Listing | Store;
+}
+
+// On Store and on Listing:
+// @HasMany(() => Banner, { foreignKey: "placementId" })
+// public readonly banners: Banner[];
+
+await Banner.create({ caption: "Spring sale" }); // no parent
+
+await Banner.update("banner-1", {
+  placementId: "store-1",
+  placementType: "Store"
+});
+
+await Banner.update("banner-1", { placementId: null, placementType: null });
+```
+
+Deleting a parent clears both attributes on its nullable polymorphic children. When the children's foreign key is required, deleting the parent fails with a `NullConstraintViolationError` and nothing is written, as with any required foreign key.
+
+#### Write conditions on a polymorphic parent
+
+A [write condition](#write-conditions) on a polymorphic parent is a map from type name to a condition on that type's row. The branch for the parent's actual type is checked, so each branch is typed against its own entity:
+
+```typescript
+// Re-caption an Image only while its owner is an open Store or a published Listing
+await Image.update(
+  "image-1",
+  { url: "logo-2.png" },
+  {
+    condition: {
+      owner: { Store: { status: "open" }, Listing: { status: "published" } }
+    }
+  }
+);
+```
+
+A type the map leaves out never passes. When the write sets that type, the condition is a `FilterError` before anything is sent. When the stored parent is of that type, the write fails with a `WriteConditionFailedError`, also before anything is sent. A foreign-key-only child takes the same map inside `target`: `taggedId: { target: { Store: {} } }`. See [Polymorphic parents](#polymorphic-parents).
+
+#### Rules checked at setup
+
+The types reject most mistakes. These are also checked when the metadata first loads, so they are caught even where the types are bypassed. Each is an error naming the entity and property, thrown from every operation, on every table, until it is fixed:
+
+- A foreign key listing several classes names no type field, or names one that is already another attribute or a relationship, or lists its own entity.
+- A BelongsTo lists different classes from its foreign key, or one class for a polymorphic foreign key.
+- A parent declares a HasOne or a two-way HasMany through the foreign key while the child declares no BelongsTo through it, so nothing would write the parent's links. Use a `uniDirectional` HasMany instead.
+- A parent declares a `uniDirectional` HasMany through the foreign key while the child declares a BelongsTo through it.
+- A parent's HasOne or HasMany names a polymorphic foreign key that does not list that parent.
+
+A polymorphic foreign key cannot scope a vector index (`scopedBy`): one scope value could name parents of different types.
+
+#### Ids shared across types
+
+Ids are unique within a type, so a Store and a Listing can share one. dyna-record always resolves a parent from the pair, never from the id alone. The one place this matters is `@IdAttribute` on a polymorphic foreign key, which makes the child's id its parent's id: a Store and a Listing that share an id cannot both have such a child, and the second create fails as a duplicate.
 
 ## CRUD Operations
 
@@ -1529,6 +1770,8 @@ await PaymentMethod.update("123", {
 });
 ```
 
+A polymorphic foreign key changes with its type field, in the same update. See [Writing the pair](#writing-the-pair).
+
 #### Removing Foreign Key References
 
 Nullable foreign key references can be removed by setting them to null
@@ -1540,6 +1783,8 @@ await Pet.update("123", {
   ownerId: null
 });
 ```
+
+A nullable polymorphic foreign key is cleared with its type field: `{ placementId: null, placementType: null }`.
 
 #### Updating Object Attributes
 
@@ -1710,6 +1955,8 @@ await Home.delete("123");
 ```
 
 This deletes the Home entity and its denormalized record with a Person.
+
+A child with a polymorphic foreign key has its link deleted in the partition of the parent its type field names. Deleting a parent clears a nullable polymorphic child's foreign key and type field together. See [Polymorphic relationships](#nullable-parents).
 
 #### Deleting Entities from HasAndBelongsToMany Relationships
 
@@ -1981,6 +2228,31 @@ await Order.update(
   ```
 
 `target` guards, and the relationship guards `create` accepts, need the foreign key declared with its target type: `ForeignKey<Store>` or `NullableForeignKey<Store>`. A bare `ForeignKey` carries no compile-time link to the entity it references, so a guard on it is a compile error that points at the missing type parameter. Adding the type parameter changes nothing else.
+
+#### Polymorphic parents
+
+A [polymorphic](#polymorphic-relationships) BelongsTo is guarded by a map from each target's type name to a condition on that target's row, and so is a polymorphic foreign key's `target`. The branch for the parent's actual type is checked: the parent the write sets, or else the stored one, as for any parent.
+
+```typescript
+// Delete an Image only while its owner is an open Store or a published Listing
+await Image.delete("image-1", {
+  condition: {
+    owner: { Store: { status: "open" }, Listing: { status: "published" } }
+  }
+});
+
+// A foreign-key-only child: the same map inside target
+await Tag.update(
+  "tag-1",
+  { label: "sale" },
+  { condition: { taggedId: { target: { Store: { status: "open" } } } } }
+);
+```
+
+- Each branch is typed against its own entity, and the map names at least one type. An empty map, a type the foreign key does not reference, or a single condition in place of the map is a compile error, and a `FilterError` where the types are bypassed.
+- A type the map leaves out never passes. If the write sets a parent of that type, the condition is a `FilterError` before anything is sent. If the stored parent is of that type, the write fails with a `WriteConditionFailedError` inside `TransactionWriteFailedError`, also before anything is sent.
+- An empty branch, `Store: {}`, requires only that the parent exists.
+- A parent's HasOne or HasMany guard on a polymorphic child also checks the child's type field, so a Listing's guard cannot pass for an Image that belongs to a Store with the same id.
 
 #### Conditions on create
 

@@ -269,6 +269,18 @@ export type PolymorphicTargetCondition<U extends DynaRecord> = {
  * entities, otherwise a {@link TargetCondition}.
  *
  * @typeParam T - The related entity, or the union a polymorphic foreign key references.
+ *
+ * @example
+ * ```typescript
+ * // A single target: a condition on its row
+ * const store: TargetConditionFor<Store> = { status: "open" };
+ *
+ * // Several targets: a condition per type
+ * const owner: TargetConditionFor<Listing | Store> = {
+ *   Store: { status: "open" },
+ *   Listing: { status: "published" }
+ * };
+ * ```
  */
 export type TargetConditionFor<T extends DynaRecord> =
   IsUnion<T> extends true ? PolymorphicTargetCondition<T> : TargetCondition<T>;

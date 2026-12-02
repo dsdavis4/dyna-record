@@ -2,6 +2,16 @@ import * as publicEntry from "../index.js";
 import DynaRecord from "../index.js";
 import type {
   BelongsToForeignKeyTargetError,
+  EntityType,
+  ForeignKeyTo,
+  PolymorphicBelongsToProps,
+  PolymorphicBelongsToTargetError,
+  PolymorphicBelongsToTargetsMismatchError,
+  PolymorphicForeignKeyOptions,
+  PolymorphicForeignKeyTargetsError,
+  PolymorphicTargetCondition,
+  PolymorphicTypeFieldKey,
+  TargetConditionFor,
   CreateCondition,
   CreateOperationOptions,
   CreateRelationshipConditionError,
@@ -19,6 +29,7 @@ import type {
   WriteConditionFailure,
   WriteConditionGuard
 } from "../index.js";
+import type { EntityClass } from "../src/types.js";
 
 /**
  * Every name the entry point resolves at run time, in sort order.
@@ -100,6 +111,28 @@ type PublicWriteConditionTypes = [
   WriteConditionFailure
 ];
 
+/**
+ * The type-only exports of polymorphic relationships: the type field's
+ * declaration, the decorators' option and error surfaces, and the
+ * write-condition map. Named here for the same reason as the list above.
+ */
+type PublicPolymorphicTypes = [
+  EntityType<DynaRecord, "ownerId">,
+  ForeignKeyTo<DynaRecord, DynaRecord>,
+  PolymorphicForeignKeyOptions<DynaRecord, "ownerId", DynaRecord>,
+  PolymorphicTypeFieldKey<DynaRecord, "ownerId", DynaRecord>,
+  PolymorphicForeignKeyTargetsError,
+  PolymorphicBelongsToProps<
+    DynaRecord,
+    never,
+    [EntityClass<DynaRecord>, EntityClass<DynaRecord>]
+  >,
+  PolymorphicBelongsToTargetError,
+  PolymorphicBelongsToTargetsMismatchError,
+  PolymorphicTargetCondition<DynaRecord>,
+  TargetConditionFor<DynaRecord>
+];
+
 describe("the public entry point", () => {
   it("resolves exactly the pinned set of runtime exports", () => {
     expect.assertions(1);
@@ -113,6 +146,14 @@ describe("the public entry point", () => {
     expect.assertions(1);
 
     const types: PublicWriteConditionTypes | undefined = undefined;
+
+    expect(types).toBeUndefined();
+  });
+
+  it("exports the polymorphic relationship types", () => {
+    expect.assertions(1);
+
+    const types: PublicPolymorphicTypes | undefined = undefined;
 
     expect(types).toBeUndefined();
   });

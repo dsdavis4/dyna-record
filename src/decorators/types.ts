@@ -29,6 +29,22 @@ export type ForeignEntityAttribute<T extends DynaRecord> = {
  *
  * @typeParam T - The child entity declaring the foreign key.
  * @typeParam Parent - The parent entity declaring the relationship.
+ *
+ * @example
+ * ```typescript
+ * @Entity
+ * class Listing extends MyTable {
+ *   declare readonly type: "Listing";
+ *
+ *   // ForeignKeyTo<Image, Listing> is "ownerId": it references Listing among its targets
+ *   @HasMany(() => Image, { foreignKey: "ownerId" })
+ *   public readonly images: Image[];
+ *
+ *   // Compile error: Order.storeId references Store, never a Listing
+ *   @HasMany(() => Order, { foreignKey: "storeId" })
+ *   public readonly orders: Order[];
+ * }
+ * ```
  */
 export type ForeignKeyTo<T extends DynaRecord, Parent extends DynaRecord> = {
   [K in keyof EntityAttributesOnly<T>]-?: K extends keyof T

@@ -167,9 +167,7 @@ type UnionToIntersection<U> = (
  * — when the foreign key is nullable — neither.
  */
 type CreatePair<Base, P extends keyof Base> = undefined extends Base[P]
-  ?
-      | { [K in P]-?: NonNullable<Base[K]> }
-      | { [K in P]?: undefined }
+  ? { [K in P]-?: NonNullable<Base[K]> } | { [K in P]?: undefined }
   : { [K in P]-?: Base[K] };
 
 /**

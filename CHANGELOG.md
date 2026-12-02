@@ -1,3 +1,86 @@
+## 3.6.0 - 2026-12-02
+
+### Added
+
+- **Polymorphic relationships.** An entity can belong to one parent at a time whose type is one of several entities, through a single foreign key. Before this, it took a foreign key per parent type and code to keep all but one of them empty. The foreign key lists every type it can reference, and a type field records which one the current parent is. The parents can relate to the child differently: here a Store has one Image and a Listing has many. The child may declare a BelongsTo typed as the union of the targets, or leave it out and have each parent declare a `uniDirectional` HasMany.
+
+  ```typescript
+  @Entity
+  class Image extends MyTable {
+    declare readonly type: "Image";
+
+    @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+    public readonly ownerId: ForeignKey<Listing | Store>;
+
+    declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+
+    @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+    public readonly owner: Listing | Store;
+  }
+
+  // On Store:   @HasOne(() => Image, { foreignKey: "ownerId" })
+  // On Listing: @HasMany(() => Image, { foreignKey: "ownerId" })
+
+  await Image.create({
+    ownerId: "store-1",
+    ownerType: "Store",
+    url: "logo.png"
+  });
+  await Image.update("image-1", { ownerId: "listing-1", ownerType: "Listing" });
+  ```
+
+  - **Writes take the foreign key and its type field together.** `create` requires both, and `update` takes both, both `null` for a nullable key, or neither. Either one alone, or a type name that is not a target, is a compile error, and a `ValidationError` before anything is sent where the types are bypassed.
+  - **Each write checks the parent under its stated type** in the same transaction, and writes the link the parent's relationship calls for. A move between parents removes the old parent's link and copy and writes the new one's, whatever the types of the two parents.
+  - **Update and delete pin the stored pair** on the child's own row. If another write moves the child between the read and the commit, the write fails with a `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, instead of leaving links in the wrong partition.
+  - **Deleting a parent clears a nullable polymorphic child's foreign key and type field together.** Deleting a child removes only the link in its current parent's partition.
+  - **Reads return the type field.** `findById`, `query` and search results carry it. An included parent is an instance of its own class, typed as the union of the targets and narrowed on `type`. The type field filters like any attribute.
+  - **`EntityType<Targets, "foreignKey">`** declares the type field: a brand over the targets' `type` names that records which foreign key it belongs to.
+
+- **Write conditions on a polymorphic parent.** A polymorphic BelongsTo, or a polymorphic foreign key's `target`, takes a map from target type name to a condition on that target's row, typed against each target. The branch for the parent's actual type is checked: the parent the write sets, or else the stored one.
+
+  ```typescript
+  await Image.update(
+    "image-1",
+    { url: "logo-2.png" },
+    {
+      condition: {
+        owner: { Store: { status: "open" }, Listing: { status: "published" } }
+      }
+    }
+  );
+  ```
+
+  A type the map leaves out never passes. When the write sets that type, the condition is a `FilterError` before anything is sent. When the stored parent is of that type, the write fails with a `WriteConditionFailedError` inside `TransactionWriteFailedError`, also before anything is sent. An empty map, or a type the foreign key does not reference, is a compile error and a `FilterError`. A parent's HasOne or HasMany guard on a polymorphic child also checks the child's type field, so a parent of another type with the same id cannot pass. `PolymorphicTargetCondition` and `TargetConditionFor` are exported.
+
+- **Setup validation for polymorphic relationships.** Metadata initialization throws an error naming the entity and property when:
+
+  - a foreign key listing several classes names no type field, names one that is another attribute or a relationship, or lists its own entity;
+  - a BelongsTo lists different classes from its foreign key;
+  - a parent declares a HasOne or a two-way HasMany through a polymorphic foreign key whose child has no BelongsTo through it;
+  - a parent declares a `uniDirectional` HasMany through one whose child has a BelongsTo through it;
+  - a parent's relationship names a polymorphic foreign key that does not list that parent.
+
+  As with vector index validation, the error is thrown from every operation, on every table, until it is fixed. A polymorphic foreign key cannot scope a vector index: setup keeps its existing "no foreign key attribute referencing" error.
+
+- **A warning for a relationship that can never hold anything.** A parent's HasOne or HasMany whose single-target `foreignKey` references another entity now logs a warning at metadata initialization, when [debug logging](README.md#debug-logging) is on. dyna-record writes links only for the entity a foreign key references, so that relationship was always empty. The types now reject it (below); the warning covers code that bypasses them.
+
+### Breaking (type-level only)
+
+- **A parent's `@HasOne` and `@HasMany` accept only a foreign key that references that parent.** `foreignKey` used to accept any foreign key on the child. One referencing another entity compiled, but dyna-record writes links only for the entity a foreign key references, so the relationship was always empty, and `findById` with it included always returned nothing. That is now a compile error:
+
+  ```typescript
+  @Entity
+  class Teacher extends MyTable {
+    declare readonly type: "Teacher";
+
+    // Course.studentId is ForeignKey<Student>: no longer compiles
+    @HasMany(() => Course, { foreignKey: "studentId" })
+    public readonly courses: Course[];
+  }
+  ```
+
+  Name the child's foreign key that references the parent, `teacherId: ForeignKey<Teacher>`, adding it if the child has none. A bare `ForeignKey`, which names no target, is still accepted, and so is a polymorphic foreign key that lists the parent among its targets.
+
 ## 3.5.3 - 2026-10-28
 
 ### Fixed
