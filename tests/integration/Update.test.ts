@@ -54,7 +54,8 @@ import {
   Showroom,
   Decal,
   Annotation,
-  Swatch
+  Swatch,
+  Coupon
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -12171,6 +12172,278 @@ describe("Update", () => {
           "ConditionalCheckFailed: Poster with ID '1' was given a parent through its foreign key 'placementId' by a concurrent write"
         )
       ]);
+    });
+
+    describe("foreign-key-only children", () => {
+      const couponItem = (pair: Record<string, string>) => ({
+        PK: "Coupon#c1",
+        SK: "Coupon",
+        id: "c1",
+        type: "Coupon",
+        Code: "SPRING",
+        ...pair,
+        createdAt: at,
+        updatedAt: at
+      });
+
+      it("clears a nullable pair, deleting the link in the old parent's partition", async () => {
+        expect.assertions(3);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [
+            couponItem({ RedeemableAtId: "s1", RedeemableAtType: "Showroom" })
+          ]
+        });
+
+        await Coupon.update("c1", {
+          redeemableAtId: null,
+          redeemableAtType: null
+        });
+
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "QueryCommand" }],
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockedQueryCommand.mock.calls).toEqual([
+          [
+            {
+              TableName: "gallery-table",
+              FilterExpression: "#type IN (:type1)",
+              KeyConditionExpression: "#PK = :PK2",
+              ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+              ExpressionAttributeValues: {
+                ":PK2": "Coupon#c1",
+                ":type1": "Coupon"
+              },
+              ConsistentRead: true
+            }
+          ]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Coupon#c1", SK: "Coupon" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#RedeemableAtId = :wc1_RedeemableAtId) AND (#RedeemableAtType = :wc2_RedeemableAtType)",
+                    ExpressionAttributeValues: {
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_RedeemableAtId": "s1",
+                      ":wc2_RedeemableAtType": "Showroom"
+                    },
+                    ExpressionAttributeNames: {
+                      "#updatedAt": "updatedAt",
+                      "#RedeemableAtId": "RedeemableAtId",
+                      "#RedeemableAtType": "RedeemableAtType"
+                    },
+                    UpdateExpression:
+                      "SET #updatedAt = :updatedAt REMOVE #RedeemableAtId, #RedeemableAtType",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Coupon#c1" }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("gives a parent to a child that had none, pinning both as absent and linking the new parent", async () => {
+        expect.assertions(3);
+
+        mockQuery.mockResolvedValueOnce({ Items: [couponItem({})] });
+
+        await Coupon.update("c1", {
+          redeemableAtId: "p1",
+          redeemableAtType: "Product"
+        });
+
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "QueryCommand" }],
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockedQueryCommand.mock.calls).toEqual([
+          [
+            {
+              TableName: "gallery-table",
+              FilterExpression: "#type IN (:type1)",
+              KeyConditionExpression: "#PK = :PK2",
+              ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+              ExpressionAttributeValues: {
+                ":PK2": "Coupon#c1",
+                ":type1": "Coupon"
+              },
+              ConsistentRead: true
+            }
+          ]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Coupon#c1", SK: "Coupon" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_not_exists(#RedeemableAtId)) AND (attribute_not_exists(#RedeemableAtType))",
+                    ExpressionAttributeValues: {
+                      ":RedeemableAtId": "p1",
+                      ":RedeemableAtType": "Product",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z"
+                    },
+                    ExpressionAttributeNames: {
+                      "#RedeemableAtId": "RedeemableAtId",
+                      "#RedeemableAtType": "RedeemableAtType",
+                      "#updatedAt": "updatedAt"
+                    },
+                    UpdateExpression:
+                      "SET #RedeemableAtId = :RedeemableAtId, #RedeemableAtType = :RedeemableAtType, #updatedAt = :updatedAt",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      id: "c1",
+                      type: "Coupon",
+                      createdAt: "2024-01-01T00:00:00.000Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      PK: "Product#p1",
+                      SK: "Coupon#c1",
+                      RedeemableAtId: "p1",
+                      RedeemableAtType: "Product",
+                      Code: "SPRING"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("moves between two parents that both keep it, unlinking the old and linking the new", async () => {
+        expect.assertions(3);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [
+            {
+              PK: "Swatch#1",
+              SK: "Swatch",
+              id: "1",
+              type: "Swatch",
+              SampleOfId: "s1",
+              SampleOfType: "Showroom",
+              Color: "c",
+              createdAt: at,
+              updatedAt: at
+            }
+          ]
+        });
+
+        await Swatch.update("1", { sampleOfId: "p1", sampleOfType: "Product" });
+
+        // No parent copy is written or removed: a foreign-key-only child
+        // keeps none
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "QueryCommand" }],
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockedQueryCommand.mock.calls).toEqual([
+          [
+            {
+              TableName: "gallery-table",
+              FilterExpression: "#type IN (:type1)",
+              KeyConditionExpression: "#PK = :PK2",
+              ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+              ExpressionAttributeValues: {
+                ":PK2": "Swatch#1",
+                ":type1": "Swatch"
+              },
+              ConsistentRead: true
+            }
+          ]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Swatch#1", SK: "Swatch" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#SampleOfId = :wc1_SampleOfId) AND (#SampleOfType = :wc2_SampleOfType)",
+                    ExpressionAttributeValues: {
+                      ":SampleOfId": "p1",
+                      ":SampleOfType": "Product",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_SampleOfId": "s1",
+                      ":wc2_SampleOfType": "Showroom"
+                    },
+                    ExpressionAttributeNames: {
+                      "#SampleOfId": "SampleOfId",
+                      "#SampleOfType": "SampleOfType",
+                      "#updatedAt": "updatedAt"
+                    },
+                    UpdateExpression:
+                      "SET #SampleOfId = :SampleOfId, #SampleOfType = :SampleOfType, #updatedAt = :updatedAt",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Swatch#1" }
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      id: "1",
+                      type: "Swatch",
+                      createdAt: "2024-01-01T00:00:00.000Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      PK: "Product#p1",
+                      SK: "Swatch#1",
+                      SampleOfId: "p1",
+                      SampleOfType: "Product",
+                      Color: "c"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
     });
 
     describe("write conditions", () => {
