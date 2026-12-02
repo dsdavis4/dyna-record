@@ -495,7 +495,9 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    *   - `expression`: A DynamoDB update expression to apply these changes.
    * @private
    */
-  private buildUpdateMetadata(attributes: UpdateOptions<T>): UpdateMetadata<T> {
+  private buildUpdateMetadata(
+    attributes: UpdateOptions<DynaRecord>
+  ): UpdateMetadata<T> {
     const updatedAttrs: UpdatedAttributes<T> = {
       ...attributes,
       updatedAt: new Date()

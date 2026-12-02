@@ -4778,6 +4778,31 @@ describe("TableMetadata", () => {
 
     const url = { name: "url", alias: "Url", kind: "string", nullable: false };
 
+    const placementId = {
+      name: "placementId",
+      alias: "PlacementId",
+      kind: "foreignKey",
+      nullable: true,
+      foreignKeyTargets: ["Product", "Showroom"],
+      typeField: "placementType"
+    };
+
+    const placementType = {
+      name: "placementType",
+      alias: "PlacementType",
+      kind: "enum",
+      nullable: true,
+      values: ["Product", "Showroom"],
+      typeFieldFor: "placementId"
+    };
+
+    const caption = {
+      name: "caption",
+      alias: "Caption",
+      kind: "string",
+      nullable: false
+    };
+
     it("serializes a polymorphic foreign key, its type field and its relationships", () => {
       expect.assertions(1);
 
@@ -4855,6 +4880,29 @@ describe("TableMetadata", () => {
               propertyName: "owner",
               targets: ["Product", "Showroom"],
               foreignKey: "ownerId"
+            }
+          }
+        },
+        Poster: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            placementId,
+            placementType,
+            caption
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            PlacementId: placementId,
+            PlacementType: placementType,
+            Caption: caption
+          },
+          relationships: {
+            placement: {
+              type: "BelongsTo",
+              propertyName: "placement",
+              targets: ["Product", "Showroom"],
+              foreignKey: "placementId"
             }
           }
         }

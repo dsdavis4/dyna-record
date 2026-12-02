@@ -1,6 +1,9 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type { AllowNullInWholeValue } from "../../types.js";
-import type { EntityDefinedAttributes } from "../types.js";
+import type {
+  EntityDefinedAttributes,
+  WithPolymorphicPairs
+} from "../types.js";
 import type { WriteCondition } from "../WriteCondition/index.js";
 
 /**
@@ -95,8 +98,10 @@ type AllowNullForNullable<T> = {
  * });
  * ```
  */
-export type UpdateOptions<T extends DynaRecord> = Partial<
-  AllowNullForNullable<EntityDefinedAttributes<T>>
+export type UpdateOptions<T extends DynaRecord> = WithPolymorphicPairs<
+  T,
+  Partial<AllowNullForNullable<EntityDefinedAttributes<T>>>,
+  "update"
 >;
 
 /**

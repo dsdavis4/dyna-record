@@ -110,6 +110,22 @@ export type EntityType<T extends DynaRecord, FK extends string> = Brand<
 >;
 
 /**
+ * The plain type names an {@link EntityType} holds, without its brand: the
+ * value a caller passes for a type field in `create`, `update` and filters.
+ * Resolves to `never` for a value that is not a type field.
+ *
+ * Internal: exported for the input and filter types in `src`, never from the
+ * package entry point.
+ *
+ * @typeParam V - The type field's declared type.
+ */
+export type EntityTypeValue<V> = V extends {
+  readonly __brand: { kind: "EntityType"; entity: infer E extends DynaRecord };
+}
+  ? E["type"]
+  : never;
+
+/**
  * The classes a polymorphic foreign key or relationship can point at: two or
  * more entity classes, returned from the decorator's target function.
  *
@@ -152,7 +168,8 @@ export type ForeignKeyProperty = keyof DynaRecord & ForeignKey;
  * Resolves an attribute's declared type to the value a caller may pass for it,
  * by stripping the brands dyna-record imposes on its own behalf.
  *
- * A consumer never asked for {@link ForeignKey} or {@link Searchable} — the
+ * A consumer never asked for {@link ForeignKey}, {@link EntityType} or
+ * {@link Searchable} — the
  * library added them to track a relationship or an embedded field — so
  * requiring a caller to satisfy them would be the library's leak to clean up.
  * A consumer's own {@link Brand}, by contrast, exists precisely so that a
@@ -184,9 +201,11 @@ export type LibraryBrandToValue<T> = T extends undefined
       ? string
       : T extends Searchable
         ? string
-        : T extends { readonly __searchFilterable: infer U }
-          ? LibraryBrandToValue<U>
-          : T;
+        : T extends { readonly __brand: { kind: "EntityType" } }
+          ? EntityTypeValue<T>
+          : T extends { readonly __searchFilterable: infer U }
+            ? LibraryBrandToValue<U>
+            : T;
 
 /**
  * A branded string type marking an attribute as the entity's searchable text

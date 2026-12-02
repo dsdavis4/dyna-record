@@ -21,7 +21,8 @@ import {
   Pet,
   Sponsor,
   Teacher,
-  Warehouse
+  Warehouse,
+  Photo
 } from "./mockModels.js";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
@@ -2206,6 +2207,27 @@ describe("Query", () => {
         mockQuery.mockResolvedValueOnce({
           Items: []
         });
+      });
+
+      it("types a polymorphic type field in results and filters", async () => {
+        // @ts-expect-no-error: the type field filters on the target type names
+        const results = await Photo.query("1", {
+          filter: { type: "Photo", ownerType: "Showroom" }
+        });
+
+        // @ts-expect-error: 'Order' is not a target of ownerId
+        await Photo.query("1", {
+          filter: { type: "Photo", ownerType: "Order" }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        const photo = results.find(item => item.type === "Photo");
+        if (photo?.type === "Photo") {
+          // @ts-expect-no-error: the type field reads as the target type names
+          const name: "Product" | "Showroom" = photo.ownerType;
+          Logger.log(name);
+        }
       });
 
       it("does not serialize relationships", async () => {

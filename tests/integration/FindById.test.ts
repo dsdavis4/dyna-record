@@ -25,7 +25,9 @@ import {
   Rebate,
   Discovery,
   Vehicle,
-  Car
+  Car,
+  Photo,
+  Poster
 } from "./mockModels.js";
 import {
   DynamoDBDocumentClient,
@@ -1535,6 +1537,74 @@ describe("FindById", () => {
   });
 
   describe("types", () => {
+    describe("polymorphic foreign keys", () => {
+      it("types the type field as the targets' type names", async () => {
+        mockGet.mockResolvedValueOnce({});
+        const photo = await Photo.findById("1");
+
+        if (photo !== undefined) {
+          // @ts-expect-no-error: the type field reads as the target type names
+          const name: "Product" | "Showroom" = photo.ownerType;
+          // @ts-expect-error: the type field is never a non-target name
+          const other: "Order" = photo.ownerType;
+          Logger.log(name, other);
+        }
+      });
+
+      it("types an included polymorphic parent as the union of its targets, narrowed on its type", async () => {
+        mockQuery.mockResolvedValueOnce({ Items: [] });
+        const photo = await Photo.findById("1", {
+          include: [{ association: "owner" }]
+        });
+
+        if (photo !== undefined) {
+          const { owner } = photo;
+
+          if (photo.owner.type === "Showroom") {
+            // @ts-expect-no-error: narrowed to Showroom
+            Logger.log(photo.owner.name);
+            // @ts-expect-error: title is a Product attribute
+            Logger.log(photo.owner.title);
+          } else {
+            // @ts-expect-no-error: narrowed to Product
+            Logger.log(photo.owner.title);
+          }
+
+          // @ts-expect-error: relationships of the included parent are not included
+          Logger.log(owner.photos);
+          // @ts-expect-error: nor are a Showroom's
+          Logger.log(owner.coverPhoto);
+        }
+      });
+
+      it("types a nullable polymorphic parent as optional", async () => {
+        mockQuery.mockResolvedValueOnce({ Items: [] });
+        const poster = await Poster.findById("1", {
+          include: [{ association: "placement" }]
+        });
+
+        if (poster !== undefined) {
+          // @ts-expect-error: the parent may be absent
+          Logger.log(poster.placement.type);
+          // @ts-expect-no-error: the parent narrows once checked
+          Logger.log(poster.placement?.type);
+          // @ts-expect-no-error: the type field may be absent too
+          const name: "Product" | "Showroom" | undefined = poster.placementType;
+          Logger.log(name);
+        }
+      });
+
+      it("does not include the parent unless asked", async () => {
+        mockGet.mockResolvedValueOnce({});
+        const photo = await Photo.findById("1");
+
+        if (photo !== undefined) {
+          // @ts-expect-error: 'owner' was not included
+          Logger.log(photo.owner);
+        }
+      });
+    });
+
     describe("findById without includes", () => {
       beforeEach(() => {
         mockGet.mockResolvedValueOnce({});

@@ -47,7 +47,9 @@ import {
   Profile,
   mockEmbeddingProvider,
   mockEmbeddingProviderCalls,
-  mockArticleEmbeddingProviderCalls
+  mockArticleEmbeddingProviderCalls,
+  Photo,
+  Poster
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -11117,6 +11119,82 @@ describe("Update", () => {
     });
 
     describe("static method", () => {
+      describe("polymorphic foreign keys", () => {
+        it("takes the foreign key and its type field together or not at all", async () => {
+          // @ts-expect-no-error: neither is passed
+          await Photo.update("1", { url: "new.png" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-no-error: both are passed
+          await Photo.update("1", {
+            ownerId: "p1",
+            ownerType: "Product"
+          }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: the foreign key without its type field
+          await Photo.update("1", { ownerId: "p1" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: the type field without its foreign key
+          await Photo.update("1", { ownerType: "Product" }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("accepts only the targets' type names for the type field", async () => {
+          // @ts-expect-error: 'Order' is not a target of ownerId
+          await Photo.update("1", { ownerId: "o1", ownerType: "Order" }).catch(
+            () => {
+              Logger.log("Testing types");
+            }
+          );
+        });
+
+        it("refuses null for a required foreign key and its type field", async () => {
+          // @ts-expect-error: a required polymorphic foreign key cannot be cleared
+          await Photo.update("1", { ownerId: null, ownerType: null }).catch(
+            () => {
+              Logger.log("Testing types");
+            }
+          );
+        });
+
+        it("clears a nullable foreign key and its type field only together", async () => {
+          // @ts-expect-no-error: both cleared together
+          await Poster.update("1", {
+            placementId: null,
+            placementType: null
+          }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Poster.update("1", {
+            placementId: null,
+            // @ts-expect-error: the foreign key cleared but not its type field
+            placementType: "Product"
+          }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: the type field cleared but not its foreign key
+          await Poster.update("1", {
+            placementId: "p1",
+            placementType: null
+          }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: only the foreign key cleared
+          await Poster.update("1", { placementId: null }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+      });
+
       it("will not accept relationship attributes on update", async () => {
         await Order.update("123", {
           orderDate: new Date(),
@@ -11703,6 +11781,78 @@ describe("Update", () => {
     });
 
     describe("instance method", () => {
+      describe("polymorphic foreign keys", () => {
+        it("takes the foreign key and its type field together or not at all", async () => {
+          // @ts-expect-no-error: neither is passed
+          await new Photo().update({ url: "new.png" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-no-error: both are passed
+          await new Photo()
+            .update({ ownerId: "p1", ownerType: "Product" })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+
+          // @ts-expect-error: the foreign key without its type field
+          await new Photo().update({ ownerId: "p1" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: the type field without its foreign key
+          await new Photo().update({ ownerType: "Product" }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("accepts only the targets' type names for the type field", async () => {
+          await new Photo()
+            // @ts-expect-error: 'Order' is not a target of ownerId
+            .update({ ownerId: "o1", ownerType: "Order" })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+        });
+
+        it("refuses null for a required foreign key and its type field", async () => {
+          await new Photo()
+            // @ts-expect-error: a required polymorphic foreign key cannot be cleared
+            .update({ ownerId: null, ownerType: null })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+        });
+
+        it("clears a nullable foreign key and its type field only together", async () => {
+          // @ts-expect-no-error: both cleared together
+          await new Poster()
+            .update({ placementId: null, placementType: null })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+
+          await new Poster()
+            // @ts-expect-error: the foreign key cleared but not its type field
+            .update({ placementId: null, placementType: "Product" })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+
+          await new Poster()
+            // @ts-expect-error: the type field cleared but not its foreign key
+            .update({ placementId: "p1", placementType: null })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+
+          // @ts-expect-error: only the foreign key cleared
+          await new Poster().update({ placementId: null }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+      });
+
       it("will not accept relationship attributes on update", async () => {
         const instance = new Order();
 

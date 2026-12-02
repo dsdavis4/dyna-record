@@ -1249,6 +1249,31 @@ class Photo extends GalleryTable {
   public readonly url: string;
 }
 
+// A Poster may be placed with a Product or a Showroom, or with neither
+@Entity
+class Poster extends GalleryTable {
+  declare readonly type: "Poster";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "PlacementId",
+    discriminator: "placementType",
+    discriminatorAlias: "PlacementType",
+    nullable: true
+  })
+  public readonly placementId?: NullableForeignKey<Product | Showroom>;
+
+  declare readonly placementType?: EntityType<
+    Product | Showroom,
+    "placementId"
+  >;
+
+  @BelongsTo(() => [Product, Showroom], { foreignKey: "placementId" })
+  public readonly placement?: Product | Showroom;
+
+  @StringAttribute({ alias: "Caption" })
+  public readonly caption: string;
+}
+
 export {
   // MockTable exports
   MockTable,
@@ -1313,5 +1338,6 @@ export {
   GalleryTable,
   Showroom,
   Product,
-  Photo
+  Photo,
+  Poster
 };

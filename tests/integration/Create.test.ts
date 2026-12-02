@@ -38,7 +38,9 @@ import {
   Author,
   Book,
   mockEmbeddingProviderCalls,
-  mockArticleEmbeddingProviderCalls
+  mockArticleEmbeddingProviderCalls,
+  Photo,
+  Poster
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -3752,6 +3754,117 @@ describe("Create", () => {
       // Mock return values as empty since it doesn't matter for type does
       mockTransactGetItems.mockResolvedValue({
         Responses: []
+      });
+    });
+
+    describe("polymorphic foreign keys", () => {
+      it("requires the foreign key and its type field together", async () => {
+        // @ts-expect-no-error: the foreign key and its type field together
+        await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "cover.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the type field is required with the foreign key
+        await Photo.create({ ownerId: "s1", url: "cover.png" }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the foreign key is required with the type field
+        await Photo.create({ ownerType: "Showroom", url: "cover.png" }).catch(
+          () => {
+            Logger.log("Testing types");
+          }
+        );
+      });
+
+      it("accepts only the targets' type names for the type field", async () => {
+        await Photo.create({
+          ownerId: "s1",
+          // @ts-expect-error: 'Order' is not a target of ownerId
+          ownerType: "Order",
+          url: "cover.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: each target's type name is accepted
+        await Photo.create({
+          ownerId: "p1",
+          ownerType: "Product",
+          url: "front.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("takes a nullable foreign key and its type field together or not at all", async () => {
+        // @ts-expect-no-error: a nullable pair may be left out
+        await Poster.create({ caption: "Sale" }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: or passed together
+        await Poster.create({
+          caption: "Sale",
+          placementId: "s1",
+          placementType: "Showroom"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: or both passed as undefined
+        await Poster.create({
+          caption: "Sale",
+          placementId: undefined,
+          placementType: undefined
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the type field without its foreign key
+        await Poster.create({
+          caption: "Sale",
+          placementType: "Showroom"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the foreign key without its type field
+        await Poster.create({ caption: "Sale", placementId: "s1" }).catch(
+          () => {
+            Logger.log("Testing types");
+          }
+        );
+      });
+
+      it("still rejects attributes the entity does not declare", async () => {
+        await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "cover.png",
+          // @ts-expect-error: 'caption' is not a Photo attribute
+          caption: "nope"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("returns the type field typed as the targets' type names", async () => {
+        const photo = await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "cover.png"
+        }).catch(() => undefined);
+
+        if (photo !== undefined) {
+          // @ts-expect-no-error: the type field reads as the target type names
+          const name: "Product" | "Showroom" = photo.ownerType;
+          Logger.log(name);
+        }
       });
     });
 

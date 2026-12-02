@@ -1,5 +1,8 @@
 import type DynaRecord from "../../DynaRecord.js";
-import type { EntityDefinedAttributes } from "../types.js";
+import type {
+  EntityDefinedAttributes,
+  WithPolymorphicPairs
+} from "../types.js";
 import type { CreateCondition } from "../WriteCondition/index.js";
 
 /**
@@ -40,4 +43,8 @@ export interface CreateOperationOptions<T extends DynaRecord = DynaRecord> {
 /**
  * Entity attribute fields that can be set on create. Excludes that are managed by dyna-record
  */
-export type CreateOptions<T extends DynaRecord> = EntityDefinedAttributes<T>;
+export type CreateOptions<T extends DynaRecord> = WithPolymorphicPairs<
+  T,
+  EntityDefinedAttributes<T>,
+  "create"
+>;
