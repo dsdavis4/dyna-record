@@ -7,6 +7,8 @@ import type {
   RelationshipMetadataStorage,
   RelationshipMetadata,
   OwnedByRelationship,
+  PolymorphicBelongsToRelationship,
+  PolymorphicOwnedByRelationship,
   BelongsToOrOwnedByRelationship,
   ForeignKeyAttributeMetadata
 } from "./index.js";
@@ -225,7 +227,9 @@ class EntityMetadata {
   /**
    * Returns the BelongsToRelationship  (bidirectional to parent) metadata for the entity
    */
-  public get belongsToRelationships(): BelongsToRelationship[] {
+  public get belongsToRelationships(): Array<
+    BelongsToRelationship | PolymorphicBelongsToRelationship
+  > {
     return Object.values(this.relationships).filter(rel =>
       isBelongsToRelationship(rel)
     );
@@ -234,7 +238,9 @@ class EntityMetadata {
   /**
    * Returns the OwnedByRelationship (unidirectional to parent) relationship metadata for an entity
    */
-  public get ownedByRelationships(): OwnedByRelationship[] {
+  public get ownedByRelationships(): Array<
+    OwnedByRelationship | PolymorphicOwnedByRelationship
+  > {
     return Object.values(this.relationships).filter(relMeta =>
       isOwnedByRelationship(relMeta)
     );

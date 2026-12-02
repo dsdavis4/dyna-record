@@ -1,6 +1,11 @@
 export { default as PartitionKeyAttribute } from "./PartitionKeyAttribute.js";
 export { default as SortKeyAttribute } from "./SortKeyAttribute.js";
 export { default as ForeignKeyAttribute } from "./ForeignKeyAttribute.js";
+export type {
+  PolymorphicForeignKeyOptions,
+  PolymorphicTypeFieldKey,
+  PolymorphicForeignKeyTargetsError
+} from "./ForeignKeyAttribute.js";
 export { default as DateAttribute } from "./DateAttribute.js";
 export { default as StringAttribute } from "./StringAttribute.js";
 export { default as BooleanAttribute } from "./BooleanAttribute.js";

@@ -24,7 +24,8 @@ import {
   attachWriteCondition,
   buildBelongsToLinkKey,
   buildEntityRelationshipMetaObj,
-  compileWriteCondition
+  compileWriteCondition,
+  requireSingleTarget
 } from "../utils/index.js";
 import type { DeleteOperationOptions, DeleteOptions } from "./types.js";
 
@@ -88,7 +89,9 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       Object.values(this.entityMetadata.relationships)
     );
     this.#relationsLookup = relationsObj.relationsLookup;
-    this.#belongsToRelationships = relationsObj.belongsToRelationships;
+    this.#belongsToRelationships = relationsObj.belongsToRelationships.map(
+      rel => requireSingleTarget(rel, "Delete")
+    );
   }
 
   /**
@@ -317,9 +320,10 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param item
    */
   private async buildNullifyForeignKeyTransaction(item: Entity): Promise<void> {
-    const relMeta = this.#relationsLookup[item.type];
+    const lookedUp = this.#relationsLookup[item.type];
 
-    if (isRelationshipMetadataWithForeignKey(relMeta)) {
+    if (isRelationshipMetadataWithForeignKey(lookedUp)) {
+      const relMeta = requireSingleTarget(lookedUp, "Delete");
       const entityAttrs = Metadata.getEntityAttributes(relMeta.target.name);
 
       const attrMeta = Object.values(entityAttrs).find(
@@ -399,7 +403,8 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param self - The entity being deleted
    */
   private buildDeleteOwnedByRelationships(self: Entity): void {
-    this.entityMetadata.ownedByRelationships.forEach(ownedByRelMeta => {
+    this.entityMetadata.ownedByRelationships.forEach(rel => {
+      const ownedByRelMeta = requireSingleTarget(rel, "Delete");
       if (isKeyOfObject(self, ownedByRelMeta.foreignKey)) {
         const fkValue = self[ownedByRelMeta.foreignKey];
 

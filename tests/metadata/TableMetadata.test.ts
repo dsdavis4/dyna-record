@@ -2,6 +2,7 @@ import {
   MockTable,
   SearchTable,
   OtherTable,
+  GalleryTable,
   addressSchema,
   arrayOfObjectsSchema,
   arrayOfUnionsSchema,
@@ -4632,6 +4633,128 @@ describe("TableMetadata", () => {
               "b6384a09c7b543e61e7e29fe933a517e48a7079d49b6d1097a56c0a7fd43fd01"
           }
         ]
+      });
+    });
+  });
+
+  describe("GalleryTable.metadata()", () => {
+    const defaultAttributes = {
+      id: { name: "id", alias: "id", kind: "string", nullable: false },
+      type: { name: "type", alias: "type", kind: "string", nullable: false },
+      createdAt: {
+        name: "createdAt",
+        alias: "createdAt",
+        kind: "date",
+        nullable: false
+      },
+      updatedAt: {
+        name: "updatedAt",
+        alias: "updatedAt",
+        kind: "date",
+        nullable: false
+      }
+    };
+
+    const ownerId = {
+      name: "ownerId",
+      alias: "OwnerId",
+      kind: "foreignKey",
+      nullable: false,
+      foreignKeyTargets: ["Product", "Showroom"],
+      typeField: "ownerType"
+    };
+
+    const ownerType = {
+      name: "ownerType",
+      alias: "OwnerType",
+      kind: "enum",
+      nullable: false,
+      values: ["Product", "Showroom"],
+      typeFieldFor: "ownerId"
+    };
+
+    const url = { name: "url", alias: "Url", kind: "string", nullable: false };
+
+    it("serializes a polymorphic foreign key, its type field and its relationships", () => {
+      expect.assertions(1);
+
+      expect(GalleryTable.metadata().entities).toStrictEqual({
+        Showroom: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            name: {
+              name: "name",
+              alias: "Name",
+              kind: "string",
+              nullable: false
+            }
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            Name: {
+              name: "name",
+              alias: "Name",
+              kind: "string",
+              nullable: false
+            }
+          },
+          relationships: {
+            coverPhoto: {
+              type: "HasOne",
+              propertyName: "coverPhoto",
+              target: "Photo",
+              foreignKey: "ownerId"
+            }
+          }
+        },
+        Product: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            title: {
+              name: "title",
+              alias: "Title",
+              kind: "string",
+              nullable: false
+            }
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            Title: {
+              name: "title",
+              alias: "Title",
+              kind: "string",
+              nullable: false
+            }
+          },
+          relationships: {
+            photos: {
+              type: "HasMany",
+              propertyName: "photos",
+              target: "Photo",
+              foreignKey: "ownerId"
+            }
+          }
+        },
+        Photo: {
+          tableClassName: "GalleryTable",
+          attributes: { ...defaultAttributes, ownerId, ownerType, url },
+          tableAttributes: {
+            ...defaultAttributes,
+            OwnerId: ownerId,
+            OwnerType: ownerType,
+            Url: url
+          },
+          relationships: {
+            owner: {
+              type: "BelongsTo",
+              propertyName: "owner",
+              targets: ["Product", "Showroom"],
+              foreignKey: "ownerId"
+            }
+          }
+        }
       });
     });
   });

@@ -1,13 +1,55 @@
 import Metadata from "../../metadata/index.js";
 import type DynaRecord from "../../DynaRecord.js";
-import type { EntityClass, ForeignKeyProperty } from "../../types.js";
+import type {
+  EntityClass,
+  ForeignKeyProperty,
+  PolymorphicTargetClasses
+} from "../../types.js";
 import type {
   BelongsToField,
   BelongsToProps,
-  BelongsToTarget
+  BelongsToTarget,
+  PolymorphicBelongsToProps,
+  SingleTargetForeignKey,
+  ExactPropertyType
 } from "./types.js";
 import type { ForeignEntityAttribute } from "../types.js";
 
+/**
+ * A "BelongsTo" relationship through a polymorphic foreign key: the parent is
+ * any one of several entities. List the same classes as the foreign key, and
+ * type the property as their union. Narrow an included parent on its `type`.
+ *
+ * @example
+ * ```typescript
+ * @Entity
+ * class Image extends MyTable {
+ *   declare readonly type: "Image";
+ *
+ *   @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+ *   public readonly ownerId: ForeignKey<Listing | Store>;
+ *
+ *   declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+ *
+ *   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+ *   public readonly owner: Listing | Store;
+ * }
+ * ```
+ */
+function BelongsTo<
+  Source extends DynaRecord,
+  FK extends ForeignEntityAttribute<Source>,
+  Classes extends PolymorphicTargetClasses,
+  Name extends string
+>(
+  getTargets: () => Classes,
+  props: PolymorphicBelongsToProps<Source, FK, Classes>
+): (
+  _value: undefined,
+  context: ClassFieldDecoratorContext<Source, BelongsToField<Source, FK>> & {
+    readonly name: Name;
+  } & ExactPropertyType<Source, Name, BelongsToField<Source, FK>>
+) => void;
 /**
  * A decorator for defining a "BelongsTo" relationship between entities in a single-table design using DynaRecord. This relationship indicates that the decorated field is a reference to another entity, effectively establishing a parent-child linkage. The decorator dynamically enforces the presence or optionality of this reference based on the nature of the foreign key, enhancing type safety and relationship integrity within the ORM model.
  *
@@ -41,21 +83,53 @@ function BelongsTo<
   FK extends ForeignEntityAttribute<Source>
 >(
   getTarget: () => EntityClass<BelongsToTarget<Source, FK>>,
-  props: BelongsToProps<Source, FK>
+  props: BelongsToProps<Source, FK> & {
+    foreignKey: SingleTargetForeignKey<Source, FK>;
+  }
+): (
+  _value: undefined,
+  context: ClassFieldDecoratorContext<Source, BelongsToField<Source, FK>>
+) => void;
+function BelongsTo(
+  getTarget: () => EntityClass<DynaRecord> | PolymorphicTargetClasses,
+  props: { foreignKey: unknown }
 ) {
   return function (
     _value: undefined,
-    context: ClassFieldDecoratorContext<Source, BelongsToField<Source, FK>>
+    context: ClassFieldDecoratorContext<DynaRecord>
   ) {
-    context.addInitializer(function (this: Source) {
+    context.addInitializer(function (this: DynaRecord) {
+      const target = getTarget();
+      const propertyName = context.name as keyof DynaRecord;
+      const foreignKey = props.foreignKey as ForeignKeyProperty;
+
+      if (isTargetList(target)) {
+        Metadata.addEntityRelationship(this.constructor.name, {
+          type: "BelongsTo",
+          polymorphic: true,
+          propertyName,
+          foreignKey,
+          targets: target
+        });
+        return;
+      }
+
       Metadata.addEntityRelationship(this.constructor.name, {
         type: "BelongsTo",
-        propertyName: context.name as keyof DynaRecord,
-        target: getTarget(),
-        foreignKey: props.foreignKey as ForeignKeyProperty
+        propertyName,
+        target,
+        foreignKey
       });
     });
   };
 }
+
+/**
+ * Whether a relationship's target function returned a list of classes, which
+ * makes it polymorphic. `Array.isArray` does not narrow a readonly tuple.
+ */
+const isTargetList = (
+  target: EntityClass<DynaRecord> | PolymorphicTargetClasses
+): target is PolymorphicTargetClasses => Array.isArray(target);
 
 export default BelongsTo;

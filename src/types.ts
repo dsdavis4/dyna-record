@@ -1,5 +1,6 @@
 import type {
   BelongsToRelationship,
+  PolymorphicBelongsToRelationship,
   RelationshipMetadata
 } from "./metadata/index.js";
 import type { NativeScalarAttributeValue } from "@aws-sdk/util-dynamodb";
@@ -72,6 +73,75 @@ export type ExtractForeignKeyTarget<Value> =
     : NonNullable<Value> extends NullableForeignKeyBrand<infer Target>
       ? Target
       : never;
+
+/**
+ * The type field that records which target a polymorphic foreign key points
+ * at: the `type` literal of each target entity, branded with the name of the
+ * foreign key it belongs to.
+ *
+ * A polymorphic foreign key names several target entities, and its value is a
+ * bare id, so the entity also stores the target's type beside it. Declare the
+ * field with `declare readonly`, the same way `type` is declared: dyna-record
+ * sets it on every write, and it is read back on every read. The brand names
+ * the foreign key so that create and update can require the two together, and
+ * so that two polymorphic foreign keys on one entity cannot be confused. Like
+ * {@link ForeignKey}, the brand is stripped from caller-facing inputs, so
+ * `create`, `update` and filters accept the plain type name.
+ *
+ * @typeParam T - The target entities of the foreign key, as a union.
+ * @typeParam FK - The name of the foreign key property the type field belongs to.
+ *
+ * @example
+ * ```typescript
+ * @Entity
+ * class Image extends MyTable {
+ *   declare readonly type: "Image";
+ *
+ *   @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+ *   public readonly ownerId: ForeignKey<Listing | Store>;
+ *
+ *   declare readonly ownerType: EntityType<Listing | Store, "ownerId">; // "Listing" | "Store"
+ * }
+ * ```
+ */
+export type EntityType<T extends DynaRecord, FK extends string> = Brand<
+  T["type"],
+  { kind: "EntityType"; foreignKey: FK; entity: T }
+>;
+
+/**
+ * The classes a polymorphic foreign key or relationship can point at: two or
+ * more entity classes, returned from the decorator's target function.
+ *
+ * Internal: exported for the decorators in `src`, never from the package entry
+ * point.
+ */
+export type PolymorphicTargetClasses = readonly [
+  EntityClass<DynaRecord>,
+  EntityClass<DynaRecord>,
+  ...Array<EntityClass<DynaRecord>>
+];
+
+/**
+ * The target entities of a {@link PolymorphicTargetClasses} tuple, as a union.
+ *
+ * Internal: exported for the decorators in `src`, never from the package entry
+ * point.
+ */
+export type PolymorphicTargets<A extends PolymorphicTargetClasses> =
+  InstanceType<A[number]>;
+
+/**
+ * Resolves whether a type is a union of more than one member.
+ *
+ * Internal: exported for type-level checks in `src`, never from the package
+ * entry point.
+ */
+export type IsUnion<T, U = T> = T extends unknown
+  ? [U] extends [T]
+    ? false
+    : true
+  : false;
 
 /**
  * Represents a foreign key property on an entity within a DynaRecord model
@@ -328,7 +398,9 @@ export type RelationshipLookup = Record<string, RelationshipMetadata>;
  */
 export interface RelationshipMetaObj {
   relationsLookup: RelationshipLookup;
-  belongsToRelationships: BelongsToRelationship[];
+  belongsToRelationships: Array<
+    BelongsToRelationship | PolymorphicBelongsToRelationship
+  >;
 }
 
 /**

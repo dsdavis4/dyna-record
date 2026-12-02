@@ -3,6 +3,8 @@ import type HasAndBelongsToManyRelationship from "./HasAndBelongsToManyRelations
 import type HasManyRelationship from "./HasManyRelationship.js";
 import type HasOneRelationship from "./HasOneRelationship.js";
 import type OwnedByRelationship from "./OwnedByRelationship.js";
+import type PolymorphicBelongsToRelationship from "./PolymorphicBelongsToRelationship.js";
+import type PolymorphicOwnedByRelationship from "./PolymorphicOwnedByRelationship.js";
 
 /**
  * A union type that encompasses all possible relationship metadata classes within the ORM system. This type is used to represent the metadata for various types of relationships that can exist between entities, such as "BelongsTo", "HasMany", "HasOne", and "HasAndBelongsToMany" relationships.
@@ -13,13 +15,16 @@ import type OwnedByRelationship from "./OwnedByRelationship.js";
  * - `HasManyRelationship`: Represents a "HasMany" relationship, indicating that the entity can be associated with multiple instances of another entity.
  * - `HasOneRelationship`: Represents a "HasOne" relationship, indicating that the entity is associated with at most one instance of another entity.
  * - `OwnedByRelationship`: Represents an "OwnedBy" relationship, indicating a unidirectional relationship where the current entity is owned by another entity. This relationship focuses on linking the entity to its owner without requiring reverse associations.
+ * - `PolymorphicBelongsToRelationship` / `PolymorphicOwnedByRelationship`: the same relationships through a polymorphic foreign key, carrying a list of targets instead of a single target.
  */
 export type RelationshipMetadata =
   | BelongsToRelationship
   | HasManyRelationship
   | HasOneRelationship
   | HasAndBelongsToManyRelationship
-  | OwnedByRelationship;
+  | OwnedByRelationship
+  | PolymorphicBelongsToRelationship
+  | PolymorphicOwnedByRelationship;
 
 /**
  * An array of "Has" relationships (EX: "HasMany")

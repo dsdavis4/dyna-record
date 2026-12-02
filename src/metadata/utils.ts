@@ -6,13 +6,19 @@ import type {
   HasOneRelationship,
   HasAndBelongsToManyRelationship,
   OwnedByRelationship,
-  ForeignKeyAttributeMetadata
+  PolymorphicBelongsToRelationship,
+  PolymorphicOwnedByRelationship,
+  ForeignKeyAttributeMetadata,
+  PolymorphicForeignKeyAttributeMetadata
 } from "./index.js";
 import type DynaRecord from "../DynaRecord.js";
 import type {
   BelongsToOrOwnedByRelationship,
-  RelationshipMetadataWithForeignKey
+  RelationshipMetadataWithForeignKey,
+  SingleTargetBelongsToOrOwnedBy
 } from "./types.js";
+import BelongsToRelationshipMetadata from "./relationship-metadata/BelongsToRelationship.js";
+import OwnedByRelationshipMetadata from "./relationship-metadata/OwnedByRelationship.js";
 import type { EntityClass } from "../types.js";
 import type AttributeMetadata from "./AttributeMetadata.js";
 
@@ -30,7 +36,7 @@ export const isHasManyRelationship = (
  */
 export const isBelongsToRelationship = (
   rel: RelationshipMetadata
-): rel is BelongsToRelationship => {
+): rel is BelongsToRelationship | PolymorphicBelongsToRelationship => {
   return rel.type === "BelongsTo" && "foreignKey" in rel;
 };
 
@@ -57,8 +63,18 @@ export const isHasAndBelongsToManyRelationship = (
  */
 export const isOwnedByRelationship = (
   rel: RelationshipMetadata
-): rel is OwnedByRelationship => {
+): rel is OwnedByRelationship | PolymorphicOwnedByRelationship => {
   return rel.type === "OwnedBy";
+};
+
+/**
+ * Type guard to check if a BelongsTo or OwnedBy relationship is through a
+ * polymorphic foreign key, so it carries a list of targets instead of one
+ */
+export const isPolymorphicRelationship = (
+  rel: RelationshipMetadata
+): rel is PolymorphicBelongsToRelationship | PolymorphicOwnedByRelationship => {
+  return "polymorphic" in rel;
 };
 
 /**
@@ -83,6 +99,62 @@ export const isForeignKeyAttributeMetadata = (
 };
 
 /**
+ * Type guard that checks whether attribute metadata represents a polymorphic
+ * foreign key, with its targets and type field guaranteed.
+ */
+export const isPolymorphicForeignKeyAttributeMetadata = (
+  attr: AttributeMetadata
+): attr is PolymorphicForeignKeyAttributeMetadata => {
+  return attr.foreignKeyTargets !== undefined && attr.typeField !== undefined;
+};
+
+/**
+ * The entities a relationship points at: its single target, or every target
+ * of a polymorphic relationship.
+ *
+ * @param rel - The relationship.
+ * @returns The target entity classes.
+ */
+export const relationshipTargets = (
+  rel: RelationshipMetadata
+): ReadonlyArray<EntityClass<DynaRecord>> =>
+  isPolymorphicRelationship(rel) ? rel.targets : [rel.target];
+
+/**
+ * Resolves a BelongsTo or OwnedBy relationship to the single-target form that
+ * key and condition builders consume.
+ *
+ * A single-target relationship resolves to itself. A polymorphic one resolves
+ * to the target named by `typeValue`, the row's type field. It resolves to
+ * `undefined` when the row stores no type or names a target this relationship
+ * does not cover, so there is no link to maintain for that row.
+ *
+ * @param rel - The relationship to resolve.
+ * @param typeValue - The row's type field value. Ignored for single-target relationships.
+ * @returns The single-target relationship, or `undefined` when the row has none.
+ */
+export const resolveRelationshipTarget = (
+  rel: BelongsToOrOwnedByRelationship,
+  typeValue: unknown
+): SingleTargetBelongsToOrOwnedBy | undefined => {
+  if (!isPolymorphicRelationship(rel)) return rel;
+
+  const target = rel.targets.find(cls => cls.name === typeValue);
+  if (target === undefined) return undefined;
+
+  const item = {
+    type: rel.type,
+    propertyName: rel.propertyName,
+    foreignKey: rel.foreignKey,
+    target
+  };
+
+  return rel.type === "BelongsTo"
+    ? new BelongsToRelationshipMetadata(item)
+    : new OwnedByRelationshipMetadata(item);
+};
+
+/**
  * Returns true if an "Entity" BelongsTo the provided relationship as a HasOne
  * @param Entity
  * @param rel
@@ -90,7 +162,7 @@ export const isForeignKeyAttributeMetadata = (
  */
 export const doesEntityBelongToRelAsHasOne = <T extends DynaRecord>(
   Entity: EntityClass<T>,
-  rel: BelongsToOrOwnedByRelationship
+  rel: SingleTargetBelongsToOrOwnedBy
 ): boolean => {
   const relMetadata = Metadata.getEntity(rel.target.name);
 
@@ -108,7 +180,7 @@ export const doesEntityBelongToRelAsHasOne = <T extends DynaRecord>(
  */
 export const doesEntityBelongToRelAsHasMany = <T extends DynaRecord>(
   Entity: EntityClass<T>,
-  rel: BelongsToOrOwnedByRelationship
+  rel: SingleTargetBelongsToOrOwnedBy
 ): boolean => {
   const relMetadata = Metadata.getEntity(rel.target.name);
 

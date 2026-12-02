@@ -1,14 +1,18 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type {
-  BelongsToOrOwnedByRelationship,
-  RelationshipMetadata
+  PolymorphicBelongsToRelationship,
+  PolymorphicOwnedByRelationship,
+  RelationshipMetadata,
+  SingleTargetBelongsToOrOwnedBy
 } from "../../metadata/index.js";
 import Metadata from "../../metadata/index.js";
 import {
   doesEntityBelongToRelAsHasMany,
   doesEntityBelongToRelAsHasOne,
   isBelongsToRelationship,
-  isRelationshipMetadataWithForeignKey
+  isPolymorphicRelationship,
+  isRelationshipMetadataWithForeignKey,
+  relationshipTargets
 } from "../../metadata/utils.js";
 import type {
   DynamoTableItem,
@@ -21,7 +25,8 @@ import { type EntityAttributesOnly } from "../types.js";
 
 /**
  * Creates an object including
- *  - relationsLookup: Object to look up RelationshipMetadata by Entity name
+ *  - relationsLookup: Object to look up RelationshipMetadata by Entity name. A
+ *    polymorphic relationship is found under each of its targets' names.
  *  - belongsToRelationships: An array of BelongsTo relationships
  * @param includedRelationships
  * @returns
@@ -35,7 +40,9 @@ export const buildEntityRelationshipMetaObj = (
         acc.belongsToRelationships.push(rel);
       }
 
-      acc.relationsLookup[rel.target.name] = rel;
+      relationshipTargets(rel).forEach(target => {
+        acc.relationsLookup[target.name] = rel;
+      });
 
       return acc;
     },
@@ -70,7 +77,7 @@ export const extractForeignKeyFromEntity = (
 export const buildBelongsToLinkKey = (
   entityClass: EntityClass<DynaRecord>,
   entityId: string,
-  relMeta: BelongsToOrOwnedByRelationship,
+  relMeta: SingleTargetBelongsToOrOwnedBy,
   foreignKey: string
 ): DynamoTableItem => {
   const tableMeta = Metadata.getEntityTable(entityClass.name);
@@ -101,4 +108,32 @@ export const buildBelongsToLinkKey = (
  */
 export const consistentReadVal = (val?: boolean): boolean => {
   return val ?? false;
+};
+
+/**
+ * Returns a relationship unchanged when it has a single target, throwing when
+ * it is polymorphic. Used where an operation does not yet resolve a
+ * polymorphic relationship's target for each row.
+ *
+ * @param relMeta - The relationship.
+ * @param operation - The operation, named in the error.
+ * @returns The relationship, narrowed to its single-target forms.
+ * @throws When the relationship is polymorphic.
+ */
+export const requireSingleTarget = <R extends RelationshipMetadata>(
+  relMeta: R,
+  operation: string
+): Exclude<
+  R,
+  PolymorphicBelongsToRelationship | PolymorphicOwnedByRelationship
+> => {
+  if (isPolymorphicRelationship(relMeta)) {
+    throw new Error(
+      `${operation} does not support the polymorphic relationship '${relMeta.propertyName}' yet`
+    );
+  }
+  return relMeta as Exclude<
+    R,
+    PolymorphicBelongsToRelationship | PolymorphicOwnedByRelationship
+  >;
 };

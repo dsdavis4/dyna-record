@@ -31,6 +31,7 @@ import {
 import type { EntityClass } from "../../types.js";
 import { isString } from "../../utils.js";
 import type { EntityAttributesOnly } from "../types.js";
+import { requireSingleTarget } from "./utils.js";
 
 /**
  * The write operation a condition guards. Decides which keys a condition may
@@ -581,7 +582,7 @@ const compileRelationshipGuards = (
   value: unknown
 ): CompiledTargetGuard[] => {
   const { transactionBuilder } = props;
-  const target = relationship.target;
+  const { target } = requireSingleTarget(relationship, "A write condition");
 
   if (props.operation === "create" && !isBelongsToRelationship(relationship)) {
     throw new FilterError(

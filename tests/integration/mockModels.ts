@@ -30,6 +30,7 @@ import type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
+  EntityType,
   Optional
 } from "../../src/types.js";
 
@@ -1177,6 +1178,60 @@ export const { storeSearchIndex, globalSearchIndex } =
     }
   });
 
+// Polymorphic relationships: a Photo belongs to exactly one of a Product or a
+// Showroom through one foreign key and its type field. The two parents relate
+// to it differently — a Showroom has one cover photo, a Product has many
+@Table({ name: "gallery-table", delimiter: "#" })
+abstract class GalleryTable extends DynaRecord {
+  @PartitionKeyAttribute({ alias: "PK" })
+  public readonly pk: PartitionKey;
+
+  @SortKeyAttribute({ alias: "SK" })
+  public readonly sk: SortKey;
+}
+
+@Entity
+class Showroom extends GalleryTable {
+  declare readonly type: "Showroom";
+
+  @StringAttribute({ alias: "Name" })
+  public readonly name: string;
+
+  @HasOne(() => Photo, { foreignKey: "ownerId" })
+  public readonly coverPhoto?: Photo;
+}
+
+@Entity
+class Product extends GalleryTable {
+  declare readonly type: "Product";
+
+  @StringAttribute({ alias: "Title" })
+  public readonly title: string;
+
+  @HasMany(() => Photo, { foreignKey: "ownerId" })
+  public readonly photos: Photo[];
+}
+
+@Entity
+class Photo extends GalleryTable {
+  declare readonly type: "Photo";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "OwnerId",
+    discriminator: "ownerType",
+    discriminatorAlias: "OwnerType"
+  })
+  public readonly ownerId: ForeignKey<Product | Showroom>;
+
+  declare readonly ownerType: EntityType<Product | Showroom, "ownerId">;
+
+  @BelongsTo(() => [Product, Showroom], { foreignKey: "ownerId" })
+  public readonly owner: Product | Showroom;
+
+  @StringAttribute({ alias: "Url" })
+  public readonly url: string;
+}
+
 export {
   // MockTable exports
   MockTable,
@@ -1235,5 +1290,10 @@ export {
   Store,
   Listing,
   Review,
-  Article
+  Article,
+  // GalleryTable exports
+  GalleryTable,
+  Showroom,
+  Product,
+  Photo
 };

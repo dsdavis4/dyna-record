@@ -5,7 +5,7 @@ import {
   TransactWriteBuilder
 } from "../../dynamo-utils/index.js";
 import type {
-  BelongsToOrOwnedByRelationship,
+  SingleTargetBelongsToOrOwnedBy,
   BelongsToRelationship,
   HasAndBelongsToManyRelationship
 } from "../../metadata/index.js";
@@ -29,7 +29,8 @@ import {
   expressionBuilder,
   renderUpdateExpression,
   extractForeignKeyFromEntity,
-  flattenObjectForUpdate
+  flattenObjectForUpdate,
+  requireSingleTarget
 } from "../utils/index.js";
 import OperationBase from "../OperationBase.js";
 import type {
@@ -307,7 +308,8 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
   ): BelongsToRelMetaAndKey[] {
     return this.entityMetadata.belongsToRelationships.reduce<
       BelongsToRelMetaAndKey[]
-    >((acc, meta) => {
+    >((acc, rel) => {
+      const meta = requireSingleTarget(rel, "Update");
       const foreignKeyVal = extractForeignKeyFromEntity(meta, attributes);
       if (foreignKeyVal != null) acc.push({ meta, foreignKeyVal });
       return acc;
@@ -816,7 +818,9 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
     const relMetas = this.entityMetadata.belongsToOrOwnedByRelationships;
 
-    for (const relMeta of relMetas) {
+    for (const relMeta of relMetas.map(rel =>
+      requireSingleTarget(rel, "Update")
+    )) {
       const foreignKey = extractForeignKeyFromEntity(relMeta, updatedEntity);
 
       const isUpdatingRelationshipId = foreignKey !== undefined;
@@ -882,7 +886,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    */
   private buildUpdateBelongsToLinkedRecords(
     entityId: string,
-    relMeta: BelongsToOrOwnedByRelationship,
+    relMeta: SingleTargetBelongsToOrOwnedBy,
     foreignKey: string,
     updateExpression: UpdateExpression
   ): void {
@@ -918,7 +922,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    */
   private buildPutBelongsToLinkedRecords(
     updatedEntity: PartialEntityWithId,
-    relMeta: BelongsToOrOwnedByRelationship,
+    relMeta: SingleTargetBelongsToOrOwnedBy,
     foreignKey: string,
     newBelongsToEntityLookup: BelongsToEntityLookup,
     persistToSelfCondition: "attribute_not_exists" | "attribute_exists",
@@ -956,7 +960,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @param foreignKey
    */
   private buildEntityExistsCondition(
-    relMeta: BelongsToOrOwnedByRelationship,
+    relMeta: SingleTargetBelongsToOrOwnedBy,
     foreignKey: string
   ): void {
     const errMsg = `${relMeta.target.name} with ID '${foreignKey}' does not exist`;
@@ -981,7 +985,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    */
   private buildLinkToForeignEntityTransaction(
     updatedEntity: PartialEntityWithId,
-    relMeta: BelongsToOrOwnedByRelationship,
+    relMeta: SingleTargetBelongsToOrOwnedBy,
     foreignKey: string
   ): void {
     const key = buildBelongsToLinkKey(
@@ -1060,7 +1064,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    */
   private removeForeignKeysTransactions(
     entityId: string,
-    relMeta: BelongsToOrOwnedByRelationship,
+    relMeta: SingleTargetBelongsToOrOwnedBy,
     oldForeignKey: string
   ): void {
     // Keys to delete the denormalized record from entities own partition
@@ -1109,7 +1113,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    */
   private updateForeignKeyTransactions(
     updatedEntity: PartialEntityWithId,
-    relMeta: BelongsToOrOwnedByRelationship,
+    relMeta: SingleTargetBelongsToOrOwnedBy,
     newForeignKey: string,
     oldForeignKey: string,
     newBelongsToEntityLookup: BelongsToEntityLookup,

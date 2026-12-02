@@ -11,6 +11,7 @@ import OperationBase from "../OperationBase.js";
 import {
   extractForeignKeyFromEntity,
   buildBelongsToLinkKey,
+  requireSingleTarget,
   attachWriteCondition,
   compileWriteCondition
 } from "../utils/index.js";
@@ -21,7 +22,7 @@ import {
   type EntityAttributesOnly
 } from "../types.js";
 import { isBelongsToRelationship } from "../../metadata/utils.js";
-import type { BelongsToOrOwnedByRelationship } from "../../metadata/index.js";
+import type { SingleTargetBelongsToOrOwnedBy } from "../../metadata/index.js";
 import Metadata from "../../metadata/index.js";
 import {
   reservedVectorAttributePrefix,
@@ -288,7 +289,9 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
 
     const relMetadata = this.entityMetadata.belongsToOrOwnedByRelationships;
 
-    for (const relMeta of relMetadata) {
+    for (const relMeta of relMetadata.map(rel =>
+      requireSingleTarget(rel, "Create")
+    )) {
       const foreignKey = extractForeignKeyFromEntity(relMeta, entityData);
 
       if (foreignKey != null) {
@@ -379,9 +382,9 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     );
     const relMetas = this.entityMetadata.relationships;
 
-    const belongsToRelMetas = Object.values(relMetas).filter(relMeta =>
-      isBelongsToRelationship(relMeta)
-    );
+    const belongsToRelMetas = Object.values(relMetas)
+      .filter(relMeta => isBelongsToRelationship(relMeta))
+      .map(relMeta => requireSingleTarget(relMeta, "Create"));
 
     belongsToRelMetas.forEach(relMeta => {
       const fk = extractForeignKeyFromEntity(relMeta, entityData);
@@ -419,7 +422,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @private
    */
   private buildRelationshipExistsConditionTransaction(
-    rel: BelongsToOrOwnedByRelationship,
+    rel: SingleTargetBelongsToOrOwnedBy,
     relationshipId: string
   ): void {
     const { name: tableName } = this.tableMetadata;
