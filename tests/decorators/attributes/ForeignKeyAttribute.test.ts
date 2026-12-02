@@ -139,6 +139,29 @@ describe("ForeignKeyAttribute", () => {
       );
     });
 
+    it("stores the type field under its property name when no discriminatorAlias is given", () => {
+      expect.assertions(3);
+
+      expect(
+        Metadata.getEntityAttributes(Banner.name).placementType.alias
+      ).toBe("placementType");
+      expect(
+        Metadata.getEntityTableAttributes(Banner.name).placementType.name
+      ).toBe("placementType");
+
+      const banner = tableItemToEntity(Banner, {
+        PK: "Banner#1",
+        SK: "Banner",
+        Id: "1",
+        Type: "Banner",
+        placementId: "c1",
+        placementType: "Customer",
+        CreatedAt: "2026-12-01T00:00:00.000Z",
+        UpdatedAt: "2026-12-01T00:00:00.000Z"
+      });
+      expect(banner.placementType).toBe("Customer");
+    });
+
     it("makes the type field and foreign key nullable together", () => {
       expect.assertions(2);
 
