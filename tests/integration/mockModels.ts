@@ -1222,6 +1222,9 @@ class Showroom extends GalleryTable {
 
   @HasOne(() => Poster, { foreignKey: "placementId" })
   public readonly featuredPoster?: Poster;
+
+  @HasMany(() => Coupon, { foreignKey: "redeemableAtId", uniDirectional: true })
+  public readonly coupons: Coupon[];
 }
 
 @Entity
@@ -1242,6 +1245,9 @@ class Product extends GalleryTable {
 
   @HasMany(() => Poster, { foreignKey: "placementId" })
   public readonly posters: Poster[];
+
+  @HasMany(() => Coupon, { foreignKey: "redeemableAtId", uniDirectional: true })
+  public readonly coupons: Coupon[];
 }
 
 @Entity
@@ -1306,6 +1312,30 @@ class Swatch extends GalleryTable {
 
   @StringAttribute({ alias: "Color" })
   public readonly color: string;
+}
+
+// A Coupon may be redeemable at a Product or a Showroom, through a nullable
+// foreign key alone; both parents keep their coupons as a uni-directional
+// HasMany
+@Entity
+class Coupon extends GalleryTable {
+  declare readonly type: "Coupon";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "RedeemableAtId",
+    nullable: true,
+    discriminator: "redeemableAtType",
+    discriminatorAlias: "RedeemableAtType"
+  })
+  public readonly redeemableAtId?: NullableForeignKey<Product | Showroom>;
+
+  declare readonly redeemableAtType?: EntityType<
+    Product | Showroom,
+    "redeemableAtId"
+  >;
+
+  @StringAttribute({ alias: "Code" })
+  public readonly code: string;
 }
 
 // An Annotation references a Product or a Showroom through a foreign key
@@ -1433,6 +1463,7 @@ export {
   Photo,
   Poster,
   Swatch,
+  Coupon,
   Annotation,
   Decal,
   Thumbnail

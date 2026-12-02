@@ -4875,6 +4875,13 @@ describe("TableMetadata", () => {
               propertyName: "featuredPoster",
               target: "Poster",
               foreignKey: "placementId"
+            },
+            coupons: {
+              type: "HasMany",
+              propertyName: "coupons",
+              target: "Coupon",
+              foreignKey: "redeemableAtId",
+              uniDirectional: true
             }
           }
         },
@@ -4924,6 +4931,13 @@ describe("TableMetadata", () => {
               propertyName: "posters",
               target: "Poster",
               foreignKey: "placementId"
+            },
+            coupons: {
+              type: "HasMany",
+              propertyName: "coupons",
+              target: "Coupon",
+              foreignKey: "redeemableAtId",
+              uniDirectional: true
             }
           }
         },
@@ -5005,6 +5019,58 @@ describe("TableMetadata", () => {
               propertyName: "sampleOfId",
               targets: ["Showroom", "Product"],
               foreignKey: "sampleOfId"
+            }
+          }
+        },
+        Coupon: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            redeemableAtId: {
+              ...foreignKeyTo(
+                "redeemableAtId",
+                "RedeemableAtId",
+                "redeemableAtType"
+              ),
+              nullable: true
+            },
+            redeemableAtType: {
+              ...typeFieldOf(
+                "redeemableAtType",
+                "RedeemableAtType",
+                "redeemableAtId"
+              ),
+              nullable: true
+            },
+            code: stringAttribute("code", "Code")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            RedeemableAtId: {
+              ...foreignKeyTo(
+                "redeemableAtId",
+                "RedeemableAtId",
+                "redeemableAtType"
+              ),
+              nullable: true
+            },
+            RedeemableAtType: {
+              ...typeFieldOf(
+                "redeemableAtType",
+                "RedeemableAtType",
+                "redeemableAtId"
+              ),
+              nullable: true
+            },
+            Code: stringAttribute("code", "Code")
+          },
+          relationships: {
+            // Both parents' uniDirectional HasMany, merged into one entry
+            redeemableAtId: {
+              type: "OwnedBy",
+              propertyName: "redeemableAtId",
+              targets: ["Showroom", "Product"],
+              foreignKey: "redeemableAtId"
             }
           }
         },

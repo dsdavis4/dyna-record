@@ -2205,6 +2205,152 @@ describe("Delete", () => {
       expect(mockTransactWriteCommand.mock.calls).toEqual([]);
     });
 
+    it("clears a nullable foreign-key-only child's foreign key and type field together when its uniDirectional parent is deleted", async () => {
+      expect.assertions(3);
+
+      const coupon = (keys: { PK: string; SK: string }) => ({
+        ...keys,
+        id: "c1",
+        type: "Coupon",
+        RedeemableAtId: "s1",
+        RedeemableAtType: "Showroom",
+        Code: "SPRING",
+        createdAt: at,
+        updatedAt: at
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          // The uniDirectional link in the parent's partition
+          coupon({ PK: "Showroom#s1", SK: "Coupon#c1" })
+        ]
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [coupon({ PK: "Coupon#c1", SK: "Coupon" })]
+      });
+
+      await Showroom.delete("s1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Showroom#s1" },
+            ConsistentRead: true
+          }
+        ],
+        [
+          {
+            TableName: "gallery-table",
+            FilterExpression: "#type IN (:type1)",
+            KeyConditionExpression: "#PK = :PK2",
+            ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+            ExpressionAttributeValues: {
+              ":PK2": "Coupon#c1",
+              ":type1": "Coupon"
+            },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      // The Coupon keeps no copy of its parent, so its own row is the only
+      // thing in its partition to change
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                }
+              },
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Coupon#c1", SK: "Coupon" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#RedeemableAtId = :wc1_RedeemableAtId) AND (#RedeemableAtType = :wc2_RedeemableAtType)",
+                  ExpressionAttributeValues: {
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_RedeemableAtId": "s1",
+                    ":wc2_RedeemableAtType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#updatedAt": "updatedAt",
+                    "#RedeemableAtId": "RedeemableAtId",
+                    "#RedeemableAtType": "RedeemableAtType"
+                  },
+                  UpdateExpression:
+                    "SET #updatedAt = :updatedAt REMOVE #RedeemableAtId, #RedeemableAtType",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Coupon#c1" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("refuses to delete a uniDirectional parent whose foreign-key-only child's foreign key is required", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Product#p1",
+            SK: "Product",
+            id: "p1",
+            type: "Product",
+            Title: "T",
+            createdAt: at,
+            updatedAt: at
+          },
+          {
+            PK: "Product#p1",
+            SK: "Swatch#9",
+            id: "9",
+            type: "Swatch",
+            SampleOfId: "p1",
+            SampleOfType: "Product",
+            Color: "c",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      const e = await Product.delete("p1").catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new NullConstraintViolationError(
+          "Cannot set Swatch with id: '9' attribute 'sampleOfId' to null"
+        )
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+    });
+
     describe("write conditions", () => {
       const showroomCopy = {
         PK: "Photo#1",
