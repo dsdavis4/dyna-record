@@ -1,4 +1,5 @@
 import type DynaRecord from "../DynaRecord.js";
+import Logger from "../Logger.js";
 import type { MakeOptional, Optional } from "../types.js";
 import TableMetadata from "./TableMetadata.js";
 import EntityMetadata from "./EntityMetadata.js";
@@ -428,6 +429,7 @@ class MetadataStorage {
       this.#initialized = true;
       try {
         this.initVectorSearch();
+        this.validateRelationshipForeignKeys();
       } catch (error) {
         this.#initializationError =
           error instanceof Error ? error : new Error(String(error));
@@ -436,6 +438,59 @@ class MetadataStorage {
 
     if (this.#initializationError !== undefined) {
       throw this.#initializationError;
+    }
+  }
+
+  /**
+   * Checks that every HasOne and HasMany names a foreign key on its target
+   * that references the entity declaring the relationship. dyna-record writes
+   * a foreign key's links only into the partitions of the entities it
+   * references, so a relationship through a foreign key to some other entity
+   * is always empty.
+   *
+   * A polymorphic foreign key that does not list the declaring entity is an
+   * error. A single-target foreign key to another entity is logged as a
+   * warning, because rejecting it would break applications that already
+   * declare one; the types reject both. A foreign key with no attribute
+   * metadata (a bare, undecorated `ForeignKey`) names no target and is not
+   * checked.
+   *
+   * @throws When a HasOne or HasMany names a polymorphic foreign key that does not reference its entity.
+   */
+  private validateRelationshipForeignKeys(): void {
+    for (const entityMeta of Object.values(this.#entities)) {
+      const parent = entityMeta.EntityClass;
+
+      for (const rel of Object.values(entityMeta.relationships)) {
+        if (rel.type !== "HasOne" && rel.type !== "HasMany") continue;
+
+        const { attributes } = this.#entities[rel.target.name];
+        if (!(rel.foreignKey in attributes)) continue;
+
+        const foreignKey = attributes[rel.foreignKey];
+
+        const declaredAt = `${parent.name}.${rel.propertyName}`;
+        const keyName = `${rel.target.name}.${foreignKey.name}`;
+
+        if (foreignKey.foreignKeyTargets !== undefined) {
+          if (!foreignKey.foreignKeyTargets.some(target => target === parent)) {
+            const targets = foreignKey.foreignKeyTargets
+              .map(target => target.name)
+              .join(", ");
+            throw new Error(
+              `${declaredAt} is a ${rel.type} through ${keyName}, a polymorphic foreign key that references ${targets}, not ${parent.name}`
+            );
+          }
+          continue;
+        }
+
+        const target = foreignKey.foreignKeyTarget;
+        if (target !== undefined && target !== parent) {
+          Logger.warn(
+            `${declaredAt} is a ${rel.type} through ${keyName}, which references ${target.name}, not ${parent.name}. dyna-record writes its links only for ${target.name}, so this relationship is always empty`
+          );
+        }
+      }
     }
   }
 

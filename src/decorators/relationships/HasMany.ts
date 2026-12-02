@@ -1,10 +1,15 @@
 import Metadata from "../../metadata/index.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { EntityClass, ForeignKeyProperty } from "../../types.js";
-import { type ForeignEntityAttribute } from "../types.js";
+import { type ForeignKeyTo } from "../types.js";
 
-interface HasManyProps<T extends DynaRecord> {
-  foreignKey: ForeignEntityAttribute<T>;
+interface HasManyProps<T extends DynaRecord, K extends DynaRecord> {
+  /**
+   * The foreign key on the target entity that references this entity. It must
+   * be declared to reference this entity: as `ForeignKey<ThisEntity>`, a
+   * polymorphic foreign key listing it, or a bare `ForeignKey`.
+   */
+  foreignKey: ForeignKeyTo<T, K>;
 
   /**
    * Specifies whether the relationship is unidirectional. When set to `true`, the relationship supports access patterns in only one direction, reducing denormalized data.
@@ -43,7 +48,7 @@ interface HasManyProps<T extends DynaRecord> {
  */
 function HasMany<T extends DynaRecord, K extends DynaRecord>(
   getTarget: () => EntityClass<T>,
-  props: HasManyProps<T>
+  props: HasManyProps<T, K>
 ) {
   return (_value: undefined, context: ClassFieldDecoratorContext<K, T[]>) => {
     context.addInitializer(function (this: K) {

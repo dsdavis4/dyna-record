@@ -3867,8 +3867,8 @@ describe("Create", () => {
       class CustomerLocal extends MockTable {
         declare readonly type: "CustomerLocal";
 
-        @HasOne(() => ContactInformation, { foreignKey: "customerId" })
-        public contactInformation?: ContactInformation;
+        @HasOne(() => ContactInformationLocal, { foreignKey: "customerId" })
+        public contactInformation?: ContactInformationLocal;
       }
 
       // @ts-expect-no-error NullableForeignKey can be omitted if its defined as optional
@@ -5468,8 +5468,8 @@ describe("Create", () => {
       it("accepts a HasOne beside a typed foreign key to the same entity", async () => {
         // Known limit: the types tell a BelongsTo from a HasOne only by
         // whether a typed foreign key to the same entity exists. Here one
-        // does, so paymentMethod reads as a BelongsTo backed by
-        // backupPaymentMethodId and the type accepts it. The condition
+        // does, so terminal reads as a BelongsTo backed by
+        // backupTerminalId and the type accepts it. The condition
         // compiler reads the relationship metadata and throws a FilterError
         // at run time
         @Entity
@@ -5479,20 +5479,31 @@ describe("Create", () => {
           @StringAttribute({ alias: "Name" })
           public readonly name: string;
 
-          @ForeignKeyAttribute(() => PaymentMethod, {
-            alias: "BackupPaymentMethodId"
+          @ForeignKeyAttribute(() => KioskTerminal, {
+            alias: "BackupTerminalId"
           })
-          public readonly backupPaymentMethodId: ForeignKey<PaymentMethod>;
+          public readonly backupTerminalId: ForeignKey<KioskTerminal>;
 
-          @HasOne(() => PaymentMethod, { foreignKey: "customerId" })
-          public readonly paymentMethod?: PaymentMethod;
+          @HasOne(() => KioskTerminal, { foreignKey: "kioskId" })
+          public readonly terminal?: KioskTerminal;
+        }
+
+        @Entity
+        class KioskTerminal extends MockTable {
+          declare readonly type: "KioskTerminal";
+
+          @StringAttribute({ alias: "Label" })
+          public readonly label: string;
+
+          @ForeignKeyAttribute(() => Kiosk, { alias: "KioskId" })
+          public readonly kioskId: ForeignKey<Kiosk>;
         }
 
         await Kiosk.create(
-          { name: "Lobby", backupPaymentMethodId: "pm1" },
+          { name: "Lobby", backupTerminalId: "t1" },
           {
             // @ts-expect-no-error: known limit — read as a BelongsTo; the compiler refuses it at run time
-            condition: { paymentMethod: {} }
+            condition: { terminal: {} }
           }
         ).catch(() => {
           Logger.log("Testing types");

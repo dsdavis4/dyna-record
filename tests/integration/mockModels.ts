@@ -495,7 +495,7 @@ class Teacher extends OtherTable {
   @HasMany(() => Course, { foreignKey: "teacherId" })
   public readonly courses: Course[];
 
-  @HasOne(() => Profile, { foreignKey: "userId" })
+  @HasOne(() => Profile, { foreignKey: "teacherId" })
   public readonly profile: Profile;
 }
 
@@ -588,6 +588,9 @@ class Profile extends OtherTable {
 
   @ForeignKeyAttribute(() => Student)
   public readonly userId: ForeignKey<Student>;
+
+  @ForeignKeyAttribute(() => Teacher, { nullable: true })
+  public readonly teacherId?: NullableForeignKey<Teacher>;
 
   @StringAttribute({ nullable: true })
   public readonly alternateEmail?: string;
@@ -971,8 +974,22 @@ class Vendor extends MockTable {
   @HasOne(() => Discovery, { foreignKey: "vendorId" })
   public readonly discovery?: Discovery;
 
-  @HasMany(() => Order, { foreignKey: "customerId" })
-  public readonly orders: Order[];
+  @HasMany(() => Rebate, { foreignKey: "vendorId" })
+  public readonly rebates: Rebate[];
+}
+
+@Entity
+class Rebate extends MockTable {
+  declare readonly type: "Rebate";
+
+  @NumberAttribute({ alias: "Amount" })
+  public readonly amount: number;
+
+  @ForeignKeyAttribute(() => Vendor, { alias: "VendorId" })
+  public readonly vendorId: ForeignKey<Vendor>;
+
+  @BelongsTo(() => Vendor, { foreignKey: "vendorId" })
+  public readonly vendor: Vendor;
 }
 
 @Entity
@@ -1272,6 +1289,7 @@ export {
   ArrayOfUnionsEntity,
   DiscriminatedUnionEntity,
   Vendor,
+  Rebate,
   Discovery,
   Vehicle,
   Car,

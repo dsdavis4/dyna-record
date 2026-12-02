@@ -1,10 +1,15 @@
 import Metadata from "../../metadata/index.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { EntityClass, ForeignKeyProperty, Optional } from "../../types.js";
-import { type ForeignEntityAttribute } from "../types.js";
+import { type ForeignKeyTo } from "../types.js";
 
-interface HasOneProps<T extends DynaRecord> {
-  foreignKey: ForeignEntityAttribute<T> & keyof T;
+interface HasOneProps<T extends DynaRecord, K extends DynaRecord> {
+  /**
+   * The foreign key on the target entity that references this entity. It must
+   * be declared to reference this entity: as `ForeignKey<ThisEntity>`, a
+   * polymorphic foreign key listing it, or a bare `ForeignKey`.
+   */
+  foreignKey: ForeignKeyTo<T, K>;
 }
 
 /**
@@ -35,7 +40,7 @@ interface HasOneProps<T extends DynaRecord> {
  */
 function HasOne<T extends DynaRecord, K extends DynaRecord>(
   getTarget: () => EntityClass<T>,
-  props: HasOneProps<T>
+  props: HasOneProps<T, K>
 ) {
   return function (
     _value: undefined,

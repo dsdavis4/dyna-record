@@ -1,6 +1,11 @@
 import type DynaRecord from "../DynaRecord.js";
 import { type EntityAttributesOnly } from "../operations/types.js";
-import type { NullableForeignKey, ForeignKey, Optional } from "../types.js";
+import type {
+  NullableForeignKey,
+  ForeignKey,
+  Optional,
+  ExtractForeignKeyTarget
+} from "../types.js";
 
 /**
  * Returns attributes on the provided model which are EntityAttributes of type ForeignKey
@@ -11,6 +16,28 @@ export type ForeignEntityAttribute<T extends DynaRecord> = {
     : T[K] extends NullableForeignKey
       ? Optional<K>
       : never;
+}[keyof EntityAttributesOnly<T>];
+
+/**
+ * The foreign key attributes of `T` that can reference `Parent`: those whose
+ * declared target includes `Parent`. A bare `ForeignKey`, whose target is
+ * `DynaRecord`, can reference any entity; a polymorphic foreign key can
+ * reference each of its targets.
+ *
+ * A parent's `@HasOne` and `@HasMany` name one of these, so a relationship
+ * cannot point at a foreign key that references some other entity.
+ *
+ * @typeParam T - The child entity declaring the foreign key.
+ * @typeParam Parent - The parent entity declaring the relationship.
+ */
+export type ForeignKeyTo<T extends DynaRecord, Parent extends DynaRecord> = {
+  [K in keyof EntityAttributesOnly<T>]-?: K extends keyof T
+    ? NonNullable<T[K]> extends ForeignKey | NonNullable<NullableForeignKey>
+      ? [Parent] extends [ExtractForeignKeyTarget<T[K]>]
+        ? K
+        : never
+      : never
+    : never;
 }[keyof EntityAttributesOnly<T>];
 
 /**

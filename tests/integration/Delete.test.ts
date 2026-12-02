@@ -19,7 +19,6 @@ import {
   Founder,
   Order,
   Customer,
-  PaymentMethod,
   MyClassWithAllAttributeTypes,
   Profile,
   Shipment,
@@ -2259,7 +2258,7 @@ describe("Delete", () => {
       it("misclassifies a typed foreign key beside a HasOne to the same entity", async () => {
         // Known limit: the types tell a BelongsTo from a HasOne only by whether
         // a typed foreign key to the same entity exists. Here one does, so
-        // paymentMethod reads as a BelongsTo backed by backupPaymentMethodId
+        // terminal reads as a BelongsTo backed by backupTerminalId
         // and the key's target guard is refused. The condition compiler reads
         // the relationship metadata and throws a FilterError for the shapes
         // the types get wrong
@@ -2270,19 +2269,30 @@ describe("Delete", () => {
           @StringAttribute({ alias: "Name" })
           public readonly name: string;
 
-          @ForeignKeyAttribute(() => PaymentMethod, {
-            alias: "BackupPaymentMethodId"
+          @ForeignKeyAttribute(() => KioskTerminal, {
+            alias: "BackupTerminalId"
           })
-          public readonly backupPaymentMethodId: ForeignKey<PaymentMethod>;
+          public readonly backupTerminalId: ForeignKey<KioskTerminal>;
 
-          @HasOne(() => PaymentMethod, { foreignKey: "customerId" })
-          public readonly paymentMethod?: PaymentMethod;
+          @HasOne(() => KioskTerminal, { foreignKey: "kioskId" })
+          public readonly terminal?: KioskTerminal;
+        }
+
+        @Entity
+        class KioskTerminal extends MockTable {
+          declare readonly type: "KioskTerminal";
+
+          @StringAttribute({ alias: "Label" })
+          public readonly label: string;
+
+          @ForeignKeyAttribute(() => Kiosk, { alias: "KioskId" })
+          public readonly kioskId: ForeignKey<Kiosk>;
         }
 
         await Kiosk.delete("123", {
           condition: {
             // @ts-expect-error: known limit — read as backing a BelongsTo; the compiler decides at run time
-            backupPaymentMethodId: { target: { lastFour: "1234" } }
+            backupTerminalId: { target: { label: "Front" } }
           }
         }).catch(() => {
           Logger.log("Testing types");

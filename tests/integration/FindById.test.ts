@@ -22,6 +22,7 @@ import {
   DiscriminatedUnionEntity,
   ArrayOfUnionsEntity,
   Vendor,
+  Rebate,
   Discovery,
   Vehicle,
   Car
@@ -1399,7 +1400,7 @@ describe("FindById", () => {
     });
 
     it("will resolve multiple includes where one child shares parent ID via @IdAttribute", async () => {
-      expect.assertions(6);
+      expect.assertions(7);
 
       const vendorId = "58217330-f0c1-70d3-3395-0d8bd15ff95e";
 
@@ -1424,26 +1425,25 @@ describe("FindById", () => {
         UpdatedAt: "2023-09-16T04:26:31.148Z"
       };
 
-      const orders: Array<MockTableEntityTableItem<Order>> = [
+      const rebates: Array<MockTableEntityTableItem<Rebate>> = [
         {
           PK: `Vendor#${vendorId}`,
-          SK: "Order#order-1",
-          Id: "order-1",
-          Type: "Order",
-          CustomerId: vendorId,
-          PaymentMethodId: "pm-1",
-          OrderDate: "2023-10-01T00:00:00.000Z",
+          SK: "Rebate#rebate-1",
+          Id: "rebate-1",
+          Type: "Rebate",
+          VendorId: vendorId,
+          Amount: 25,
           CreatedAt: "2023-10-01T00:00:00.000Z",
           UpdatedAt: "2023-10-01T00:00:00.000Z"
         }
       ];
 
       mockQuery.mockResolvedValueOnce({
-        Items: [vendor, discovery, ...orders]
+        Items: [vendor, discovery, ...rebates]
       });
 
       const result = await Vendor.findById(vendorId, {
-        include: [{ association: "discovery" }, { association: "orders" }]
+        include: [{ association: "discovery" }, { association: "rebates" }]
       });
 
       expect(result).toBeInstanceOf(Vendor);
@@ -1451,7 +1451,8 @@ describe("FindById", () => {
       expect(result?.discovery).toBeDefined();
       expect(result?.discovery).toBeInstanceOf(Discovery);
       expect(result?.discovery?.details).toEqual("Discovery details");
-      expect(result?.orders).toHaveLength(1);
+      expect(result?.rebates).toHaveLength(1);
+      expect(result?.rebates[0]).toBeInstanceOf(Rebate);
     });
 
     it("will serialize object attributes on included related entities", async () => {

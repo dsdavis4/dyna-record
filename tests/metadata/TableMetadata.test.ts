@@ -3216,11 +3216,90 @@ describe("TableMetadata", () => {
                 target: "Discovery",
                 foreignKey: "vendorId"
               },
-              orders: {
+              rebates: {
                 type: "HasMany",
-                propertyName: "orders",
-                target: "Order",
-                foreignKey: "customerId"
+                propertyName: "rebates",
+                target: "Rebate",
+                foreignKey: "vendorId"
+              }
+            }
+          },
+          Rebate: {
+            tableClassName: "MockTable",
+            attributes: {
+              id: { name: "id", alias: "Id", kind: "string", nullable: false },
+              type: {
+                name: "type",
+                alias: "Type",
+                kind: "string",
+                nullable: false
+              },
+              createdAt: {
+                name: "createdAt",
+                alias: "CreatedAt",
+                kind: "date",
+                nullable: false
+              },
+              updatedAt: {
+                name: "updatedAt",
+                alias: "UpdatedAt",
+                kind: "date",
+                nullable: false
+              },
+              amount: {
+                name: "amount",
+                alias: "Amount",
+                kind: "number",
+                nullable: false
+              },
+              vendorId: {
+                name: "vendorId",
+                alias: "VendorId",
+                kind: "foreignKey",
+                nullable: false,
+                foreignKeyTarget: "Vendor"
+              }
+            },
+            tableAttributes: {
+              Id: { name: "id", alias: "Id", kind: "string", nullable: false },
+              Type: {
+                name: "type",
+                alias: "Type",
+                kind: "string",
+                nullable: false
+              },
+              CreatedAt: {
+                name: "createdAt",
+                alias: "CreatedAt",
+                kind: "date",
+                nullable: false
+              },
+              UpdatedAt: {
+                name: "updatedAt",
+                alias: "UpdatedAt",
+                kind: "date",
+                nullable: false
+              },
+              Amount: {
+                name: "amount",
+                alias: "Amount",
+                kind: "number",
+                nullable: false
+              },
+              VendorId: {
+                name: "vendorId",
+                alias: "VendorId",
+                kind: "foreignKey",
+                nullable: false,
+                foreignKeyTarget: "Vendor"
+              }
+            },
+            relationships: {
+              vendor: {
+                type: "BelongsTo",
+                propertyName: "vendor",
+                target: "Vendor",
+                foreignKey: "vendorId"
               }
             }
           },
@@ -3667,7 +3746,7 @@ describe("TableMetadata", () => {
                 type: "HasOne",
                 propertyName: "profile",
                 target: "Profile",
-                foreignKey: "userId"
+                foreignKey: "teacherId"
               }
             }
           },
@@ -4103,6 +4182,18 @@ describe("TableMetadata", () => {
                 nullable: false,
                 foreignKeyTarget: "Student"
               },
+
+              teacherId: {
+                name: "teacherId",
+
+                alias: "teacherId",
+
+                kind: "foreignKey",
+
+                nullable: true,
+
+                foreignKeyTarget: "Teacher"
+              },
               alternateEmail: {
                 name: "alternateEmail",
                 alias: "alternateEmail",
@@ -4147,6 +4238,18 @@ describe("TableMetadata", () => {
                 kind: "foreignKey",
                 nullable: false,
                 foreignKeyTarget: "Student"
+              },
+
+              teacherId: {
+                name: "teacherId",
+
+                alias: "teacherId",
+
+                kind: "foreignKey",
+
+                nullable: true,
+
+                foreignKeyTarget: "Teacher"
               },
               alternateEmail: {
                 name: "alternateEmail",
