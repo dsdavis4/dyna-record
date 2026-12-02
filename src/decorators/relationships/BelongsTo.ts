@@ -20,6 +20,13 @@ import type { ForeignEntityAttribute } from "../types.js";
  * any one of several entities. List the same classes as the foreign key, and
  * type the property as their union. Narrow an included parent on its `type`.
  *
+ * Each parent declares an ordinary `@HasOne` or `@HasMany` through the foreign
+ * key, and different parents may use different kinds. Metadata initialization
+ * rejects a BelongsTo whose classes differ from its foreign key's, and a
+ * parent that declares a `uniDirectional` `@HasMany` through the same foreign
+ * key, since this BelongsTo keeps a copy of the parent in this entity's
+ * partition.
+ *
  * @example
  * ```typescript
  * @Entity

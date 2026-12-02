@@ -1,6 +1,11 @@
 import type DynaRecord from "../DynaRecord.js";
 import Logger from "../Logger.js";
-import type { MakeOptional, Optional } from "../types.js";
+import type {
+  EntityClass,
+  ForeignKeyProperty,
+  MakeOptional,
+  Optional
+} from "../types.js";
 import TableMetadata from "./TableMetadata.js";
 import EntityMetadata from "./EntityMetadata.js";
 import AttributeMetadata from "./AttributeMetadata.js";
@@ -13,7 +18,10 @@ import type {
 } from "./VectorIndexMetadata.js";
 import VectorIndexRegistry from "./VectorIndexRegistry.js";
 import { createRelationshipInstance } from "./relationship-metadata/utils.js";
-import type { RelationshipMetadata } from "./relationship-metadata/index.js";
+import {
+  PolymorphicOwnedByRelationship,
+  type RelationshipMetadata
+} from "./relationship-metadata/index.js";
 import type {
   AttributeKind,
   AttributeMetadataStorage,
@@ -64,6 +72,27 @@ class MetadataStorage {
    * at initialization instead of holding a reference back to this store
    */
   readonly #vectorIndexes = new VectorIndexRegistry();
+
+  /**
+   * The parents registering a uni-directional HasMany over each foreign key,
+   * keyed by child entity name then foreign key. Reconciled in init(): over a
+   * polymorphic foreign key they become one OwnedBy entry listing every
+   * parent, where registration alone keeps only the first
+   */
+  readonly #ownedByParents: Record<
+    string,
+    Record<string, Array<EntityClass<DynaRecord>>>
+  > = {};
+
+  /**
+   * Attributes registered under a name that a polymorphic foreign key also
+   * claims for its type field, or the reverse. Recorded at registration,
+   * because whichever registers last overwrites the other; reported in init()
+   */
+  readonly #typeFieldCollisions: Array<{
+    entityName: string;
+    attributeName: string;
+  }> = [];
 
   /**
    * Side registry of @Searchable marks (attribute names keyed by entity name).
@@ -214,6 +243,14 @@ class MetadataStorage {
     options: RelationshipMetadata
   ): void {
     const entityMetadata = this.#entities[entityName];
+
+    if (options.type === "OwnedBy" && !("polymorphic" in options)) {
+      const parents = ((this.#ownedByParents[entityName] ??= {})[
+        options.foreignKey
+      ] ??= []);
+      if (!parents.includes(options.target)) parents.push(options.target);
+    }
+
     if (!(options.propertyName in entityMetadata.relationships)) {
       entityMetadata.relationships[options.propertyName] =
         createRelationshipInstance(options);
@@ -248,11 +285,29 @@ class MetadataStorage {
     const entityMetadata = this.#entities[entityName];
     const { defaultAttributes } = this.#tables[entityMetadata.tableClassName];
 
+    const isDefaultField = options.attributeName in defaultAttributes;
+
+    // A type field must be an attribute of its own. Registering it over a
+    // default field or another attribute, or another attribute over it, would
+    // silently replace one with the other. Registering the same attribute
+    // again (every instance runs its initializers) is not a collision
+    const isRegistered = options.attributeName in entityMetadata.attributes;
+    if (
+      (options.typeFieldFor !== undefined && isDefaultField) ||
+      (isRegistered &&
+        entityMetadata.attributes[options.attributeName].typeFieldFor !==
+          options.typeFieldFor)
+    ) {
+      this.#typeFieldCollisions.push({
+        entityName,
+        attributeName: options.attributeName
+      });
+    }
+
     // The property is a default field assign it, otherwise instantiate new AttributeMetadata
-    const meta =
-      options.attributeName in defaultAttributes
-        ? defaultAttributes[options.attributeName as DefaultFields]
-        : new AttributeMetadata(options);
+    const meta = isDefaultField
+      ? defaultAttributes[options.attributeName as DefaultFields]
+      : new AttributeMetadata(options);
     entityMetadata.addAttribute(meta);
   }
 
@@ -429,6 +484,8 @@ class MetadataStorage {
       this.#initialized = true;
       try {
         this.initVectorSearch();
+        this.reconcilePolymorphicOwnedBy();
+        this.validatePolymorphicForeignKeys();
         this.validateRelationshipForeignKeys();
       } catch (error) {
         this.#initializationError =
@@ -438,6 +495,142 @@ class MetadataStorage {
 
     if (this.#initializationError !== undefined) {
       throw this.#initializationError;
+    }
+  }
+
+  /**
+   * Turns the uni-directional HasMany parents of each polymorphic foreign key
+   * into one OwnedBy entry listing every parent, so each row resolves its link
+   * from its type field. This applies even with a single parent: a
+   * single-target entry would put every row's link in that parent's
+   * partition, whatever the row's type. Foreign keys with a single target
+   * keep the entry registration created, unchanged.
+   */
+  private reconcilePolymorphicOwnedBy(): void {
+    for (const [entityName, byForeignKey] of Object.entries(
+      this.#ownedByParents
+    )) {
+      const entityMeta = this.#entities[entityName];
+
+      for (const [foreignKey, parents] of Object.entries(byForeignKey)) {
+        if (!(foreignKey in entityMeta.attributes)) continue;
+        if (entityMeta.attributes[foreignKey].foreignKeyTargets === undefined) {
+          continue;
+        }
+
+        entityMeta.relationships[foreignKey] =
+          new PolymorphicOwnedByRelationship({
+            propertyName: foreignKey as keyof DynaRecord,
+            foreignKey: foreignKey as ForeignKeyProperty,
+            targets: parents
+          });
+      }
+    }
+  }
+
+  /**
+   * Checks every polymorphic foreign key and the relationships through it,
+   * once every entity is registered.
+   *
+   * @throws When a polymorphic foreign key names no type field, or a type field that is also another attribute or a relationship.
+   * @throws When a polymorphic foreign key lists its own entity among its targets.
+   * @throws When a BelongsTo's targets differ from its foreign key's.
+   * @throws When a parent declares a uni-directional HasMany over a foreign key the child also has a BelongsTo through.
+   * @throws When a parent declares a HasOne or two-way HasMany over a polymorphic foreign key the child has no BelongsTo through, since nothing would write that parent's links.
+   */
+  private validatePolymorphicForeignKeys(): void {
+    for (const [entityName, entityMeta] of Object.entries(this.#entities)) {
+      const entity = entityMeta.EntityClass;
+      const relationships = Object.values(entityMeta.relationships);
+
+      for (const rel of relationships) {
+        if (rel.type !== "BelongsTo") continue;
+        const declaredAt = `${entityName}.${rel.propertyName}`;
+        const targets =
+          rel.foreignKey in entityMeta.attributes
+            ? entityMeta.attributes[rel.foreignKey].foreignKeyTargets
+            : undefined;
+
+        if ("polymorphic" in rel) {
+          if (targets === undefined) {
+            throw new Error(
+              `${declaredAt} lists several targets, but ${entityName}.${rel.foreignKey} is not a polymorphic foreign key`
+            );
+          }
+          if (!sameEntities(rel.targets, targets)) {
+            throw new Error(
+              `${declaredAt} lists ${namesOf(rel.targets)}, but ${entityName}.${rel.foreignKey} references ${namesOf(targets)}: a BelongsTo must list exactly its foreign key's targets`
+            );
+          }
+        } else if (targets !== undefined) {
+          throw new Error(
+            `${declaredAt} names one target, but ${entityName}.${rel.foreignKey} references ${namesOf(targets)}: list every one`
+          );
+        }
+      }
+
+      for (const attr of Object.values(entityMeta.attributes)) {
+        const targets = attr.foreignKeyTargets;
+        if (targets === undefined) continue;
+        const keyName = `${entityName}.${attr.name}`;
+
+        const { typeField } = attr;
+        if (typeField === undefined) {
+          throw new Error(
+            `${keyName} references several entities but names no type field: set 'discriminator' to the property that records which one it references`
+          );
+        }
+
+        if (
+          this.#typeFieldCollisions.some(
+            collision =>
+              collision.entityName === entityName &&
+              collision.attributeName === typeField
+          ) ||
+          entityMeta.attributes[typeField].typeFieldFor !== attr.name
+        ) {
+          throw new Error(
+            `${keyName} names '${typeField}' as its type field, but ${entityName} also uses '${typeField}' for another attribute: the type field must be a property of its own`
+          );
+        }
+
+        if (typeField in entityMeta.relationships) {
+          throw new Error(
+            `${keyName} names '${typeField}' as its type field, but ${entityName}.${typeField} is a relationship: the type field must be a property of its own`
+          );
+        }
+
+        if (targets.some(target => target === entity)) {
+          throw new Error(
+            `${keyName} lists ${entityName} among its targets: a polymorphic foreign key cannot reference its own entity`
+          );
+        }
+
+        const belongsTo = relationships.find(
+          rel => rel.type === "BelongsTo" && rel.foreignKey === attr.name
+        );
+
+        for (const [parentName, parentMeta] of Object.entries(this.#entities)) {
+          for (const rel of Object.values(parentMeta.relationships)) {
+            if (rel.type !== "HasOne" && rel.type !== "HasMany") continue;
+            if (rel.target !== entity || rel.foreignKey !== attr.name) continue;
+
+            const declaredAt = `${parentName}.${rel.propertyName}`;
+
+            if (rel.type === "HasMany" && rel.uniDirectional === true) {
+              if (belongsTo !== undefined) {
+                throw new Error(
+                  `${declaredAt} is a uniDirectional HasMany through ${keyName}, but ${entityName}.${belongsTo.propertyName} is a BelongsTo through the same foreign key, which keeps a copy of every target in ${entityName}'s partition: remove uniDirectional or the BelongsTo`
+                );
+              }
+            } else if (belongsTo === undefined) {
+              throw new Error(
+                `${declaredAt} is a ${rel.type} through ${keyName}, but ${entityName} declares no BelongsTo through it, so nothing would write ${parentName}'s links: add the BelongsTo, or make the relationship a uniDirectional HasMany`
+              );
+            }
+          }
+        }
+      }
     }
   }
 
@@ -642,3 +835,17 @@ class MetadataStorage {
 }
 
 export default MetadataStorage;
+
+/**
+ * Whether two lists hold the same entity classes, in any order.
+ */
+const sameEntities = (
+  a: ReadonlyArray<EntityClass<DynaRecord>>,
+  b: ReadonlyArray<EntityClass<DynaRecord>>
+): boolean => a.length === b.length && a.every(cls => b.includes(cls));
+
+/**
+ * The names of entity classes, for error messages.
+ */
+const namesOf = (classes: ReadonlyArray<EntityClass<DynaRecord>>): string =>
+  classes.map(cls => cls.name).join(", ");

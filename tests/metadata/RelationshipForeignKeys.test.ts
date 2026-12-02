@@ -235,7 +235,7 @@ describe("a HasOne or HasMany must name a foreign key that references its entity
     it("throws when a HasOne names a polymorphic foreign key that does not list the entity", async () => {
       expect.assertions(2);
       const modules = await loadFresh();
-      const { Entity, ForeignKeyAttribute, HasOne } = modules;
+      const { Entity, ForeignKeyAttribute, HasOne, BelongsTo } = modules;
       const FreshTable = freshTable(modules);
 
       @Entity
@@ -267,6 +267,9 @@ describe("a HasOne or HasMany must name a foreign key that references its entity
         public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
         declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+
+        @BelongsTo(() => [Shop, Kiosk], { foreignKey: "ownerId" })
+        public readonly owner: Shop | Kiosk;
       }
 
       const message =
@@ -280,7 +283,7 @@ describe("a HasOne or HasMany must name a foreign key that references its entity
     it("throws for a HasMany through a polymorphic foreign key that does not list the entity", async () => {
       expect.assertions(1);
       const modules = await loadFresh();
-      const { Entity, ForeignKeyAttribute, HasMany } = modules;
+      const { Entity, ForeignKeyAttribute, HasMany, BelongsTo } = modules;
       const FreshTable = freshTable(modules);
 
       @Entity
@@ -312,6 +315,9 @@ describe("a HasOne or HasMany must name a foreign key that references its entity
         public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
         declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+
+        @BelongsTo(() => [Shop, Kiosk], { foreignKey: "ownerId" })
+        public readonly owner: Shop | Kiosk;
       }
 
       expect(() => FreshTable.metadata()).toThrow(
@@ -324,7 +330,14 @@ describe("a HasOne or HasMany must name a foreign key that references its entity
     it("resolves when every parent is listed by the polymorphic foreign key", async () => {
       expect.assertions(2);
       const modules = await loadFresh();
-      const { Entity, ForeignKeyAttribute, HasOne, HasMany, Logger } = modules;
+      const {
+        Entity,
+        ForeignKeyAttribute,
+        HasOne,
+        HasMany,
+        BelongsTo,
+        Logger
+      } = modules;
       const warn = vi.spyOn(Logger, "warn");
       const FreshTable = freshTable(modules);
 
@@ -354,6 +367,9 @@ describe("a HasOne or HasMany must name a foreign key that references its entity
         public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
         declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+
+        @BelongsTo(() => [Shop, Kiosk], { foreignKey: "ownerId" })
+        public readonly owner: Shop | Kiosk;
       }
 
       expect(() => FreshTable.metadata()).not.toThrow();

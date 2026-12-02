@@ -93,7 +93,18 @@ export interface PolymorphicForeignKeyOptions<
  *
  * The foreign key must be declared as `ForeignKey` (or, when nullable,
  * `NullableForeignKey`) of exactly the listed classes, and the type field as
- * `EntityType` of the same classes for this foreign key.
+ * `EntityType` of the same classes for this foreign key, with
+ * `declare readonly`. `create` and `update` then take the foreign key and its
+ * type field together.
+ *
+ * Metadata initialization rejects a polymorphic foreign key that names no type
+ * field, names a type field that is also another attribute or a relationship,
+ * or lists its own entity among its targets. Initialization also rejects a
+ * parent's `@HasOne` or two-way `@HasMany` through the foreign key when this
+ * entity declares no `@BelongsTo` through it, since nothing would write that
+ * parent's links, and a `uniDirectional` `@HasMany` when it does. Each is an
+ * error naming the entity and property, thrown on the first metadata access
+ * and on every one after it.
  *
  * @example
  * ```typescript
@@ -213,7 +224,9 @@ function ForeignKeyAttribute(
       }
 
       const typeField =
-        typeof props?.discriminator === "string" ? props.discriminator : "";
+        typeof props?.discriminator === "string" && props.discriminator !== ""
+          ? props.discriminator
+          : undefined;
 
       Metadata.addEntityAttribute(entityName, {
         attributeName,
@@ -225,7 +238,9 @@ function ForeignKeyAttribute(
         alias: props?.alias
       });
 
-      if (typeField === "") return;
+      // Metadata initialization reports a polymorphic foreign key with no
+      // type field
+      if (typeField === undefined) return;
 
       const targetNames = target.map(cls => cls.name);
       const [first, ...rest] = targetNames;
