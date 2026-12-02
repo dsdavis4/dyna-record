@@ -10,7 +10,9 @@ import type {
   PolymorphicBelongsToRelationship,
   PolymorphicOwnedByRelationship,
   BelongsToOrOwnedByRelationship,
-  ForeignKeyAttributeMetadata
+  ForeignKeyAttributeMetadata,
+  PolymorphicForeignKeyAttributeMetadata,
+  SingleTargetBelongsToOrOwnedBy
 } from "./index.js";
 import type DynaRecord from "../DynaRecord.js";
 import { ValidationError } from "../errors.js";
@@ -23,7 +25,9 @@ import {
   isHasOneRelationship,
   isOwnedByRelationship,
   isRelationshipMetadataWithForeignKey,
-  isForeignKeyAttributeMetadata
+  isForeignKeyAttributeMetadata,
+  isPolymorphicForeignKeyAttributeMetadata,
+  resolveRelationshipTarget
 } from "./utils.js";
 
 type EntityClass = new (...args: unknown[]) => DynaRecord;
@@ -287,6 +291,80 @@ class EntityMetadata {
     return this.foreignKeyAttributes.filter(
       attr => !associatedForeignKeys.has(attr.name)
     );
+  }
+
+  /**
+   * Returns the entity's polymorphic foreign keys, each with its targets and
+   * type field.
+   */
+  public get polymorphicForeignKeyAttributes(): PolymorphicForeignKeyAttributeMetadata[] {
+    return Object.values(this.attributes).filter(
+      isPolymorphicForeignKeyAttributeMetadata
+    );
+  }
+
+  /**
+   * Returns the BelongsTo and OwnedBy relationships a row maintains, each
+   * resolved to the single target the row references. A polymorphic
+   * relationship resolves from the row's type field; one the row's type does
+   * not cover, or a row with no type, contributes nothing.
+   *
+   * @param row - The row's attributes, keyed by attribute name.
+   * @returns The row's relationships, each with one target.
+   */
+  public resolveBelongsToOrOwnedByRelationships(
+    row: object
+  ): SingleTargetBelongsToOrOwnedBy[] {
+    return this.belongsToOrOwnedByRelationships.reduce<
+      SingleTargetBelongsToOrOwnedBy[]
+    >((acc, rel) => {
+      const resolved = resolveRelationshipTarget(
+        rel,
+        this.typeFieldValue(rel.foreignKey, row)
+      );
+      if (resolved !== undefined) acc.push(resolved);
+      return acc;
+    }, []);
+  }
+
+  /**
+   * Returns the value a row stores in the type field of a foreign key, or
+   * `undefined` when the foreign key is not polymorphic.
+   *
+   * @param foreignKey - The foreign key's attribute name.
+   * @param row - The row's attributes, keyed by attribute name.
+   */
+  public typeFieldValue(foreignKey: string, row: object): unknown {
+    if (!(foreignKey in this.attributes)) return undefined;
+    const { typeField } = this.attributes[foreignKey];
+    if (typeField === undefined) return undefined;
+    return (row as Record<string, unknown>)[typeField];
+  }
+
+  /**
+   * Throws when a write sets one of a polymorphic foreign key and its type
+   * field without the other. The pair identifies the parent, so both are set,
+   * both are cleared, or neither is written.
+   *
+   * @param attributes - The attributes being written, keyed by attribute name.
+   * @throws {ValidationError} When a polymorphic foreign key and its type field are not written together.
+   */
+  public assertPolymorphicPairs(attributes: object): void {
+    const values = attributes as Record<string, unknown>;
+
+    for (const { name, typeField } of this.polymorphicForeignKeyAttributes) {
+      const hasKey = name in values && values[name] !== undefined;
+      const hasType = typeField in values && values[typeField] !== undefined;
+      const keySet = hasKey && values[name] !== null;
+      const typeSet = hasType && values[typeField] !== null;
+
+      if (hasKey !== hasType || keySet !== typeSet) {
+        const entityName = this.EntityClass.name;
+        throw new ValidationError(
+          `${entityName}.${name} and ${entityName}.${typeField} identify the parent together: set both, clear both, or leave both out`
+        );
+      }
+    }
   }
 }
 

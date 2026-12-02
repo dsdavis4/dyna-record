@@ -40,7 +40,10 @@ import {
   mockEmbeddingProviderCalls,
   mockArticleEmbeddingProviderCalls,
   Photo,
-  Poster
+  Poster,
+  Swatch,
+  Annotation,
+  Thumbnail
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -3538,6 +3541,650 @@ describe("Create", () => {
             }
           ]
         );
+      });
+    });
+  });
+
+  describe("polymorphic foreign keys", () => {
+    const now = "2023-10-16T03:31:35.918Z";
+
+    const showroom = {
+      PK: "Showroom#s1",
+      SK: "Showroom",
+      id: "s1",
+      type: "Showroom",
+      Name: "Downtown",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z"
+    };
+
+    const product = {
+      PK: "Product#p1",
+      SK: "Product",
+      id: "p1",
+      type: "Product",
+      Title: "Lamp",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z"
+    };
+
+    beforeEach(() => {
+      vi.setSystemTime(new Date(now));
+      mockedGenerateId.mockReturnValueOnce("uuid1");
+    });
+
+    it("links a child to a parent that has one of it, under the HasOne key", async () => {
+      expect.assertions(5);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: showroom }]
+      });
+
+      const photo = await Photo.create({
+        ownerId: "s1",
+        ownerType: "Showroom",
+        url: "cover.png"
+      });
+
+      const photoAttributes = {
+        id: "uuid1",
+        type: "Photo",
+        OwnerId: "s1",
+        OwnerType: "Showroom",
+        Url: "cover.png",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(photo).toEqual({
+        pk: "Photo#uuid1",
+        sk: "Photo",
+        id: "uuid1",
+        type: "Photo",
+        ownerId: "s1",
+        ownerType: "Showroom",
+        url: "cover.png",
+        createdAt: new Date(now),
+        updatedAt: new Date(now)
+      });
+      expect(photo).toBeInstanceOf(Photo);
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Photo#uuid1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              // The parent the type field names exists
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              // Showroom has one Photo, so the link is keyed by the child's type
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Showroom#s1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              // The parent's copy in the child's partition
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Photo#uuid1",
+                    SK: "Showroom",
+                    id: "s1",
+                    type: "Showroom",
+                    Name: "Downtown",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-02T00:00:00.000Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("links a child to a parent that has many of it, under the HasMany key", async () => {
+      expect.assertions(3);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: product }]
+      });
+
+      await Photo.create({
+        ownerId: "p1",
+        ownerType: "Product",
+        url: "front.png"
+      });
+
+      const photoAttributes = {
+        id: "uuid1",
+        type: "Photo",
+        OwnerId: "p1",
+        OwnerType: "Product",
+        Url: "front.png",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Photo#uuid1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              // Product has many Photos, so the link is keyed by the child's id
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Product#p1",
+                    SK: "Photo#uuid1",
+                    ...photoAttributes
+                  }
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Photo#uuid1",
+                    SK: "Product",
+                    id: "p1",
+                    type: "Product",
+                    Title: "Lamp",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-02T00:00:00.000Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("checks the parent under the stated type, even when another type has the same id", async () => {
+      expect.assertions(2);
+
+      // A Showroom s1 exists, but the Photo names a Product s1, which does not
+      mockTransactGetItems.mockResolvedValueOnce({ Responses: [{}] });
+
+      await Photo.create({
+        ownerId: "s1",
+        ownerType: "Product",
+        url: "front.png"
+      });
+
+      const photoAttributes = {
+        id: "uuid1",
+        type: "Photo",
+        OwnerId: "s1",
+        OwnerType: "Product",
+        Url: "front.png",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#s1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      // No parent copy is written for a parent the read did not find; the
+      // existence check fails the transaction
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Photo#uuid1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#s1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Product#s1",
+                    SK: "Photo#uuid1",
+                    ...photoAttributes
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("rejects a second child for a parent that has one of it", async () => {
+      expect.assertions(2);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: showroom }]
+      });
+      mockSend
+        .mockResolvedValueOnce("Prefetch data")
+        .mockImplementationOnce(() => {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "ConditionalCheckFailed" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        });
+
+      try {
+        await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "second.png"
+        });
+      } catch (e: any) {
+        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Showroom with id: s1 already has an associated Photo"
+          )
+        ]);
+      }
+    });
+
+    it.each([
+      ["Product", "p1"],
+      ["Showroom", "s1"]
+    ] as const)(
+      "links a foreign-key-only child into its uniDirectional %s parent's partition only",
+      async (parentType, parentId) => {
+        expect.assertions(2);
+
+        await Swatch.create({
+          sampleOfId: parentId,
+          sampleOfType: parentType,
+          color: "teal"
+        });
+
+        const swatchAttributes = {
+          id: "uuid1",
+          type: "Swatch",
+          SampleOfId: parentId,
+          SampleOfType: parentType,
+          Color: "teal",
+          createdAt: now,
+          updatedAt: now
+        };
+
+        // No BelongsTo, so nothing is read and no parent copy is written
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      PK: "Swatch#uuid1",
+                      SK: "Swatch",
+                      ...swatchAttributes
+                    }
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: `${parentType}#${parentId}`, SK: parentType },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      PK: `${parentType}#${parentId}`,
+                      SK: "Swatch#uuid1",
+                      ...swatchAttributes
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      }
+    );
+
+    it("checks that a parent no relationship covers exists, and writes no link", async () => {
+      expect.assertions(2);
+
+      await Annotation.create({
+        subjectId: "p1",
+        subjectType: "Product",
+        body: "Fragile"
+      });
+
+      expect(mockSend.mock.calls).toEqual([[{ name: "TransactWriteCommand" }]]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Annotation#uuid1",
+                    SK: "Annotation",
+                    id: "uuid1",
+                    type: "Annotation",
+                    SubjectId: "p1",
+                    SubjectType: "Product",
+                    Body: "Fragile",
+                    createdAt: now,
+                    updatedAt: now
+                  }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("skips the existence checks but still writes the link when referentialIntegrityCheck is false", async () => {
+      expect.assertions(1);
+
+      await Swatch.create(
+        { sampleOfId: "p1", sampleOfType: "Product", color: "teal" },
+        { referentialIntegrityCheck: false }
+      );
+
+      const swatchAttributes = {
+        id: "uuid1",
+        type: "Swatch",
+        SampleOfId: "p1",
+        SampleOfType: "Product",
+        Color: "teal",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Swatch#uuid1",
+                    SK: "Swatch",
+                    ...swatchAttributes
+                  }
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Product#p1",
+                    SK: "Swatch#uuid1",
+                    ...swatchAttributes
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("writes only the child when a nullable pair is left out", async () => {
+      expect.assertions(2);
+
+      await Poster.create({ caption: "Sale" });
+
+      expect(mockSend.mock.calls).toEqual([[{ name: "TransactWriteCommand" }]]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Poster#uuid1",
+                    SK: "Poster",
+                    id: "uuid1",
+                    type: "Poster",
+                    Caption: "Sale",
+                    createdAt: now,
+                    updatedAt: now
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("fails with the existing error when an @IdAttribute polymorphic foreign key repeats across types", async () => {
+      expect.assertions(3);
+
+      mockSend.mockImplementationOnce(() => {
+        throw new TransactionCanceledException({
+          message: "MockMessage",
+          CancellationReasons: [
+            { Code: "ConditionalCheckFailed" },
+            { Code: "None" }
+          ],
+          $metadata: {}
+        });
+      });
+
+      // A Thumbnail for Product main already took the id main
+      try {
+        await Thumbnail.create({
+          ownerId: "main",
+          ownerType: "Showroom",
+          url: "showroom.png"
+        });
+      } catch (e: any) {
+        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Thumbnail with id: main already exists"
+          )
+        ]);
+      }
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Thumbnail#main",
+                    SK: "Thumbnail",
+                    id: "main",
+                    type: "Thumbnail",
+                    OwnerId: "main",
+                    OwnerType: "Showroom",
+                    Url: "showroom.png",
+                    createdAt: now,
+                    updatedAt: now
+                  }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#main", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    describe("runtime backstop", () => {
+      it("rejects a nullable foreign key without its type field before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the type field is missing; this exercises the runtime backstop
+          Poster.create({ caption: "Sale", placementId: "s1" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType identify the parent together: set both, clear both, or leave both out"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a type field without its nullable foreign key before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the foreign key is missing; this exercises the runtime backstop
+          Poster.create({ caption: "Sale", placementType: "Showroom" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType identify the parent together: set both, clear both, or leave both out"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a required type field that is left out before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the type field is missing; this exercises the runtime backstop
+          Photo.create({ ownerId: "s1", url: "cover.png" })
+        ).rejects.toThrow(ValidationError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a type name that is not a target before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Photo.create({
+            ownerId: "s1",
+            // @ts-expect-error: 'Order' is not a target; this exercises the runtime backstop
+            ownerType: "Order",
+            url: "cover.png"
+          })
+        ).rejects.toThrow(ValidationError);
+        expect(mockSend).not.toHaveBeenCalled();
       });
     });
   });

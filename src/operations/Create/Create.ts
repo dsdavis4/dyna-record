@@ -11,7 +11,6 @@ import OperationBase from "../OperationBase.js";
 import {
   extractForeignKeyFromEntity,
   buildBelongsToLinkKey,
-  requireSingleTarget,
   attachWriteCondition,
   compileWriteCondition
 } from "../utils/index.js";
@@ -67,7 +66,9 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * - Generates any required reserved attributes (like `id`, `createdAt`, and `updatedAt`).
    * - Inserts the new entity record into DynamoDB, ensuring it doesn't already exist.
    * - For each defined "BelongsTo" relationship, ensures the related entity exists and creates
-   *   a corresponding denormalized "link" record.
+   *   a corresponding denormalized "link" record. A polymorphic relationship links only the
+   *   parent the row's type field names; a polymorphic foreign key whose target no
+   *   relationship covers still has that target's existence checked.
    * - If the entity's creation implies that related records must also be denormalized into its own
    *   partition (due to "BelongsTo" links), retrieves and inserts those link records.
    * - When a write condition is given, creates only if every guard on the rows the entity references holds, in the same transaction.
@@ -76,7 +77,8 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition.
    * @returns A promise that resolves to the newly created entity with all attributes, including automatically set fields.
    * @throws If the entity already exists, a uniqueness violation error is raised.
-   * @throws If a required foreign key does not correspond to an existing entity, an error is raised (unless referentialIntegrityCheck is false).
+   * @throws If a required foreign key does not correspond to an existing entity, an error is raised (unless referentialIntegrityCheck is false). A polymorphic foreign key's parent is checked under the type its type field names.
+   * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not set together, or the type field names an entity the foreign key does not reference.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
    */
   public async run(
@@ -88,6 +90,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
 
     const entityAttrs =
       this.entityMetadata.parseRawEntityDefinedAttributes(attributes);
+    this.entityMetadata.assertPolymorphicPairs(entityAttrs);
 
     // Validated and compiled before the parent read and any embedding call, so
     // an invalid condition costs nothing
@@ -121,6 +124,10 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
       referentialIntegrityCheck
     );
     this.buildStandaloneForeignKeyConditionChecks(
+      entityData,
+      referentialIntegrityCheck
+    );
+    this.buildUnlinkedPolymorphicConditionChecks(
       entityData,
       referentialIntegrityCheck
     );
@@ -287,11 +294,10 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
   ): void {
     const tableName = this.tableMetadata.name;
 
-    const relMetadata = this.entityMetadata.belongsToOrOwnedByRelationships;
+    const relMetadata =
+      this.entityMetadata.resolveBelongsToOrOwnedByRelationships(entityData);
 
-    for (const relMeta of relMetadata.map(rel =>
-      requireSingleTarget(rel, "Create")
-    )) {
+    for (const relMeta of relMetadata) {
       const foreignKey = extractForeignKeyFromEntity(relMeta, entityData);
 
       if (foreignKey != null) {
@@ -362,6 +368,56 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
   }
 
   /**
+   * Adds DynamoDB condition checks for polymorphic foreign keys whose target,
+   * for this row, no BelongsTo or OwnedBy relationship covers. A covered
+   * target's existence is checked with its link; an uncovered one gets no
+   * link, so its existence is checked here.
+   *
+   * @param entityData - Attributes being persisted for the new entity.
+   * @param referentialIntegrityCheck - Whether to perform referential integrity checks.
+   * @private
+   */
+  private buildUnlinkedPolymorphicConditionChecks(
+    entityData: EntityAttributesOnly<DynaRecord>,
+    referentialIntegrityCheck: boolean
+  ): void {
+    if (!referentialIntegrityCheck) return;
+
+    const linkedForeignKeys = new Set<string>(
+      this.entityMetadata
+        .resolveBelongsToOrOwnedByRelationships(entityData)
+        .map(relMeta => relMeta.foreignKey)
+    );
+
+    for (const attrMeta of this.entityMetadata
+      .polymorphicForeignKeyAttributes) {
+      if (linkedForeignKeys.has(attrMeta.name)) continue;
+
+      const foreignKey = entityData[attrMeta.name as keyof typeof entityData];
+      const typeValue = this.entityMetadata.typeFieldValue(
+        attrMeta.name,
+        entityData
+      );
+      const target = attrMeta.foreignKeyTargets.find(
+        cls => cls.name === typeValue
+      );
+      if (!isString(foreignKey) || target === undefined) continue;
+
+      this.#transactionBuilder.addConditionCheck(
+        {
+          TableName: this.tableMetadata.name,
+          Key: {
+            [this.partitionKeyAlias]: target.partitionKeyValue(foreignKey),
+            [this.sortKeyAlias]: target.name
+          },
+          ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
+        },
+        `${target.name} with ID '${foreignKey}' does not exist`
+      );
+    }
+  }
+
+  /**
    * Retrieves the DynamoDB items for all entities that the new entity references via "BelongsTo" relationships.
    *
    * **What it does:**
@@ -380,11 +436,9 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     const transactionBuilder = new TransactGetBuilder(
       this.tableMetadata.dynamo
     );
-    const relMetas = this.entityMetadata.relationships;
-
-    const belongsToRelMetas = Object.values(relMetas)
-      .filter(relMeta => isBelongsToRelationship(relMeta))
-      .map(relMeta => requireSingleTarget(relMeta, "Create"));
+    const belongsToRelMetas = this.entityMetadata
+      .resolveBelongsToOrOwnedByRelationships(entityData)
+      .filter(relMeta => isBelongsToRelationship(relMeta));
 
     belongsToRelMetas.forEach(relMeta => {
       const fk = extractForeignKeyFromEntity(relMeta, entityData);

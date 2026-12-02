@@ -4778,6 +4778,35 @@ describe("TableMetadata", () => {
 
     const url = { name: "url", alias: "Url", kind: "string", nullable: false };
 
+    const stringAttribute = (name: string, alias: string) => ({
+      name,
+      alias,
+      kind: "string",
+      nullable: false
+    });
+
+    const foreignKeyTo = (name: string, alias: string, typeField: string) => ({
+      name,
+      alias,
+      kind: "foreignKey",
+      nullable: false,
+      foreignKeyTargets: ["Product", "Showroom"],
+      typeField
+    });
+
+    const typeFieldOf = (
+      name: string,
+      alias: string,
+      typeFieldFor: string
+    ) => ({
+      name,
+      alias,
+      kind: "enum",
+      nullable: false,
+      values: ["Product", "Showroom"],
+      typeFieldFor
+    });
+
     const placementId = {
       name: "placementId",
       alias: "PlacementId",
@@ -4833,6 +4862,13 @@ describe("TableMetadata", () => {
               propertyName: "coverPhoto",
               target: "Photo",
               foreignKey: "ownerId"
+            },
+            swatches: {
+              type: "HasMany",
+              propertyName: "swatches",
+              target: "Swatch",
+              foreignKey: "sampleOfId",
+              uniDirectional: true
             }
           }
         },
@@ -4862,6 +4898,13 @@ describe("TableMetadata", () => {
               propertyName: "photos",
               target: "Photo",
               foreignKey: "ownerId"
+            },
+            swatches: {
+              type: "HasMany",
+              propertyName: "swatches",
+              target: "Swatch",
+              foreignKey: "sampleOfId",
+              uniDirectional: true
             }
           }
         },
@@ -4905,6 +4948,79 @@ describe("TableMetadata", () => {
               foreignKey: "placementId"
             }
           }
+        },
+        Swatch: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            sampleOfId: foreignKeyTo(
+              "sampleOfId",
+              "SampleOfId",
+              "sampleOfType"
+            ),
+            sampleOfType: typeFieldOf(
+              "sampleOfType",
+              "SampleOfType",
+              "sampleOfId"
+            ),
+            color: stringAttribute("color", "Color")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            SampleOfId: foreignKeyTo(
+              "sampleOfId",
+              "SampleOfId",
+              "sampleOfType"
+            ),
+            SampleOfType: typeFieldOf(
+              "sampleOfType",
+              "SampleOfType",
+              "sampleOfId"
+            ),
+            Color: stringAttribute("color", "Color")
+          },
+          relationships: {
+            // Both parents' uniDirectional HasMany, merged into one entry
+            sampleOfId: {
+              type: "OwnedBy",
+              propertyName: "sampleOfId",
+              targets: ["Showroom", "Product"],
+              foreignKey: "sampleOfId"
+            }
+          }
+        },
+        Annotation: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            subjectId: foreignKeyTo("subjectId", "SubjectId", "subjectType"),
+            subjectType: typeFieldOf("subjectType", "SubjectType", "subjectId"),
+            body: stringAttribute("body", "Body")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            SubjectId: foreignKeyTo("subjectId", "SubjectId", "subjectType"),
+            SubjectType: typeFieldOf("subjectType", "SubjectType", "subjectId"),
+            Body: stringAttribute("body", "Body")
+          },
+          relationships: {}
+        },
+        Thumbnail: {
+          tableClassName: "GalleryTable",
+          idField: "ownerId",
+          attributes: {
+            ...defaultAttributes,
+            ownerId: foreignKeyTo("ownerId", "OwnerId", "ownerType"),
+            ownerType: typeFieldOf("ownerType", "OwnerType", "ownerId"),
+            url: stringAttribute("url", "Url")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            OwnerId: foreignKeyTo("ownerId", "OwnerId", "ownerType"),
+            OwnerType: typeFieldOf("ownerType", "OwnerType", "ownerId"),
+            Url: stringAttribute("url", "Url")
+          },
+          relationships: {}
         }
       });
     });

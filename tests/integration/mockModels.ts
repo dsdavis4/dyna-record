@@ -1216,6 +1216,9 @@ class Showroom extends GalleryTable {
 
   @HasOne(() => Photo, { foreignKey: "ownerId" })
   public readonly coverPhoto?: Photo;
+
+  @HasMany(() => Swatch, { foreignKey: "sampleOfId", uniDirectional: true })
+  public readonly swatches: Swatch[];
 }
 
 @Entity
@@ -1227,6 +1230,9 @@ class Product extends GalleryTable {
 
   @HasMany(() => Photo, { foreignKey: "ownerId" })
   public readonly photos: Photo[];
+
+  @HasMany(() => Swatch, { foreignKey: "sampleOfId", uniDirectional: true })
+  public readonly swatches: Swatch[];
 }
 
 @Entity
@@ -1272,6 +1278,64 @@ class Poster extends GalleryTable {
 
   @StringAttribute({ alias: "Caption" })
   public readonly caption: string;
+}
+
+// A Swatch samples a Product or a Showroom through a foreign key alone; both
+// parents keep their swatches as a uni-directional HasMany
+@Entity
+class Swatch extends GalleryTable {
+  declare readonly type: "Swatch";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "SampleOfId",
+    discriminator: "sampleOfType",
+    discriminatorAlias: "SampleOfType"
+  })
+  public readonly sampleOfId: ForeignKey<Product | Showroom>;
+
+  declare readonly sampleOfType: EntityType<Product | Showroom, "sampleOfId">;
+
+  @StringAttribute({ alias: "Color" })
+  public readonly color: string;
+}
+
+// An Annotation references a Product or a Showroom through a foreign key
+// alone, and neither parent declares a relationship to it
+@Entity
+class Annotation extends GalleryTable {
+  declare readonly type: "Annotation";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "SubjectId",
+    discriminator: "subjectType",
+    discriminatorAlias: "SubjectType"
+  })
+  public readonly subjectId: ForeignKey<Product | Showroom>;
+
+  declare readonly subjectType: EntityType<Product | Showroom, "subjectId">;
+
+  @StringAttribute({ alias: "Body" })
+  public readonly body: string;
+}
+
+// A Thumbnail takes its owner's id as its own, through @IdAttribute on the
+// polymorphic foreign key
+@Entity
+class Thumbnail extends GalleryTable {
+  declare readonly type: "Thumbnail";
+
+  @IdAttribute
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "OwnerId",
+    discriminator: "ownerType",
+    discriminatorAlias: "OwnerType"
+  })
+  public readonly ownerId: ForeignKey<Product | Showroom>;
+
+  declare readonly ownerType: EntityType<Product | Showroom, "ownerId">;
+
+  @StringAttribute({ alias: "Url" })
+  public readonly url: string;
 }
 
 export {
@@ -1339,5 +1403,8 @@ export {
   Showroom,
   Product,
   Photo,
-  Poster
+  Poster,
+  Swatch,
+  Annotation,
+  Thumbnail
 };
