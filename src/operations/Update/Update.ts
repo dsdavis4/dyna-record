@@ -31,7 +31,8 @@ import {
   expressionBuilder,
   renderUpdateExpression,
   extractForeignKeyFromEntity,
-  flattenObjectForUpdate
+  flattenObjectForUpdate,
+  pinPolymorphicForeignKeys
 } from "../utils/index.js";
 import OperationBase from "../OperationBase.js";
 import type {
@@ -277,7 +278,11 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         preFetch.newBelongsToEntityLookup,
         referentialIntegrityCheck
       );
-      this.buildPolymorphicPins(preFetch.entityPreUpdate);
+      pinPolymorphicForeignKeys(
+        this.EntityClass,
+        preFetch.entityPreUpdate,
+        this.transactionBuilder
+      );
     } else {
       // Relationship-free entities have no prefetch and therefore no stored
       // value to compare — a payload carrying the searchable attribute embeds
@@ -1044,56 +1049,6 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         `${this.EntityClass.name} already has an associated ${newRel.target.name}`,
         referentialIntegrityCheck
       );
-    }
-  }
-
-  /**
-   * For each polymorphic foreign key, pins the pair read before the update on
-   * the entity's own row.
-   *
-   * The pin holds the foreign key and its type field to their stored values,
-   * or to absent when the entity had no parent. Every copy and link the update
-   * writes was chosen from that pair, so a concurrent change to it must fail
-   * the update rather than leave copies in the wrong partition. A failed pin
-   * is reported as a concurrent change, as the library's other pins are.
-   *
-   * @param entityPreUpdate - The entity as read before the update.
-   * @private
-   */
-  private buildPolymorphicPins(
-    entityPreUpdate: EntityAttributesOnly<DynaRecord>
-  ): void {
-    const entityName = this.EntityClass.name;
-    const { id } = entityPreUpdate;
-    const row = existingEntityRow(this.EntityClass, id);
-
-    for (const attrMeta of this.entityMetadata
-      .polymorphicForeignKeyAttributes) {
-      const { name, typeField } = attrMeta;
-      const typeFieldMeta = this.entityMetadata.attributes[typeField];
-      const storedForeignKey = this.entityMetadata.attributeValue(
-        entityPreUpdate,
-        name
-      );
-      const storedType = this.entityMetadata.attributeValue(
-        entityPreUpdate,
-        typeField
-      );
-
-      const failureMessage = isString(storedForeignKey)
-        ? `${entityName} with ID '${id}' no longer references ${String(storedType)} with ID '${storedForeignKey}': its foreign key '${name}' was changed by a concurrent write`
-        : `${entityName} with ID '${id}' was given a parent through its foreign key '${name}' by a concurrent write`;
-
-      this.transactionBuilder.addPin(row, {
-        attribute: attrMeta.alias,
-        ...(isString(storedForeignKey) && { value: storedForeignKey }),
-        failureMessage
-      });
-      this.transactionBuilder.addPin(row, {
-        attribute: typeFieldMeta.alias,
-        ...(isString(storedType) && { value: storedType }),
-        failureMessage
-      });
     }
   }
 
