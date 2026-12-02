@@ -3573,6 +3573,189 @@ describe("Create", () => {
       mockedGenerateId.mockReturnValueOnce("uuid1");
     });
 
+    describe("write conditions", () => {
+      it("guards the parent the create sets under its type's branch", async () => {
+        expect.assertions(1);
+
+        mockTransactGetItems.mockResolvedValueOnce({
+          Responses: [{ Item: showroom }]
+        });
+
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          { condition: { owner: { Showroom: { name: "Downtown" } } } }
+        );
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Photo#uuid1",
+                      SK: "Photo",
+                      id: "uuid1",
+                      type: "Photo",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      OwnerId: "s1",
+                      OwnerType: "Showroom",
+                      Url: "a.png"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Showroom" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: { "#Name": "Name" },
+                    ExpressionAttributeValues: { ":wc1_Name1": "Downtown" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Showroom#s1",
+                      SK: "Photo",
+                      id: "uuid1",
+                      type: "Photo",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      OwnerId: "s1",
+                      OwnerType: "Showroom",
+                      Url: "a.png"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Photo#uuid1",
+                      SK: "Showroom",
+                      id: "s1",
+                      type: "Showroom",
+                      Name: "Downtown",
+                      createdAt: "2024-01-01T00:00:00.000Z",
+                      updatedAt: "2024-01-02T00:00:00.000Z"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("guards a foreign-key-only parent through the target wrapper", async () => {
+        expect.assertions(1);
+
+        await Swatch.create(
+          { sampleOfId: "p1", sampleOfType: "Product", color: "red" },
+          {
+            condition: {
+              sampleOfId: { target: { Product: { title: "Lamp" } } }
+            }
+          }
+        );
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Swatch#uuid1",
+                      SK: "Swatch",
+                      id: "uuid1",
+                      type: "Swatch",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      SampleOfId: "p1",
+                      SampleOfType: "Product",
+                      Color: "red"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Title = :wc1_Title1))",
+                    ExpressionAttributeNames: { "#Title": "Title" },
+                    ExpressionAttributeValues: { ":wc1_Title1": "Lamp" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Product#p1",
+                      SK: "Swatch#uuid1",
+                      id: "uuid1",
+                      type: "Swatch",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      SampleOfId: "p1",
+                      SampleOfType: "Product",
+                      Color: "red"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("rejects a type the condition has no branch for before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Photo.create(
+            { ownerId: "p1", ownerType: "Product", url: "a.png" },
+            { condition: { owner: { Showroom: {} } } }
+          )
+        ).rejects.toThrow(
+          new FilterError(
+            'Invalid write condition for "owner": the create sets "ownerType" to Product, which the condition has no branch for. Add a Product branch'
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a guard on a nullable pair the create leaves out before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Poster.create(
+            { caption: "c" },
+            { condition: { placement: { Showroom: {} } } }
+          )
+        ).rejects.toThrow(
+          new FilterError(
+            'Invalid write condition for "placement": the create does not set "placementId", so there is no row for the guard to check'
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+    });
+
     it("links a child to a parent that has one of it, under the HasOne key", async () => {
       expect.assertions(5);
 
@@ -4405,6 +4588,50 @@ describe("Create", () => {
     });
 
     describe("polymorphic foreign keys", () => {
+      it("guards a polymorphic parent with one condition per target type", async () => {
+        // @ts-expect-no-error: a branch for the type the create sets
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          { condition: { owner: { Showroom: { name: "N" } } } }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          {
+            condition: {
+              // @ts-expect-error: a polymorphic parent takes a map by type, not one condition
+              owner: { name: "N" }
+            }
+          }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          {
+            condition: {
+              owner: {
+                // @ts-expect-error: title is a Product attribute, not a Showroom one
+                Showroom: { title: "T" }
+              }
+            }
+          }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: the map inside target on a foreign-key-only parent
+        await Swatch.create(
+          { sampleOfId: "p1", sampleOfType: "Product", color: "red" },
+          { condition: { sampleOfId: { target: { Product: { title: "T" } } } } }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
       it("requires the foreign key and its type field together", async () => {
         // @ts-expect-no-error: the foreign key and its type field together
         await Photo.create({

@@ -19,6 +19,7 @@ import {
 } from "../../filter-utils/index.js";
 import Metadata, {
   type EntityMetadata,
+  type PolymorphicForeignKeyAttributeMetadata,
   type RelationshipMetadata
 } from "../../metadata/index.js";
 import {
@@ -26,12 +27,13 @@ import {
   isForeignKeyAttributeMetadata,
   isHasManyRelationship,
   isHasOneRelationship,
-  isOwnedByRelationship
+  isOwnedByRelationship,
+  isPolymorphicForeignKeyAttributeMetadata,
+  isPolymorphicRelationship
 } from "../../metadata/utils.js";
 import type { EntityClass } from "../../types.js";
 import { isString } from "../../utils.js";
 import type { EntityAttributesOnly } from "../types.js";
-import { requireSingleTarget } from "./utils.js";
 
 /**
  * The write operation a condition guards. Decides which keys a condition may
@@ -136,9 +138,42 @@ export interface CompiledHasAndBelongsToManyGuard
 }
 
 /**
+ * One branch of a polymorphic parent guard: the condition on one target's row
+ *
+ * @property {EntityClass<DynaRecord>} target - The target the branch is for
+ * @property {ConditionFragment} condition - The condition on that target's row
+ */
+export interface CompiledPolymorphicBranch {
+  target: EntityClass<DynaRecord>;
+  condition: ConditionFragment;
+}
+
+/**
+ * A guard on the parent a polymorphic foreign key references: a polymorphic
+ * BelongsTo, or a `target` guard on a polymorphic foreign key with none. The
+ * parent's type decides which branch is checked
+ *
+ * @property {string} foreignKey - The polymorphic foreign key attribute on the written entity
+ * @property {string} typeField - Its type field
+ * @property {ReadonlyArray<EntityClass<DynaRecord>>} targets - Every entity the foreign key references
+ * @property {Map<string, CompiledPolymorphicBranch>} branches - The condition per listed target type name
+ * @property {object} [payloadParent] - The parent the write sets, when the payload sets the pair. That parent is the target; otherwise the stored one is
+ */
+export interface CompiledPolymorphicParentGuard {
+  kind: "polymorphicParent";
+  guard: TargetWriteConditionGuard;
+  foreignKey: string;
+  typeField: string;
+  targets: ReadonlyArray<EntityClass<DynaRecord>>;
+  branches: Map<string, CompiledPolymorphicBranch>;
+  payloadParent?: { id: string; type: string };
+}
+
+/**
  * A compiled guard on a row other than the written entity's own
  */
 export type CompiledTargetGuard =
+  | CompiledPolymorphicParentGuard
   | CompiledParentGuard
   | CompiledHasOneGuard
   | CompiledHasManyGuard
@@ -376,12 +411,16 @@ const compileFragment = (
  * @returns The location (EX: `"customer"`, `"orders" entry "o1"`, `"organizationId" target`)
  */
 const describeConditionLocation = (
-  guard: TargetWriteConditionGuard
+  guard: TargetWriteConditionGuard,
+  branch?: string
 ): string => {
-  if (guard.kind === "foreignKey") return `"${guard.name}" target`;
-  return guard.id === undefined
-    ? `"${guard.name}"`
-    : `"${guard.name}" entry "${guard.id}"`;
+  const location =
+    guard.kind === "foreignKey"
+      ? `"${guard.name}" target`
+      : guard.id === undefined
+        ? `"${guard.name}"`
+        : `"${guard.name}" entry "${guard.id}"`;
+  return branch === undefined ? location : `${location} branch "${branch}"`;
 };
 
 /**
@@ -392,6 +431,7 @@ const describeConditionLocation = (
  * @param conditions - The condition on its row
  * @param guard - The guard the condition belongs to, which a rejection names
  * @param transactionBuilder - The transaction, for the placeholder prefix
+ * @param branch - The polymorphic branch the condition is under, which a rejection names
  * @returns The compiled fragment
  * @throws {FilterError} When the filter builder rejects the condition: its error, prefixed with where the condition sits, which the builder never sees, and kept as the `cause`
  */
@@ -399,7 +439,8 @@ const compileTargetFragment = (
   Target: EntityClass<DynaRecord>,
   conditions: Record<string, unknown>,
   guard: TargetWriteConditionGuard,
-  transactionBuilder: TransactWriteBuilder
+  transactionBuilder: TransactWriteBuilder,
+  branch?: string
 ): ConditionFragment => {
   const prefix = transactionBuilder.nextPlaceholderPrefix();
   const { alias: partitionKeyAlias } = Metadata.getEntityTable(
@@ -417,7 +458,7 @@ const compileTargetFragment = (
   } catch (error) {
     if (!(error instanceof FilterError)) throw error;
     throw new FilterError(
-      `Invalid write condition for ${describeConditionLocation(guard)}: ${error.message}`,
+      `Invalid write condition for ${describeConditionLocation(guard, branch)}: ${error.message}`,
       { cause: error }
     );
   }
@@ -568,6 +609,127 @@ const payloadForeignKeyOf = (
 };
 
 /**
+ * Validates the parent a polymorphic guard targets against the payload: a
+ * create must set the pair, an update may not clear it, and a parent the
+ * payload sets must have a branch, or the guard could never hold
+ * @param props - The compile props
+ * @param key - The condition key, for the error
+ * @param attrMeta - The polymorphic foreign key
+ * @param branches - The listed target type names
+ * @returns The parent the payload sets, if it sets both halves of the pair
+ */
+const payloadPolymorphicParentOf = (
+  props: CompileWriteConditionProps,
+  key: string,
+  attrMeta: PolymorphicForeignKeyAttributeMetadata,
+  branches: ReadonlyMap<string, unknown>
+): { id: string; type: string } | undefined => {
+  const { payload } = props;
+  const { name: foreignKey, typeField } = attrMeta;
+  const id =
+    payload === undefined ? undefined : readAttribute(payload, foreignKey);
+  const type =
+    payload === undefined ? undefined : readAttribute(payload, typeField);
+
+  if (props.operation === "create" && !isString(id)) {
+    throw new FilterError(
+      `Invalid write condition for "${key}": the create does not set "${foreignKey}", so there is no row for the guard to check`
+    );
+  }
+
+  if (id === null) {
+    throw new FilterError(
+      `Invalid write condition for "${key}": the same update clears "${foreignKey}", so there is no row for the guard to check`
+    );
+  }
+
+  // Half a pair is rejected by the operation's own pair check, before
+  // anything is sent, so it sets no parent here
+  if (!isString(id) || !isString(type)) return undefined;
+
+  if (!branches.has(type)) {
+    throw new FilterError(
+      `Invalid write condition for "${key}": the ${props.operation} sets "${typeField}" to ${type}, which the condition has no branch for. Add a ${type} branch`
+    );
+  }
+
+  return { id, type };
+};
+
+/**
+ * Compiles a guard on the parent a polymorphic foreign key references: a map
+ * from target type name to a condition on that target's row, compiling one
+ * fragment per listed type
+ * @param props - The compile props
+ * @param attrMeta - The polymorphic foreign key
+ * @param guard - The guard, which a rejection names
+ * @param key - The condition key, for the error
+ * @param branchesValue - The map of type name to condition
+ * @returns The compiled guard
+ * @throws {FilterError} When the map is not an object, is empty, names a type the foreign key does not reference, holds a malformed condition, or leaves out the type the payload sets
+ */
+const compilePolymorphicParentGuard = (
+  props: CompileWriteConditionProps,
+  attrMeta: PolymorphicForeignKeyAttributeMetadata,
+  guard: TargetWriteConditionGuard,
+  key: string,
+  branchesValue: unknown
+): CompiledPolymorphicParentGuard => {
+  const targets = attrMeta.foreignKeyTargets;
+  const targetNames = targets.map(target => target.name);
+
+  if (!isConditionObject(branchesValue)) {
+    throw new FilterError(
+      `Invalid write condition for ${describeConditionLocation(guard)}: a polymorphic parent is guarded by a map from its type to a condition on that type's row (EX: { ${targetNames[0]}: {} })`
+    );
+  }
+
+  const entries = Object.entries(branchesValue);
+  if (entries.length === 0) {
+    throw new FilterError(
+      `Invalid write condition for ${describeConditionLocation(guard)}: the map names no type, so no parent could pass. Name at least one of ${targetNames.join(", ")}`
+    );
+  }
+
+  const branches = new Map<string, CompiledPolymorphicBranch>();
+  for (const [type, condition] of entries) {
+    const target = targets.find(candidate => candidate.name === type);
+    if (target === undefined) {
+      throw new FilterError(
+        `Invalid write condition for ${describeConditionLocation(guard)}: "${type}" is not a type "${attrMeta.name}" references. Valid types are: ${targetNames.join(", ")}`
+      );
+    }
+    branches.set(type, {
+      target,
+      condition: compileTargetFragment(
+        target,
+        targetConditionOf(key, condition),
+        guard,
+        props.transactionBuilder,
+        type
+      )
+    });
+  }
+
+  const payloadParent = payloadPolymorphicParentOf(
+    props,
+    key,
+    attrMeta,
+    branches
+  );
+
+  return {
+    kind: "polymorphicParent",
+    guard,
+    foreignKey: attrMeta.name,
+    typeField: attrMeta.typeField,
+    targets,
+    branches,
+    ...(payloadParent !== undefined && { payloadParent })
+  };
+};
+
+/**
  * Compiles the guards one relationship key holds
  * @param props - The compile props
  * @param relationship - The relationship the key names
@@ -582,7 +744,29 @@ const compileRelationshipGuards = (
   value: unknown
 ): CompiledTargetGuard[] => {
   const { transactionBuilder } = props;
-  const { target } = requireSingleTarget(relationship, "A write condition");
+
+  // OwnedBy relationships never reach here, so a polymorphic one is a BelongsTo
+  if (isPolymorphicRelationship(relationship)) {
+    const attrMeta = Metadata.getEntity(props.EntityClass.name).attributes[
+      relationship.foreignKey
+    ];
+    if (!isPolymorphicForeignKeyAttributeMetadata(attrMeta)) {
+      throw new Error(
+        `The polymorphic relationship '${key}' of ${props.EntityClass.name} has no polymorphic foreign key '${relationship.foreignKey}'`
+      );
+    }
+    return [
+      compilePolymorphicParentGuard(
+        props,
+        attrMeta,
+        { kind: "relationship", name: key },
+        key,
+        value
+      )
+    ];
+  }
+
+  const { target } = relationship;
 
   if (props.operation === "create" && !isBelongsToRelationship(relationship)) {
     throw new FilterError(
@@ -735,6 +919,48 @@ const compileForeignKeyGuard = (
 };
 
 /**
+ * Compiles a `target` guard on the parent a polymorphic foreign key
+ * references, holding a map from target type name to condition. A foreign key
+ * backing a polymorphic BelongsTo is guarded under the relationship instead
+ * @param props - The compile props
+ * @param entityMeta - The written entity's metadata
+ * @param attrMeta - The polymorphic foreign key
+ * @param value - The guard
+ * @returns The compiled guard
+ */
+const compilePolymorphicForeignKeyGuard = (
+  props: CompileWriteConditionProps,
+  entityMeta: EntityMetadata,
+  attrMeta: PolymorphicForeignKeyAttributeMetadata,
+  value: Record<string, unknown>
+): CompiledPolymorphicParentGuard => {
+  const key = attrMeta.name;
+  const otherKeys = Object.keys(value).filter(name => name !== "target");
+  if (otherKeys.length > 0) {
+    throw new FilterError(
+      `Invalid write condition for "${key}": a foreign key holds either a condition on its own value or a target guard, never both (found ${otherKeys.join(", ")} beside target). Put the value condition in a $or branch`
+    );
+  }
+
+  const belongsTo = entityMeta.belongsToRelationships.find(
+    relationship => relationship.foreignKey === key
+  );
+  if (belongsTo !== undefined) {
+    throw new FilterError(
+      `Invalid write condition for "${key}": this foreign key backs the BelongsTo relationship "${belongsTo.propertyName}". Guard the row it references under "${belongsTo.propertyName}" instead`
+    );
+  }
+
+  return compilePolymorphicParentGuard(
+    props,
+    attrMeta,
+    { kind: "foreignKey", name: key },
+    key,
+    value.target
+  );
+};
+
+/**
  * Rejects a relationship named inside a `$or` branch: DynamoDB evaluates a
  * condition against one row, so OR never spans rows. Anything else in a
  * branch is left to the filter builder
@@ -775,16 +1001,19 @@ const assertSelfOnlyBranches = (
  *   fragment for its own row (not accepted on create)
  * - its relationships by property name: a BelongsTo or HasOne takes a
  *   condition on the related row, a HasMany or HasAndBelongsToMany takes
- *   `{ id, condition }` entries (only a BelongsTo on create)
+ *   `{ id, condition }` entries (only a BelongsTo on create). A polymorphic
+ *   BelongsTo takes a map from target type name to a condition on that
+ *   target's row
  * - a foreign key that backs no BelongsTo — the child side of a
  *   uni-directional HasMany, or a standalone foreign key — holding a `target`
- *   guard on the parent it references
+ *   guard on the parent it references, which is the same map by type when the
+ *   foreign key is polymorphic
  *
  * Each fragment compiles with its own placeholder prefix from the operation's
  * transaction.
  * @param props - The condition, the entity and the write it guards
  * @returns The compiled condition
- * @throws {FilterError} When the condition names an unknown or fixed key, a relationship inside `$or`, a key the operation does not accept, a target guard on a BelongsTo's foreign key, a value condition beside a target, an id twice, a guard the payload rules out, or a malformed shape
+ * @throws {FilterError} When the condition names an unknown or fixed key, a relationship inside `$or`, a key the operation does not accept, a target guard on a BelongsTo's foreign key, a value condition beside a target, an id twice, a guard the payload rules out, or a malformed shape; and for a polymorphic parent, an empty map, a type the foreign key does not reference, or no branch for the type the payload sets
  */
 export const compileWriteCondition = (
   props: CompileWriteConditionProps
@@ -815,6 +1044,14 @@ export const compileWriteCondition = (
     if (relationship !== undefined && !isOwnedByRelationship(relationship)) {
       guards.push(
         ...compileRelationshipGuards(props, relationship, key, value)
+      );
+    } else if (
+      attribute !== undefined &&
+      isPolymorphicForeignKeyAttributeMetadata(attribute) &&
+      isTargetGuard(value)
+    ) {
+      guards.push(
+        compilePolymorphicForeignKeyGuard(props, entityMeta, attribute, value)
       );
     } else if (
       attribute !== undefined &&
@@ -861,7 +1098,9 @@ export const compileWriteCondition = (
       operation !== "create" &&
       guards.some(
         guard =>
-          guard.kind === "parent" && guard.payloadForeignKey === undefined
+          (guard.kind === "parent" && guard.payloadForeignKey === undefined) ||
+          (guard.kind === "polymorphicParent" &&
+            guard.payloadParent === undefined)
       )
   };
 };
@@ -921,22 +1160,80 @@ const resolveTargetGuard = (
 ): void => {
   const { EntityClass } = props.compiled;
   const { id } = props;
-  const consumerGuard = {
+  const consumerGuardWith = (condition: ConditionFragment): ConsumerGuard => ({
     entity: EntityClass.name,
     id,
     guard: guard.guard,
-    condition: guard.condition
-  };
-  const missing = (): void => {
+    condition
+  });
+  const missing = (reason?: string): void => {
+    const references =
+      guard.kind === "polymorphicParent"
+        ? guard.targets.map(target => target.name).join(" or ")
+        : guard.target.name;
     resolved.missing.push(
       new WriteConditionFailedError(
-        `Write condition failed on ${EntityClass.name} with ID '${id}': ${describeGuard(guard.guard)} references no ${guard.target.name}`,
+        `Write condition failed on ${EntityClass.name} with ID '${id}': ${describeGuard(guard.guard)} ${reason ?? `references no ${references}`}`,
         { entity: EntityClass.name, id, guards: [guard.guard] }
       )
     );
   };
 
   switch (guard.kind) {
+    case "polymorphicParent": {
+      const selfRow = existingEntityRow(EntityClass, id);
+      const stored = props.stored;
+      const storedId =
+        stored === undefined
+          ? undefined
+          : readAttribute(stored, guard.foreignKey);
+      const storedType =
+        stored === undefined
+          ? undefined
+          : readAttribute(stored, guard.typeField);
+      const { payloadParent } = guard;
+      const targetsPayload =
+        payloadParent !== undefined &&
+        (payloadParent.id !== storedId || payloadParent.type !== storedType);
+
+      if (!targetsPayload && stored === undefined) {
+        throw new Error(
+          `The write condition guard on ${describeGuard(guard.guard)} of ${EntityClass.name} targets its stored parent, but no stored row was given`
+        );
+      }
+
+      const parentId = targetsPayload ? payloadParent.id : storedId;
+      const parentType = targetsPayload ? payloadParent.type : storedType;
+      if (!isString(parentId) || !isString(parentType)) {
+        missing();
+        return;
+      }
+
+      // A payload type always has a branch, which compiling checked, so only
+      // a stored parent can be of a type the condition leaves out
+      const branch = guard.branches.get(parentType);
+      if (branch === undefined) {
+        missing(
+          `references ${parentType} with ID '${parentId}', which the condition has no branch for`
+        );
+        return;
+      }
+
+      // The stored pair the guard resolved through is pinned on the entity's
+      // own row by the operation itself (pinPolymorphicForeignKeys), so a
+      // concurrent move is reported as that pin, not as this guard
+      resolved.guards.push({
+        row: existingEntityRow(branch.target, parentId),
+        guard: {
+          ...consumerGuardWith(branch.condition),
+          ...(!targetsPayload && {
+            pinnedBy: { TableName: selfRow.TableName, Key: selfRow.Key }
+          })
+        }
+      });
+      return;
+    }
+
     case "parent": {
       const selfRow = existingEntityRow(EntityClass, id);
       const storedForeignKey =
@@ -978,7 +1275,7 @@ const resolveTargetGuard = (
       resolved.guards.push({
         row: existingEntityRow(guard.target, targetId),
         guard: {
-          ...consumerGuard,
+          ...consumerGuardWith(guard.condition),
           ...(!targetsPayload && {
             pinnedBy: { TableName: selfRow.TableName, Key: selfRow.Key }
           })
@@ -989,6 +1286,18 @@ const resolveTargetGuard = (
 
     case "hasOne":
     case "hasMany": {
+      // A polymorphic child names its parent by the foreign key and its type
+      // field together, so a parent of another type with the same id is not
+      // this one
+      const childForeignKey = Metadata.getEntityAttributes(guard.target.name)[
+        guard.foreignKey
+      ];
+      const typeField = isPolymorphicForeignKeyAttributeMetadata(
+        childForeignKey
+      )
+        ? childForeignKey.typeField
+        : undefined;
+
       const childId =
         guard.kind === "hasMany"
           ? guard.id
@@ -996,7 +1305,9 @@ const resolveTargetGuard = (
               ?.filter(
                 entity =>
                   readAttribute(entity, "type") === guard.target.name &&
-                  readAttribute(entity, guard.foreignKey) === id
+                  readAttribute(entity, guard.foreignKey) === id &&
+                  (typeField === undefined ||
+                    readAttribute(entity, typeField) === EntityClass.name)
               )
               .map(entity => readAttribute(entity, "id"))
               .find(isString);
@@ -1016,15 +1327,30 @@ const resolveTargetGuard = (
             ...entityRowKey(guard.target, childId),
             missingRowMessage: notAssociated
           };
-      const { alias } = Metadata.getEntityAttributes(guard.target.name)[
-        guard.foreignKey
-      ];
-
       resolved.pins.push({
         row: childRow,
-        pin: { attribute: alias, value: id, failureMessage: notAssociated }
+        pin: {
+          attribute: childForeignKey.alias,
+          value: id,
+          failureMessage: notAssociated
+        }
       });
-      resolved.guards.push({ row: childRow, guard: consumerGuard });
+      if (typeField !== undefined) {
+        resolved.pins.push({
+          row: childRow,
+          pin: {
+            attribute: Metadata.getEntityAttributes(guard.target.name)[
+              typeField
+            ].alias,
+            value: EntityClass.name,
+            failureMessage: notAssociated
+          }
+        });
+      }
+      resolved.guards.push({
+        row: childRow,
+        guard: consumerGuardWith(guard.condition)
+      });
       return;
     }
 
@@ -1053,7 +1379,7 @@ const resolveTargetGuard = (
       resolved.guards.push({
         row: existingEntityRow(guard.target, guard.id),
         guard: {
-          ...consumerGuard,
+          ...consumerGuardWith(guard.condition),
           pinnedBy: { TableName: linkRow.TableName, Key: linkRow.Key }
         }
       });
@@ -1094,11 +1420,14 @@ const mergeResolved = (
  * targets the parent the payload sets when it changes the foreign key, and
  * otherwise the stored parent, pinning the stored foreign key on the entity's
  * own row so a concurrent change fails the write instead of checking the
- * wrong row. A HasOne child is found among the earlier read's link copies; a
- * HasOne or HasMany child's row is pinned to reference this entity, and a
- * HasAndBelongsToMany partner's link row must exist.
+ * wrong row. A polymorphic parent is resolved the same way from the foreign
+ * key and its type field together, and checked under the branch for its type;
+ * the operation pins the stored pair itself. A HasOne child is found among the
+ * earlier read's link copies; a HasOne or HasMany child's row is pinned to
+ * reference this entity, by its type field too when the child's foreign key
+ * is polymorphic, and a HasAndBelongsToMany partner's link row must exist.
  * @param props - The compiled condition and the operation's read state
- * @throws {TransactionWriteFailedError} Before anything is sent, when the stored state holds no target for a guard: a null or absent foreign key, or no HasOne child
+ * @throws {TransactionWriteFailedError} Before anything is sent, when the stored state holds no target for a guard: a null or absent foreign key, no HasOne child, or a stored polymorphic parent whose type the condition has no branch for
  */
 export const attachWriteCondition = (
   props: AttachWriteConditionProps

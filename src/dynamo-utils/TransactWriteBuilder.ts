@@ -357,11 +357,28 @@ class TransactionBuilder {
    * Merges a library pin onto its row, the same way as
    * {@link addGuard}. The pin is compiled here, so the expression and the
    * check run against a returned row on cancellation can never disagree.
+   *
+   * A pin the row already carries, on the same attribute with the same value
+   * or the same absence, is not added again: it checks nothing new, and the
+   * first pin's failure message reports the same failure. A pin on the same
+   * attribute with a different value is added, so the write fails, as no row
+   * could hold both.
    * @param row - The row the pin checks
    * @param pin - The pin
    * @throws When a placeholder would be rebound
    */
   public addPin(row: TransactConditionRow, pin: LibraryPin): void {
+    const queued = this.queuedOnRow(row);
+    const alreadyPinned =
+      queued !== undefined &&
+      this.#descriptors
+        .get(queued.index)
+        ?.pins.some(
+          existing =>
+            existing.attribute === pin.attribute && existing.value === pin.value
+        ) === true;
+    if (alreadyPinned) return;
+
     const name = `#${pin.attribute}`;
     let fragment: ConditionFragment;
 

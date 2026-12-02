@@ -25,6 +25,8 @@ export type {
   WriteCondition,
   CreateCondition,
   TargetCondition,
+  PolymorphicTargetCondition,
+  TargetConditionFor,
   RelatedEntityCondition,
   ForeignKeyTargetGuard,
   UntypedForeignKeyTargetError,

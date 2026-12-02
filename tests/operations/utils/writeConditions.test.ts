@@ -56,7 +56,12 @@ import {
   StudentCourse,
   User,
   Warehouse,
-  Website
+  Website,
+  Photo,
+  Poster,
+  Product,
+  Showroom,
+  Swatch
 } from "../../integration/mockModels.js";
 
 vi.mock("@aws-sdk/lib-dynamodb", () => {
@@ -2422,6 +2427,350 @@ describe("writeConditions", () => {
           )
         ]);
       });
+    });
+  });
+
+  describe("polymorphic parents", () => {
+    const photoUpdate = {
+      Update: {
+        TableName: "gallery-table",
+        Key: { PK: "Photo#1", SK: "Photo" },
+        UpdateExpression: "SET #Url = :Url",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeNames: { "#Url": "Url" },
+        ExpressionAttributeValues: { ":Url": "b.png" }
+      }
+    };
+    const queuePhotoUpdate = (builder: TransactWriteBuilder): void => {
+      builder.addUpdate(photoUpdate.Update);
+    };
+    const existingPhotoRow = {
+      TableName: "gallery-table",
+      Key: { PK: "Photo#1", SK: "Photo" },
+      missingRowMessage: "Photo with ID '1' does not exist"
+    };
+    const storedPhoto = (pair: Record<string, string>) => ({
+      id: "1",
+      type: "Photo",
+      url: "a.png",
+      ...pair
+    });
+
+    it("compiles one fragment per listed type, and needs the stored row unless the payload sets the pair", () => {
+      expect.assertions(2);
+
+      const builder = newBuilder();
+      const stored = compile(
+        {
+          EntityClass: Photo,
+          operation: "update",
+          condition: { owner: { Showroom: { name: "N" }, Product: {} } },
+          payload: { url: "b.png" }
+        },
+        builder
+      );
+      const moved = compile({
+        EntityClass: Photo,
+        operation: "update",
+        condition: { owner: { Product: {} } },
+        payload: { ownerId: "p1", ownerType: "Product" }
+      });
+
+      expect(stored).toEqual({
+        EntityClass: Photo,
+        guards: [
+          {
+            kind: "polymorphicParent",
+            guard: { kind: "relationship", name: "owner" },
+            foreignKey: "ownerId",
+            typeField: "ownerType",
+            targets: [Product, Showroom],
+            branches: new Map([
+              [
+                "Showroom",
+                {
+                  target: Showroom,
+                  condition: {
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#Name = :wc1_Name1)",
+                    ExpressionAttributeNames: { "#Name": "Name" },
+                    ExpressionAttributeValues: { ":wc1_Name1": "N" }
+                  }
+                }
+              ],
+              [
+                "Product",
+                {
+                  target: Product,
+                  condition: { ConditionExpression: "attribute_exists(PK)" }
+                }
+              ]
+            ])
+          }
+        ],
+        needsStoredRow: true
+      });
+      expect([moved.needsStoredRow, moved.guards[0]]).toEqual([
+        false,
+        expect.objectContaining({
+          payloadParent: { id: "p1", type: "Product" }
+        })
+      ]);
+    });
+
+    it("treats half a pair in an update payload as setting no parent, leaving the operation's pair check to reject it", () => {
+      expect.assertions(1);
+
+      const compiled = compile({
+        EntityClass: Photo,
+        operation: "update",
+        condition: { owner: { Product: {} } },
+        payload: { ownerId: "p1" }
+      });
+
+      expect(compiled.needsStoredRow).toEqual(true);
+    });
+
+    it.each([
+      [
+        "a create that leaves the pair out",
+        {
+          EntityClass: Poster,
+          operation: "create" as const,
+          condition: { placement: { Showroom: {} } },
+          payload: { caption: "c" }
+        },
+        'Invalid write condition for "placement": the create does not set "placementId", so there is no row for the guard to check'
+      ],
+      [
+        "an update that clears the pair",
+        {
+          EntityClass: Poster,
+          operation: "update" as const,
+          condition: { placement: { Showroom: {} } },
+          payload: { placementId: null, placementType: null }
+        },
+        'Invalid write condition for "placement": the same update clears "placementId", so there is no row for the guard to check'
+      ],
+      [
+        "a map that is not an object",
+        {
+          EntityClass: Photo,
+          operation: "delete" as const,
+          condition: { owner: "Showroom" }
+        },
+        'Invalid write condition for "owner": a polymorphic parent is guarded by a map from its type to a condition on that type\'s row (EX: { Product: {} })'
+      ],
+      [
+        "a branch that is not a condition object",
+        {
+          EntityClass: Photo,
+          operation: "delete" as const,
+          condition: { owner: { Showroom: "open" } }
+        },
+        'Invalid write condition for "owner": a guard on a related row takes a condition object on that row (an empty object requires only that it exists)'
+      ],
+      [
+        "a value condition beside a foreign-key-only target",
+        {
+          EntityClass: Swatch,
+          operation: "delete" as const,
+          condition: {
+            sampleOfId: { target: { Product: {} }, $beginsWith: "p" }
+          }
+        },
+        'Invalid write condition for "sampleOfId": a foreign key holds either a condition on its own value or a target guard, never both (found $beginsWith beside target). Put the value condition in a $or branch'
+      ]
+    ])("rejects %s", (_label, props, message) => {
+      expect.assertions(2);
+      expectFilterError(props, message);
+    });
+
+    it("guards the stored parent's branch, resolved through the stored pair, which the operation pins", async () => {
+      expect.assertions(3);
+
+      const builder = newBuilder();
+      const compiled = compile(
+        {
+          EntityClass: Photo,
+          operation: "update",
+          condition: { owner: { Showroom: { name: "N" } } },
+          payload: { url: "b.png" }
+        },
+        builder
+      );
+      queuePhotoUpdate(builder);
+
+      attachWriteCondition({
+        compiled,
+        id: "1",
+        transactionBuilder: builder,
+        stored: storedPhoto({ ownerId: "s1", ownerType: "Showroom" })
+      });
+
+      expect(await sentItems(builder)).toEqual(
+        transaction([
+          photoUpdate,
+          {
+            ConditionCheck: {
+              TableName: "gallery-table",
+              Key: { PK: "Showroom#s1", SK: "Showroom" },
+              ConditionExpression:
+                "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+              ExpressionAttributeNames: { "#Name": "Name" },
+              ExpressionAttributeValues: { ":wc1_Name1": "N" },
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+            }
+          }
+        ])
+      );
+    });
+
+    it("attributes a failed branch to the operation's pin when the pair moved concurrently", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      const compiled = compile(
+        {
+          EntityClass: Photo,
+          operation: "delete",
+          condition: { owner: { Showroom: {} } }
+        },
+        builder
+      );
+      builder.addDelete({
+        TableName: "gallery-table",
+        Key: { PK: "Photo#1", SK: "Photo" }
+      });
+      builder.addPin(existingPhotoRow, {
+        attribute: "OwnerType",
+        value: "Showroom",
+        failureMessage: "moved"
+      });
+      attachWriteCondition({
+        compiled,
+        id: "1",
+        transactionBuilder: builder,
+        stored: storedPhoto({ ownerId: "s1", ownerType: "Showroom" })
+      });
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ PK: "Photo#1", SK: "Photo", OwnerType: "Product" })
+        },
+        { Code: "ConditionalCheckFailed" }
+      ]);
+
+      const error = await failureOf(async () => {
+        await builder.executeTransaction();
+      });
+
+      expect(error.errors.map(e => e.message)).toEqual([
+        "ConditionalCheckFailed: moved"
+      ]);
+    });
+
+    it("guards the parent the payload moves to, not through the stored pair", async () => {
+      expect.assertions(3);
+
+      const builder = newBuilder();
+      const compiled = compile(
+        {
+          EntityClass: Photo,
+          operation: "update",
+          condition: { owner: { Product: {} } },
+          payload: { ownerId: "s1", ownerType: "Product" }
+        },
+        builder
+      );
+      queuePhotoUpdate(builder);
+
+      attachWriteCondition({
+        compiled,
+        id: "1",
+        transactionBuilder: builder,
+        stored: storedPhoto({ ownerId: "s1", ownerType: "Showroom" })
+      });
+
+      // The same id under another type is another parent
+      expect(await sentItems(builder)).toEqual(
+        transaction([
+          photoUpdate,
+          {
+            ConditionCheck: {
+              TableName: "gallery-table",
+              Key: { PK: "Product#s1", SK: "Product" },
+              ConditionExpression:
+                "attribute_exists(PK) AND (attribute_exists(PK))",
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+            }
+          }
+        ])
+      );
+    });
+
+    it("fails before send when the stored parent's type has no branch", async () => {
+      expect.assertions(2);
+
+      const builder = newBuilder();
+      const compiled = compile(
+        {
+          EntityClass: Photo,
+          operation: "delete",
+          condition: { owner: { Showroom: {} } }
+        },
+        builder
+      );
+
+      const error = await failureOf(() => {
+        attachWriteCondition({
+          compiled,
+          id: "1",
+          transactionBuilder: builder,
+          stored: storedPhoto({ ownerId: "p1", ownerType: "Product" })
+        });
+      });
+
+      expect(error.errors).toEqual([
+        new WriteConditionFailedError(
+          "Write condition failed on Photo with ID '1': relationship 'owner' references Product with ID 'p1', which the condition has no branch for",
+          {
+            entity: "Photo",
+            id: "1",
+            guards: [{ kind: "relationship", name: "owner" }]
+          }
+        )
+      ]);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it("finds no HasOne child among link copies whose type field names another parent", async () => {
+      expect.assertions(2);
+
+      const builder = newBuilder();
+      const compiled = compile(
+        {
+          EntityClass: Showroom,
+          operation: "delete",
+          condition: { coverPhoto: {} }
+        },
+        builder
+      );
+
+      const error = await failureOf(() => {
+        attachWriteCondition({
+          compiled,
+          id: "s1",
+          transactionBuilder: builder,
+          stored: { id: "s1", type: "Showroom" },
+          related: [storedPhoto({ ownerId: "s1", ownerType: "Product" })]
+        });
+      });
+
+      expect(error.errors.map(e => e.message)).toEqual([
+        "Write condition failed on Showroom with ID 's1': relationship 'coverPhoto' references no Photo"
+      ]);
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 

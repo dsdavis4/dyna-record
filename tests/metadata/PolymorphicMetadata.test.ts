@@ -14,10 +14,7 @@ import {
   relationshipTargets,
   resolveRelationshipTarget
 } from "../../src/metadata/utils.js";
-import {
-  buildEntityRelationshipMetaObj,
-  requireSingleTarget
-} from "../../src/operations/utils/utils.js";
+import { buildEntityRelationshipMetaObj } from "../../src/operations/utils/utils.js";
 import { includedRelationshipsFilter } from "../../src/query-utils/Filters.js";
 
 const belongsTo = (entityName: string, propertyName: string) => {
@@ -118,24 +115,6 @@ describe("polymorphic relationship metadata", () => {
       expect(includedRelationshipsFilter("Photo", [owner()])).toEqual({
         $or: [{ type: ["Photo", "Product", "Showroom"] }]
       });
-    });
-  });
-
-  describe("requireSingleTarget", () => {
-    it("throws for a polymorphic relationship, naming the operation and relationship", () => {
-      expect.assertions(1);
-
-      expect(() => requireSingleTarget(owner(), "Update")).toThrow(
-        new Error(
-          "Update does not support the polymorphic relationship 'owner' yet"
-        )
-      );
-    });
-
-    it("returns a single-target relationship unchanged", () => {
-      expect.assertions(1);
-
-      expect(requireSingleTarget(customer(), "Update")).toBe(customer());
     });
   });
 });

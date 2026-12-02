@@ -636,6 +636,81 @@ describe("TransactWriteBuilder", () => {
       ]);
     });
 
+    it("adds a pin the row already carries only once, and keeps a conflicting one", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(
+        {
+          TableName: tableName,
+          Key: orderKey,
+          UpdateExpression: "SET #Status = :Status",
+          ConditionExpression: "attribute_exists(PK)",
+          ExpressionAttributeNames: { "#Status": "Status" },
+          ExpressionAttributeValues: { ":Status": "cancelled" }
+        },
+        orderNotFound
+      );
+      const row = {
+        TableName: tableName,
+        Key: orderKey,
+        missingRowMessage: orderNotFound
+      };
+      builder.addPin(row, {
+        attribute: "CustomerId",
+        value: "c1",
+        failureMessage: orderMoved
+      });
+      builder.addPin(row, { attribute: "StoreId", failureMessage: orderMoved });
+      // The same pins again, as a second library check would add them
+      builder.addPin(row, {
+        attribute: "CustomerId",
+        value: "c1",
+        failureMessage: orderNotRelated
+      });
+      builder.addPin(row, {
+        attribute: "StoreId",
+        failureMessage: orderNotRelated
+      });
+      // A different value on the same attribute is a different check
+      builder.addPin(row, {
+        attribute: "CustomerId",
+        value: "c2",
+        failureMessage: orderMoved
+      });
+
+      await builder.executeTransaction();
+
+      expect(mockedTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: orderKey,
+                  UpdateExpression: "SET #Status = :Status",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#CustomerId = :wc1_CustomerId) AND (attribute_not_exists(#StoreId)) AND (#CustomerId = :wc2_CustomerId)",
+                  ExpressionAttributeNames: {
+                    "#Status": "Status",
+                    "#CustomerId": "CustomerId",
+                    "#StoreId": "StoreId"
+                  },
+                  ExpressionAttributeValues: {
+                    ":Status": "cancelled",
+                    ":wc1_CustomerId": "c1",
+                    ":wc2_CustomerId": "c2"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
     it("throws rather than rebind a queued value placeholder to a different value", () => {
       expect.assertions(1);
 

@@ -53,7 +53,8 @@ import {
   Product,
   Showroom,
   Decal,
-  Annotation
+  Annotation,
+  Swatch
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -12172,6 +12173,396 @@ describe("Update", () => {
       ]);
     });
 
+    describe("write conditions", () => {
+      const swatchItem = {
+        PK: "Swatch#1",
+        SK: "Swatch",
+        id: "1",
+        type: "Swatch",
+        SampleOfId: "p1",
+        SampleOfType: "Product",
+        Color: "c",
+        createdAt: at,
+        updatedAt: at
+      };
+
+      it("checks the branch for the stored parent's type against that parent's row, through the pinned pair", async () => {
+        expect.assertions(2);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [photoItem("s1", "Showroom")]
+        });
+
+        await Photo.update(
+          "1",
+          { url: "b" },
+          { condition: { owner: { Showroom: { name: "N" }, Product: {} } } }
+        );
+
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "QueryCommand" }],
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Photo" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#OwnerId = :wc3_OwnerId) AND (#OwnerType = :wc4_OwnerType)",
+                    ExpressionAttributeValues: {
+                      ":Url": "b",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc3_OwnerId": "s1",
+                      ":wc4_OwnerType": "Showroom"
+                    },
+                    ExpressionAttributeNames: {
+                      "#Url": "Url",
+                      "#updatedAt": "updatedAt",
+                      "#OwnerId": "OwnerId",
+                      "#OwnerType": "OwnerType"
+                    },
+                    UpdateExpression:
+                      "SET #Url = :Url, #updatedAt = :updatedAt",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Photo" },
+                    ConditionExpression: "attribute_exists(PK)",
+                    ExpressionAttributeValues: {
+                      ":Url": "b",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z"
+                    },
+                    ExpressionAttributeNames: {
+                      "#Url": "Url",
+                      "#updatedAt": "updatedAt"
+                    },
+                    UpdateExpression: "SET #Url = :Url, #updatedAt = :updatedAt"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Showroom" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: { "#Name": "Name" },
+                    ExpressionAttributeValues: { ":wc1_Name1": "N" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("fails before sending when the stored parent's type has no branch", async () => {
+        expect.assertions(3);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [photoItem("p1", "Product")]
+        });
+
+        const e = await Photo.update(
+          "1",
+          { url: "b" },
+          { condition: { owner: { Showroom: {} } } }
+        ).catch((error: unknown) => error);
+
+        expect(e).toBeInstanceOf(TransactionWriteFailedError);
+        expect((e as TransactionWriteFailedError).errors).toEqual([
+          new WriteConditionFailedError(
+            "Write condition failed on Photo with ID '1': relationship 'owner' references Product with ID 'p1', which the condition has no branch for",
+            {
+              entity: "Photo",
+              id: "1",
+              guards: [{ kind: "relationship", name: "owner" }]
+            }
+          )
+        ]);
+        expect(mockSend.mock.calls).toEqual([[{ name: "QueryCommand" }]]);
+      });
+
+      it("fails before sending when a nullable pair is unset", async () => {
+        expect.assertions(2);
+
+        mockQuery.mockResolvedValueOnce({ Items: [posterItem({})] });
+
+        const e = await Poster.update(
+          "1",
+          { caption: "d" },
+          { condition: { placement: { Showroom: {} } } }
+        ).catch((error: unknown) => error);
+
+        expect((e as TransactionWriteFailedError).errors).toEqual([
+          new WriteConditionFailedError(
+            "Write condition failed on Poster with ID '1': relationship 'placement' references no Product or Showroom",
+            {
+              entity: "Poster",
+              id: "1",
+              guards: [{ kind: "relationship", name: "placement" }]
+            }
+          )
+        ]);
+        expect(mockSend.mock.calls).toEqual([[{ name: "QueryCommand" }]]);
+      });
+
+      it("guards the parent a move sets, under its own type's branch", async () => {
+        expect.assertions(2);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [photoItem("s1", "Showroom")]
+        });
+        mockTransactGetItems.mockResolvedValueOnce({
+          Responses: [{ Item: productItem("p1") }]
+        });
+
+        await Photo.update(
+          "1",
+          { ownerId: "p1", ownerType: "Product" },
+          { condition: { owner: { Product: { title: "T" } } } }
+        );
+
+        expect(mockTransactGetCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Get: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Photo" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId) AND (#OwnerType = :wc3_OwnerType)",
+                    ExpressionAttributeValues: {
+                      ":OwnerId": "p1",
+                      ":OwnerType": "Product",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc2_OwnerId": "s1",
+                      ":wc3_OwnerType": "Showroom"
+                    },
+                    ExpressionAttributeNames: {
+                      "#OwnerId": "OwnerId",
+                      "#OwnerType": "OwnerType",
+                      "#updatedAt": "updatedAt"
+                    },
+                    UpdateExpression:
+                      "SET #OwnerId = :OwnerId, #OwnerType = :OwnerType, #updatedAt = :updatedAt",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Showroom" }
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Photo" }
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Title = :wc1_Title1))",
+                    ExpressionAttributeNames: { "#Title": "Title" },
+                    ExpressionAttributeValues: { ":wc1_Title1": "T" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      id: "1",
+                      type: "Photo",
+                      createdAt: "2024-01-01T00:00:00.000Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      PK: "Product#p1",
+                      SK: "Photo#1",
+                      OwnerId: "p1",
+                      OwnerType: "Product",
+                      Url: "a.png"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      id: "p1",
+                      type: "Product",
+                      createdAt: "2024-01-01T00:00:00.000Z",
+                      updatedAt: "2024-01-01T00:00:00.000Z",
+                      PK: "Photo#1",
+                      SK: "Product",
+                      Title: "T"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("rejects a move to a type the condition has no branch for before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Photo.update(
+            "1",
+            { ownerId: "p1", ownerType: "Product" },
+            { condition: { owner: { Showroom: {} } } }
+          )
+        ).rejects.toThrow(
+          new FilterError(
+            'Invalid write condition for "owner": the update sets "ownerType" to Product, which the condition has no branch for. Add a Product branch'
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("guards a foreign-key-only parent through the target wrapper", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({ Items: [swatchItem] });
+
+        await Swatch.update(
+          "1",
+          { color: "d" },
+          { condition: { sampleOfId: { target: { Product: { title: "T" } } } } }
+        );
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Swatch#1", SK: "Swatch" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#SampleOfId = :wc2_SampleOfId) AND (#SampleOfType = :wc3_SampleOfType)",
+                    ExpressionAttributeValues: {
+                      ":Color": "d",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc2_SampleOfId": "p1",
+                      ":wc3_SampleOfType": "Product"
+                    },
+                    ExpressionAttributeNames: {
+                      "#Color": "Color",
+                      "#updatedAt": "updatedAt",
+                      "#SampleOfId": "SampleOfId",
+                      "#SampleOfType": "SampleOfType"
+                    },
+                    UpdateExpression:
+                      "SET #Color = :Color, #updatedAt = :updatedAt",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Swatch#1" },
+                    ConditionExpression: "attribute_exists(PK)",
+                    ExpressionAttributeValues: {
+                      ":Color": "d",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z"
+                    },
+                    ExpressionAttributeNames: {
+                      "#Color": "Color",
+                      "#updatedAt": "updatedAt"
+                    },
+                    UpdateExpression:
+                      "SET #Color = :Color, #updatedAt = :updatedAt"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Title = :wc1_Title1))",
+                    ExpressionAttributeNames: { "#Title": "Title" },
+                    ExpressionAttributeValues: { ":wc1_Title1": "T" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      describe("runtime backstop", () => {
+        it.each([
+          [
+            "an empty map",
+            { owner: {} },
+            'Invalid write condition for "owner": the map names no type, so no parent could pass. Name at least one of Product, Showroom'
+          ],
+          [
+            "a type the foreign key does not reference",
+            { owner: { Order: {} } },
+            'Invalid write condition for "owner": "Order" is not a type "ownerId" references. Valid types are: Product, Showroom'
+          ],
+          [
+            "a single condition instead of a map",
+            { owner: { name: "N" } },
+            'Invalid write condition for "owner": "name" is not a type "ownerId" references. Valid types are: Product, Showroom'
+          ],
+          [
+            "a field of another target under a branch",
+            { owner: { Showroom: { title: "T" } } },
+            'Invalid write condition for "owner" branch "Showroom": Invalid write condition key "title": attribute "title" does not exist on Showroom. Valid attributes are: id, createdAt, updatedAt, name'
+          ],
+          [
+            "a target guard on the BelongsTo's foreign key",
+            { ownerId: { target: { Showroom: {} } } },
+            'Invalid write condition for "ownerId": this foreign key backs the BelongsTo relationship "owner". Guard the row it references under "owner" instead'
+          ]
+        ])(
+          "rejects %s before anything is sent",
+          async (_label, condition, message) => {
+            expect.assertions(2);
+
+            await expect(
+              // @ts-expect-error: each condition is ill-typed; this exercises the runtime backstop
+              Photo.update("1", { url: "b" }, { condition })
+            ).rejects.toThrow(new FilterError(message));
+            expect(mockSend).not.toHaveBeenCalled();
+          }
+        );
+      });
+    });
+
     describe("runtime backstop", () => {
       it.each([
         ["the foreign key without its type field", { ownerId: "p1" }],
@@ -12306,6 +12697,147 @@ describe("Update", () => {
 
           // @ts-expect-error: only the foreign key cleared
           await Poster.update("1", { placementId: null }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("guards a polymorphic parent with one condition per target type, each typed against its target", async () => {
+          // @ts-expect-no-error: one branch, typed against Showroom
+          await Photo.update(
+            "1",
+            { url: "b" },
+            { condition: { owner: { Showroom: { name: "N" } } } }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-no-error: a branch per target, an empty one requiring only that the parent exists
+          await Photo.update(
+            "1",
+            { url: "b" },
+            { condition: { owner: { Showroom: {}, Product: { title: "T" } } } }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Photo.update(
+            "1",
+            { url: "b" },
+            {
+              condition: {
+                owner: {
+                  // @ts-expect-error: title is a Product attribute, not a Showroom one
+                  Showroom: { title: "T" }
+                }
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Photo.update(
+            "1",
+            { url: "b" },
+            {
+              condition: {
+                owner: {
+                  // @ts-expect-error: 'Order' is not a target of ownerId
+                  Order: {}
+                }
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Photo.update(
+            "1",
+            { url: "b" },
+            {
+              condition: {
+                // @ts-expect-error: a polymorphic parent takes a map by type, not one condition
+                owner: { name: "N" }
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Photo.update(
+            "1",
+            { url: "b" },
+            {
+              condition: {
+                // @ts-expect-error: the map must name at least one type
+                owner: {}
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("guards a foreign-key-only polymorphic parent with the same map inside target", async () => {
+          // @ts-expect-no-error: the map inside target
+          await Swatch.update(
+            "1",
+            { color: "d" },
+            {
+              condition: { sampleOfId: { target: { Product: { title: "T" } } } }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Swatch.update(
+            "1",
+            { color: "d" },
+            {
+              condition: {
+                sampleOfId: {
+                  // @ts-expect-error: target takes a map by type, not one condition
+                  target: { title: "T" }
+                }
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Photo.update(
+            "1",
+            { url: "b" },
+            {
+              condition: {
+                ownerId: {
+                  // @ts-expect-error: ownerId backs the BelongsTo owner, which is guarded instead
+                  target: { Showroom: {} }
+                }
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("keeps a parent's guard on its polymorphic child a single condition on the child", async () => {
+          // @ts-expect-no-error: a HasOne guard on the child
+          await Showroom.update(
+            "s1",
+            { name: "M" },
+            { condition: { coverPhoto: { url: "a.png" } } }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-no-error: a HasMany guard on one child
+          await Product.update(
+            "p1",
+            { title: "U" },
+            {
+              condition: { photos: [{ id: "1", condition: { url: "a.png" } }] }
+            }
+          ).catch(() => {
             Logger.log("Testing types");
           });
         });

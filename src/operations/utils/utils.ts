@@ -1,7 +1,5 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type {
-  PolymorphicBelongsToRelationship,
-  PolymorphicOwnedByRelationship,
   RelationshipMetadata,
   SingleTargetBelongsToOrOwnedBy
 } from "../../metadata/index.js";
@@ -10,7 +8,6 @@ import {
   doesEntityBelongToRelAsHasMany,
   doesEntityBelongToRelAsHasOne,
   isBelongsToRelationship,
-  isPolymorphicRelationship,
   isRelationshipMetadataWithForeignKey,
   relationshipTargets
 } from "../../metadata/utils.js";
@@ -108,32 +105,4 @@ export const buildBelongsToLinkKey = (
  */
 export const consistentReadVal = (val?: boolean): boolean => {
   return val ?? false;
-};
-
-/**
- * Returns a relationship unchanged when it has a single target, throwing when
- * it is polymorphic. Used where an operation does not yet resolve a
- * polymorphic relationship's target for each row.
- *
- * @param relMeta - The relationship.
- * @param operation - The operation, named in the error.
- * @returns The relationship, narrowed to its single-target forms.
- * @throws When the relationship is polymorphic.
- */
-export const requireSingleTarget = <R extends RelationshipMetadata>(
-  relMeta: R,
-  operation: string
-): Exclude<
-  R,
-  PolymorphicBelongsToRelationship | PolymorphicOwnedByRelationship
-> => {
-  if (isPolymorphicRelationship(relMeta)) {
-    throw new Error(
-      `${operation} does not support the polymorphic relationship '${relMeta.propertyName}' yet`
-    );
-  }
-  return relMeta as Exclude<
-    R,
-    PolymorphicBelongsToRelationship | PolymorphicOwnedByRelationship
-  >;
 };
