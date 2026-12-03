@@ -330,12 +330,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                  },
                   Key: {
                     PK: "Author#1",
                     SK: "Author"
                   },
-                  TableName: "mock-table"
+                  TableName: "mock-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -355,12 +361,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                  },
                   Key: {
                     PK: "Book#2",
                     SK: "Book"
                   },
-                  TableName: "mock-table"
+                  TableName: "mock-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               }
             ]
@@ -431,12 +443,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                  },
                   Key: {
                     PK: "Author#1",
                     SK: "Author"
                   },
-                  TableName: "mock-table"
+                  TableName: "mock-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -456,12 +474,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                  },
                   Key: {
                     PK: "Book#2",
                     SK: "Book"
                   },
-                  TableName: "mock-table"
+                  TableName: "mock-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               }
             ]
@@ -546,12 +570,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(myPk)",
+                  ConditionExpression:
+                    "attribute_exists(myPk) AND (#updatedAt = :wc2_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_updatedAt": "2023-02-15T08:31:15.148Z"
+                  },
                   Key: {
                     myPk: "Course|2",
                     mySk: "Course"
                   },
-                  TableName: "other-table"
+                  TableName: "other-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -572,12 +602,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(myPk)",
+                  ConditionExpression:
+                    "attribute_exists(myPk) AND (#updatedAt = :wc1_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_updatedAt": "2024-03-02T00:00:00.000Z"
+                  },
                   Key: {
                     myPk: "Student|1",
                     mySk: "Student"
                   },
-                  TableName: "other-table"
+                  TableName: "other-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               }
             ]
@@ -663,12 +699,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                  },
                   Key: {
                     PK: "Website#2",
                     SK: "Website"
                   },
-                  TableName: "mock-table"
+                  TableName: "mock-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -688,12 +730,18 @@ describe("JoinTable", () => {
               },
               {
                 ConditionCheck: {
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                  },
                   Key: {
                     PK: "User#email@email.com",
                     SK: "User"
                   },
-                  TableName: "mock-table"
+                  TableName: "mock-table",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               }
             ]
@@ -1149,6 +1197,32 @@ describe("JoinTable", () => {
                     },
                     TableName: "mock-table"
                   }
+                },
+                {
+                  ConditionCheck: {
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                    },
+                    Key: { PK: "Book#2", SK: "Book" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    TableName: "mock-table"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                    },
+                    Key: { PK: "Author#1", SK: "Author" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    TableName: "mock-table"
+                  }
                 }
               ]
             }
@@ -1226,7 +1300,13 @@ describe("JoinTable", () => {
       ConditionCheck: {
         TableName: "mock-table",
         Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
-        ConditionExpression: "attribute_exists(PK)"
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc1_UpdatedAt": "2024-02-27T03:19:52.667Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
 
@@ -1234,7 +1314,13 @@ describe("JoinTable", () => {
       ConditionCheck: {
         TableName: "mock-table",
         Key: { PK: "Supplier#s1", SK: "Supplier" },
-        ConditionExpression: "attribute_exists(PK)"
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc2_UpdatedAt": "2022-10-15T08:31:15.148Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
 
@@ -1287,6 +1373,83 @@ describe("JoinTable", () => {
         });
       });
 
+      describe("pinning the entities it copies", () => {
+        const changedSupplier = {
+          PK: { S: "Supplier#s1" },
+          SK: { S: "Supplier" },
+          Name: { S: "Acme Ltd" },
+          UpdatedAt: { S: "2022-10-16T08:31:15.148Z" }
+        };
+        const changedProduct = {
+          PK: { S: "SuppliedProduct#p1" },
+          SK: { S: "SuppliedProduct" },
+          Name: { S: "Big Mug" },
+          UpdatedAt: { S: "2024-02-28T03:19:52.667Z" }
+        };
+        const supplierChanged =
+          "ConditionalCheckFailed: Supplier with ID 's1' was changed by a concurrent write after it was read";
+        const productChanged =
+          "ConditionalCheckFailed: SuppliedProduct with ID 'p1' was changed by a concurrent write after it was read";
+
+        it.each([
+          ["the Supplier", 1, changedSupplier, supplierChanged],
+          ["the SuppliedProduct", 3, changedProduct, productChanged]
+        ])(
+          "fails as a concurrent change when %s changed after it was read",
+          async (_label, index, item, message) => {
+            expect.assertions(2);
+
+            const reasons: CancellationReason[] = [
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" }
+            ];
+            reasons[index] = { Code: "ConditionalCheckFailed", Item: item };
+            cancelTransactWrite(reasons);
+
+            const e = await failureOf(
+              async () => await ProductSupplier.create(keys)
+            );
+
+            expect(e.errors).toEqual([
+              new ConditionalCheckFailedError(message)
+            ]);
+            expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+          }
+        );
+
+        it.each([
+          ["the SuppliedProduct", 2, changedProduct, productChanged],
+          ["the Supplier", 3, changedSupplier, supplierChanged]
+        ])(
+          "fails as a concurrent change when %s changed after it was read, with referentialIntegrityCheck: false",
+          async (_label, index, item, message) => {
+            expect.assertions(1);
+
+            const reasons: CancellationReason[] = [
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" }
+            ];
+            reasons[index] = { Code: "ConditionalCheckFailed", Item: item };
+            cancelTransactWrite(reasons);
+
+            const e = await failureOf(
+              async () =>
+                await ProductSupplier.create(keys, {
+                  referentialIntegrityCheck: false
+                })
+            );
+
+            expect(e.errors).toEqual([
+              new ConditionalCheckFailedError(message)
+            ]);
+          }
+        );
+      });
+
       describe("an unconditioned create", () => {
         const unconditionedItems = [
           productLinkPut,
@@ -1328,7 +1491,40 @@ describe("JoinTable", () => {
           });
 
           expect(mockTransactWriteCommand.mock.calls).toEqual([
-            [{ TransactItems: [productLinkPut, supplierLinkPut] }]
+            [
+              {
+                TransactItems: [
+                  productLinkPut,
+                  supplierLinkPut,
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc1_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  },
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "Supplier#s1", SK: "Supplier" },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc2_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  }
+                ]
+              }
+            ]
           ]);
         });
       });
@@ -1349,14 +1545,32 @@ describe("JoinTable", () => {
               TableName: "mock-table",
               Key: { PK: "Supplier#s1", SK: "Supplier" },
               ConditionExpression:
-                "attribute_exists(PK) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
-              ExpressionAttributeNames: { "#Status": "Status" },
-              ExpressionAttributeValues: { ":wc1_Status1": "active" },
+                "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
+              ExpressionAttributeNames: {
+                "#Status": "Status",
+                "#UpdatedAt": "UpdatedAt"
+              },
+              ExpressionAttributeValues: {
+                ":wc1_Status1": "active",
+                ":wc3_UpdatedAt": "2022-10-15T08:31:15.148Z"
+              },
               ReturnValuesOnConditionCheckFailure: "ALL_OLD"
             }
           },
           supplierLinkPut,
-          productCheck
+          {
+            ConditionCheck: {
+              TableName: "mock-table",
+              Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
+              ConditionExpression:
+                "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+              ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+              ExpressionAttributeValues: {
+                ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+              },
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+            }
+          }
         ];
 
         it("merges into the referenced entity's referential-integrity check", async () => {
@@ -1384,7 +1598,9 @@ describe("JoinTable", () => {
               Item: {
                 PK: { S: "Supplier#s1" },
                 SK: { S: "Supplier" },
-                Status: { S: "suspended" }
+                Status: { S: "suspended" },
+                // Unchanged since the create read it
+                UpdatedAt: { S: "2022-10-15T08:31:15.148Z" }
               }
             },
             { Code: "None" },
@@ -1503,7 +1719,11 @@ describe("JoinTable", () => {
                     TableName: "mock-table",
                     Key: { PK: "Supplier#s1", SK: "Supplier" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK))",
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc4_UpdatedAt) AND (attribute_exists(PK))",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc4_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                    },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
@@ -1513,15 +1733,17 @@ describe("JoinTable", () => {
                     TableName: "mock-table",
                     Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK) AND ((#Name = :wc1_Name1 OR #Name = :wc1_Name2) AND (#Price < :wc1_Price3)))",
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt) AND (attribute_exists(PK) AND ((#Name = :wc1_Name1 OR #Name = :wc1_Name2) AND (#Price < :wc1_Price3)))",
                     ExpressionAttributeNames: {
                       "#Name": "Name",
-                      "#Price": "Price"
+                      "#Price": "Price",
+                      "#UpdatedAt": "UpdatedAt"
                     },
                     ExpressionAttributeValues: {
                       ":wc1_Name1": "Mug",
                       ":wc1_Name2": "Cup",
-                      ":wc1_Price3": 20
+                      ":wc1_Price3": 20,
+                      ":wc3_UpdatedAt": "2024-02-27T03:19:52.667Z"
                     },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
@@ -1546,11 +1768,30 @@ describe("JoinTable", () => {
           {
             ConditionCheck: {
               TableName: "mock-table",
+              Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
+              ConditionExpression:
+                "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+              ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+              ExpressionAttributeValues: {
+                ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+              },
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+            }
+          },
+          {
+            ConditionCheck: {
+              TableName: "mock-table",
               Key: { PK: "Supplier#s1", SK: "Supplier" },
               ConditionExpression:
-                "attribute_exists(PK) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
-              ExpressionAttributeNames: { "#Status": "Status" },
-              ExpressionAttributeValues: { ":wc1_Status1": "active" },
+                "(attribute_not_exists(PK) OR #UpdatedAt = :wc3_UpdatedAt) AND attribute_exists(PK) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
+              ExpressionAttributeNames: {
+                "#Status": "Status",
+                "#UpdatedAt": "UpdatedAt"
+              },
+              ExpressionAttributeValues: {
+                ":wc1_Status1": "active",
+                ":wc3_UpdatedAt": "2022-10-15T08:31:15.148Z"
+              },
               ReturnValuesOnConditionCheckFailure: "ALL_OLD"
             }
           }
@@ -1572,6 +1813,7 @@ describe("JoinTable", () => {
           cancelTransactWrite([
             { Code: "None" },
             { Code: "None" },
+            { Code: "None" },
             { Code: "ConditionalCheckFailed" }
           ]);
 
@@ -1591,12 +1833,15 @@ describe("JoinTable", () => {
           cancelTransactWrite([
             { Code: "None" },
             { Code: "None" },
+            { Code: "None" },
             {
               Code: "ConditionalCheckFailed",
               Item: {
                 PK: { S: "Supplier#s1" },
                 SK: { S: "Supplier" },
-                Status: { S: "suspended" }
+                Status: { S: "suspended" },
+                // Unchanged since the create read it
+                UpdatedAt: { S: "2022-10-15T08:31:15.148Z" }
               }
             }
           ]);
@@ -1716,14 +1961,21 @@ describe("JoinTable", () => {
       const accessoryCheck = (
         id: string,
         placeholder: string,
-        name: string
+        name: string,
+        pinPlaceholder: string
       ): Record<string, unknown> => ({
         ConditionCheck: {
           TableName: "mock-table",
           Key: { PK: `Accessory#${id}`, SK: "Accessory" },
-          ConditionExpression: `attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = ${placeholder}))`,
-          ExpressionAttributeNames: { "#Name": "Name" },
-          ExpressionAttributeValues: { [placeholder]: name },
+          ConditionExpression: `attribute_exists(PK) AND (#UpdatedAt = ${pinPlaceholder}) AND (attribute_exists(PK) AND (#Name = ${placeholder}))`,
+          ExpressionAttributeNames: {
+            "#Name": "Name",
+            "#UpdatedAt": "UpdatedAt"
+          },
+          ExpressionAttributeValues: {
+            [placeholder]: name,
+            [pinPlaceholder]: "2024-02-27T03:19:52.667Z"
+          },
           ReturnValuesOnConditionCheckFailure: "ALL_OLD"
         }
       });
@@ -1771,9 +2023,19 @@ describe("JoinTable", () => {
             {
               TransactItems: [
                 linkPut("a2", "a1"),
-                accessoryCheck("a2", ":wc2_Name1", "Accessory-a2"),
+                accessoryCheck(
+                  "a2",
+                  ":wc2_Name1",
+                  "Accessory-a2",
+                  ":wc4_UpdatedAt"
+                ),
                 linkPut("a1", "a2"),
-                accessoryCheck("a1", ":wc1_Name1", "Accessory-a1")
+                accessoryCheck(
+                  "a1",
+                  ":wc1_Name1",
+                  "Accessory-a1",
+                  ":wc3_UpdatedAt"
+                )
               ]
             }
           ]
@@ -1790,7 +2052,9 @@ describe("JoinTable", () => {
             Item: {
               PK: { S: "Accessory#a2" },
               SK: { S: "Accessory" },
-              Name: { S: "Renamed" }
+              Name: { S: "Renamed" },
+              // Unchanged since the create read it
+              UpdatedAt: { S: "2024-02-27T03:19:52.667Z" }
             }
           },
           { Code: "None" },
@@ -1866,26 +2130,6 @@ describe("JoinTable", () => {
         }
       };
 
-      const sharedProductCheck = {
-        ConditionCheck: {
-          TableName: "mock-table",
-          Key: { PK: "SuppliedProduct#shared", SK: "SuppliedProduct" },
-          ConditionExpression: "attribute_exists(PK)"
-        }
-      };
-
-      const sharedSupplierGuardCheck = {
-        ConditionCheck: {
-          TableName: "mock-table",
-          Key: { PK: "Supplier#shared", SK: "Supplier" },
-          ConditionExpression:
-            "attribute_exists(PK) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
-          ExpressionAttributeNames: { "#Status": "Status" },
-          ExpressionAttributeValues: { ":wc1_Status1": "active" },
-          ReturnValuesOnConditionCheckFailure: "ALL_OLD"
-        }
-      };
-
       const sharedPreReadGet = [
         [
           {
@@ -1934,11 +2178,32 @@ describe("JoinTable", () => {
                     ConditionCheck: {
                       TableName: "mock-table",
                       Key: { PK: "Supplier#shared", SK: "Supplier" },
-                      ConditionExpression: "attribute_exists(PK)"
+                      ConditionExpression:
+                        "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc2_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                     }
                   },
                   sharedSupplierLinkPut,
-                  sharedProductCheck
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: {
+                        PK: "SuppliedProduct#shared",
+                        SK: "SuppliedProduct"
+                      },
+                      ConditionExpression:
+                        "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc1_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  }
                 ]
               }
             ]
@@ -1957,9 +2222,40 @@ describe("JoinTable", () => {
               {
                 TransactItems: [
                   sharedProductLinkPut,
-                  sharedSupplierGuardCheck,
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "Supplier#shared", SK: "Supplier" },
+                      ConditionExpression:
+                        "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
+                      ExpressionAttributeNames: {
+                        "#Status": "Status",
+                        "#UpdatedAt": "UpdatedAt"
+                      },
+                      ExpressionAttributeValues: {
+                        ":wc1_Status1": "active",
+                        ":wc3_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  },
                   sharedSupplierLinkPut,
-                  sharedProductCheck
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: {
+                        PK: "SuppliedProduct#shared",
+                        SK: "SuppliedProduct"
+                      },
+                      ConditionExpression:
+                        "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  }
                 ]
               }
             ]
@@ -1980,7 +2276,39 @@ describe("JoinTable", () => {
                 TransactItems: [
                   sharedProductLinkPut,
                   sharedSupplierLinkPut,
-                  sharedSupplierGuardCheck
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: {
+                        PK: "SuppliedProduct#shared",
+                        SK: "SuppliedProduct"
+                      },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc2_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  },
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "Supplier#shared", SK: "Supplier" },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc3_UpdatedAt) AND attribute_exists(PK) AND (attribute_exists(PK) AND (#Status = :wc1_Status1))",
+                      ExpressionAttributeNames: {
+                        "#Status": "Status",
+                        "#UpdatedAt": "UpdatedAt"
+                      },
+                      ExpressionAttributeValues: {
+                        ":wc1_Status1": "active",
+                        ":wc3_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  }
                 ]
               }
             ]
@@ -1995,7 +2323,43 @@ describe("JoinTable", () => {
           });
 
           expect(mockTransactWriteCommand.mock.calls).toEqual([
-            [{ TransactItems: [sharedProductLinkPut, sharedSupplierLinkPut] }]
+            [
+              {
+                TransactItems: [
+                  sharedProductLinkPut,
+                  sharedSupplierLinkPut,
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: {
+                        PK: "SuppliedProduct#shared",
+                        SK: "SuppliedProduct"
+                      },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc1_UpdatedAt": "2024-02-27T03:19:52.667Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  },
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "Supplier#shared", SK: "Supplier" },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc2_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  }
+                ]
+              }
+            ]
           ]);
         });
       });

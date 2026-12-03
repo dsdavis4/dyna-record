@@ -13,7 +13,8 @@ import Metadata, {
 import type { AssertDynaRecord } from "../operations/Query/index.js";
 import {
   attachJoinTableCondition,
-  compileJoinTableCondition
+  compileJoinTableCondition,
+  pinUpdatedAt
 } from "../operations/utils/index.js";
 import type { ForeignKeyTargetGuardFor } from "../operations/WriteCondition/index.js";
 import type {
@@ -246,17 +247,20 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
           });
 
     const lookupTableItem = await JoinTable.preFetch(transactionProps);
+    const { entities, ids } = transactionProps;
+    const parentEntityRecord =
+      lookupTableItem[
+        entities.parentEntity.partitionKeyValue(ids.linkedEntityId)
+      ];
+    const linkedEntityRecord =
+      lookupTableItem[entities.linkedEntity.partitionKeyValue(ids.parentId)];
 
     JoinTable.denormalizeLinkRecord(
       transactionBuilder,
       keys,
       rel1,
       rel2,
-      lookupTableItem[
-        transactionProps.entities.parentEntity.partitionKeyValue(
-          transactionProps.ids.linkedEntityId
-        )
-      ],
+      parentEntityRecord,
       referentialIntegrityCheck
     );
     JoinTable.denormalizeLinkRecord(
@@ -264,12 +268,28 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       keys,
       rel2,
       rel1,
-      lookupTableItem[
-        transactionProps.entities.linkedEntity.partitionKeyValue(
-          transactionProps.ids.parentId
-        )
-      ],
+      linkedEntityRecord,
       referentialIntegrityCheck
+    );
+
+    // Each entity's row was copied into the other's partition, so a change to
+    // either before the commit must fail the link rather than leave a stale
+    // copy. Without the referential integrity check an entity is never
+    // required to exist, so its pin also holds when it was deleted
+    const pinOptions = { allowMissingRow: !referentialIntegrityCheck };
+    pinUpdatedAt(
+      entities.parentEntity,
+      ids.linkedEntityId,
+      parentEntityRecord,
+      transactionBuilder,
+      pinOptions
+    );
+    pinUpdatedAt(
+      entities.linkedEntity,
+      ids.parentId,
+      linkedEntityRecord,
+      transactionBuilder,
+      pinOptions
     );
 
     // Guards merge only once every library item is queued: each lands on its
