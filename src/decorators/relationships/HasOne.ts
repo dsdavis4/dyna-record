@@ -22,8 +22,7 @@ interface HasOneProps<T extends DynaRecord, K extends DynaRecord> {
  * entity, or a bare `ForeignKey`. dyna-record writes a foreign key's links only
  * into the partitions of the entities it references, so a relationship
  * through a foreign key to another entity could never be populated: the types
- * reject it, and metadata initialization logs a warning for it (or fails, for
- * a polymorphic foreign key) when types are bypassed.
+ * reject it, and metadata initialization fails for it when types are bypassed.
  *
  * Creating a second target entity for the same parent fails with an
  * "already has an associated" error.

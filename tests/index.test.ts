@@ -2,16 +2,20 @@ import * as publicEntry from "../index.js";
 import DynaRecord from "../index.js";
 import type {
   BelongsToForeignKeyTargetError,
-  EntityType,
+  TypeField,
   ForeignKeyTo,
   PolymorphicBelongsToProps,
   PolymorphicBelongsToTargetError,
   PolymorphicBelongsToTargetsMismatchError,
-  PolymorphicForeignKeyOptions,
   PolymorphicForeignKeyTargetsError,
+  PolymorphicForeignKeyTypeFieldError,
   PolymorphicTargetCondition,
   PolymorphicTypeFieldKey,
   TargetConditionFor,
+  TypeFieldAttributeOptions,
+  TypeFieldDeclarationError,
+  TypeFieldForeignKeyError,
+  TypeFieldNullabilityError,
   CreateCondition,
   CreateOperationOptions,
   CreateRelationshipConditionError,
@@ -59,6 +63,7 @@ const publicRuntimeExports = [
   "EnumAttribute",
   "ObjectAttribute",
   "ForeignKeyAttribute",
+  "TypeFieldAttribute",
   // Relationship decorators
   "HasMany",
   "HasOne",
@@ -117,11 +122,15 @@ type PublicWriteConditionTypes = [
  * write-condition map. Named here for the same reason as the list above.
  */
 type PublicPolymorphicTypes = [
-  EntityType<DynaRecord, "ownerId">,
+  TypeField<DynaRecord, "ownerId">,
   ForeignKeyTo<DynaRecord, DynaRecord>,
-  PolymorphicForeignKeyOptions<DynaRecord, "ownerId", DynaRecord>,
   PolymorphicTypeFieldKey<DynaRecord, "ownerId", DynaRecord>,
   PolymorphicForeignKeyTargetsError,
+  PolymorphicForeignKeyTypeFieldError,
+  TypeFieldAttributeOptions<"ownerId">,
+  TypeFieldDeclarationError,
+  TypeFieldForeignKeyError,
+  TypeFieldNullabilityError,
   PolymorphicBelongsToProps<
     DynaRecord,
     never,

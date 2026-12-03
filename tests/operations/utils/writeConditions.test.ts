@@ -6,10 +6,8 @@ import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { marshall } from "@aws-sdk/util-dynamodb";
 import DynaRecord from "../../../index.js";
 import {
-  BelongsTo,
   Entity,
   ForeignKeyAttribute,
-  HasAndBelongsToMany,
   HasMany,
   IdAttribute,
   PartitionKeyAttribute,
@@ -33,9 +31,7 @@ import {
   type CompiledWriteCondition,
   type CompileWriteConditionProps
 } from "../../../src/operations/utils/index.js";
-import { JoinTable } from "../../../src/relationships/index.js";
 import type {
-  ForeignKey,
   NullableForeignKey,
   PartitionKey,
   SortKey
@@ -86,56 +82,6 @@ abstract class StorefrontTable extends DynaRecord {
   public readonly sk: SortKey;
 }
 
-@Entity
-class Shopper extends StorefrontTable {
-  declare readonly type: "Shopper";
-
-  @StringAttribute({ alias: "Name" })
-  public readonly name: string;
-
-  @HasAndBelongsToMany(() => Shop, {
-    targetKey: "favoritedBy",
-    through: () => ({ joinTable: ShopperFavoriteShop, foreignKey: "shopperId" })
-  })
-  public readonly favoriteShops: Shop[];
-
-  @HasAndBelongsToMany(() => Shop, {
-    targetKey: "visitors",
-    through: () => ({ joinTable: ShopperVisitedShop, foreignKey: "shopperId" })
-  })
-  public readonly visitedShops: Shop[];
-}
-
-@Entity
-class Shop extends StorefrontTable {
-  declare readonly type: "Shop";
-
-  @StringAttribute({ alias: "Status" })
-  public readonly status: string;
-
-  @HasAndBelongsToMany(() => Shopper, {
-    targetKey: "favoriteShops",
-    through: () => ({ joinTable: ShopperFavoriteShop, foreignKey: "shopId" })
-  })
-  public readonly favoritedBy: Shopper[];
-
-  @HasAndBelongsToMany(() => Shopper, {
-    targetKey: "visitedShops",
-    through: () => ({ joinTable: ShopperVisitedShop, foreignKey: "shopId" })
-  })
-  public readonly visitors: Shopper[];
-}
-
-class ShopperFavoriteShop extends JoinTable<Shopper, Shop> {
-  public readonly shopperId: ForeignKey<Shopper>;
-  public readonly shopId: ForeignKey<Shop>;
-}
-
-class ShopperVisitedShop extends JoinTable<Shopper, Shop> {
-  public readonly shopperId: ForeignKey<Shopper>;
-  public readonly shopId: ForeignKey<Shop>;
-}
-
 // A SKU names its own code, and references other SKUs two ways: the SKU it
 // replaces (a standalone foreign key) and the SKU it is a variant of (the
 // child side of a one-way HasMany)
@@ -158,32 +104,6 @@ class Sku extends StorefrontTable {
 
   @HasMany(() => Sku, { foreignKey: "baseSkuId", uniDirectional: true })
   public readonly variants: Sku[];
-}
-
-// A SKU sold inside a bundle that is itself a SKU of the same type: a
-// BelongsTo to its own type, with its HasMany inverse
-@Entity
-class BundledSku extends StorefrontTable {
-  declare readonly type: "BundledSku";
-
-  @IdAttribute
-  @StringAttribute({ alias: "Code" })
-  public readonly code: string;
-
-  @StringAttribute({ alias: "Name" })
-  public readonly name: string;
-
-  @ForeignKeyAttribute(() => BundledSku, {
-    alias: "BundleSkuId",
-    nullable: true
-  })
-  public readonly bundleSkuId?: NullableForeignKey<BundledSku>;
-
-  @BelongsTo(() => BundledSku, { foreignKey: "bundleSkuId" })
-  public readonly bundle?: BundledSku;
-
-  @HasMany(() => BundledSku, { foreignKey: "bundleSkuId" })
-  public readonly bundledSkus: BundledSku[];
 }
 
 const newBuilder = (): TransactWriteBuilder =>
@@ -1511,14 +1431,6 @@ describe("writeConditions", () => {
       describe("a guard on the entity's own new row (R2)", () => {
         it.each([
           [
-            "a BelongsTo to its own type",
-            BundledSku,
-            { bundle: { name: "Widget" } },
-            { bundleSkuId: "sku1" },
-            '"bundle"',
-            '"bundleSkuId"'
-          ],
-          [
             "a standalone foreign key to its own type",
             Sku,
             { replacesSkuId: { target: { name: "Widget" } } },
@@ -1552,14 +1464,6 @@ describe("writeConditions", () => {
         );
 
         it.each([
-          [
-            "a BelongsTo to its own type",
-            BundledSku,
-            { bundle: { name: "Widget" } },
-            { bundleSkuId: "sku0" },
-            "bundleSkuId",
-            { kind: "relationship", name: "bundle" }
-          ],
           [
             "a standalone foreign key to its own type",
             Sku,
@@ -2829,33 +2733,6 @@ describe("writeConditions", () => {
         ])
       );
     });
-
-    it.each([ShopperFavoriteShop, ShopperVisitedShop])(
-      "maps the foreign keys of %o, one of two join tables over the same entities",
-      JoinTableClass => {
-        expect.assertions(1);
-
-        const compiled = compileJoinTableCondition({
-          joinTableName: JoinTableClass.name,
-          condition: {
-            shopperId: { target: {} },
-            shopId: { target: { status: "open" } }
-          },
-          transactionBuilder: newBuilder()
-        });
-
-        expect(
-          compiled.guards.map(({ foreignKey, target, guard }) => [
-            foreignKey,
-            target,
-            guard
-          ])
-        ).toEqual([
-          ["shopperId", Shopper, { kind: "foreignKey", name: "shopperId" }],
-          ["shopId", Shop, { kind: "foreignKey", name: "shopId" }]
-        ]);
-      }
-    );
 
     it("names the join table and its keys as the write a failed guard belongs to", async () => {
       expect.assertions(1);

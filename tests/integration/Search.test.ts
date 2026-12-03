@@ -20,6 +20,7 @@ import {
   BelongsTo,
   Entity,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   HasMany,
   HasOne,
   PartitionKeyAttribute,
@@ -43,7 +44,7 @@ import {
   ValidationError
 } from "../../src/errors.js";
 import type {
-  EntityType,
+  TypeField,
   ForeignKey,
   NullableForeignKey,
   PartitionKey,
@@ -1331,13 +1332,12 @@ class Testimonial extends GallerySearchTable {
   public readonly body: SearchableText;
 
   @ForeignKeyAttribute(() => [Collection, Showcase], {
-    alias: "AboutId",
-    discriminator: "aboutType",
-    discriminatorAlias: "AboutType"
+    alias: "AboutId"
   })
   public readonly aboutId: ForeignKey<Collection | Showcase>;
 
-  declare readonly aboutType: EntityType<Collection | Showcase, "aboutId">;
+  @TypeFieldAttribute({ foreignKey: "aboutId", alias: "AboutType" })
+  public readonly aboutType: TypeField<Collection | Showcase, "aboutId">;
 
   @BelongsTo(() => [Collection, Showcase], { foreignKey: "aboutId" })
   public readonly about: Collection | Showcase;

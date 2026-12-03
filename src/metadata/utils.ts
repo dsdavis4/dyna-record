@@ -21,6 +21,7 @@ import BelongsToRelationshipMetadata from "./relationship-metadata/BelongsToRela
 import OwnedByRelationshipMetadata from "./relationship-metadata/OwnedByRelationship.js";
 import type { EntityClass, PolymorphicTargetClasses } from "../types.js";
 import type AttributeMetadata from "./AttributeMetadata.js";
+import type EntityMetadata from "./EntityMetadata.js";
 
 /**
  * Type guard to check if the relationship is a HasMany
@@ -171,7 +172,46 @@ export const resolveRelationshipTarget = (
 };
 
 /**
- * Returns true if an "Entity" BelongsTo the provided relationship as a HasOne
+ * Whether a parent declares a relationship of one of the given kinds to a
+ * child through a given foreign key. That relationship shapes the link a
+ * BelongsTo through the same foreign key writes into the parent's partition:
+ * a HasOne's single link or a HasMany's per-child link. A relationship through
+ * another foreign key is a different relationship and does not count.
+ *
+ * The one definition setup validation and the write path share, so the shape
+ * setup accepts is the shape writes use.
+ *
+ * @param parentRelationships - The parent's relationships, keyed by property name.
+ * @param child - The child entity.
+ * @param foreignKey - The child's foreign key the relationship must go through.
+ * @param kinds - The relationship kinds that count.
+ * @returns Whether the parent declares such a relationship.
+ *
+ * @example
+ * ```typescript
+ * // Store declares @HasOne(() => Image, { foreignKey: "ownerId" })
+ * declaresRelationshipTo(storeMeta.relationships, Image, "ownerId", ["HasOne"]); // true
+ * declaresRelationshipTo(storeMeta.relationships, Image, "ownerId", ["HasMany"]); // false
+ * ```
+ */
+export const declaresRelationshipTo = (
+  parentRelationships: Record<string, RelationshipMetadata>,
+  child: EntityMetadata["EntityClass"],
+  foreignKey: string,
+  kinds: ReadonlyArray<"HasOne" | "HasMany">
+): boolean =>
+  Object.values(parentRelationships).some(
+    rel =>
+      (isHasOneRelationship(rel) || isHasManyRelationship(rel)) &&
+      kinds.includes(rel.type) &&
+      rel.target === child &&
+      rel.foreignKey === foreignKey
+  );
+
+/**
+ * Returns true if an "Entity" BelongsTo the provided relationship as a HasOne:
+ * the parent declares a HasOne to the entity through the relationship's own
+ * foreign key (see {@link declaresRelationshipTo})
  * @param Entity
  * @param rel
  * @returns
@@ -179,28 +219,29 @@ export const resolveRelationshipTarget = (
 export const doesEntityBelongToRelAsHasOne = <T extends DynaRecord>(
   Entity: EntityClass<T>,
   rel: SingleTargetBelongsToOrOwnedBy
-): boolean => {
-  const relMetadata = Metadata.getEntity(rel.target.name);
-
-  return Object.values(relMetadata.relationships).some(
-    rel => isHasOneRelationship(rel) && rel.target === Entity
+): boolean =>
+  declaresRelationshipTo(
+    Metadata.getEntity(rel.target.name).relationships,
+    Entity,
+    rel.foreignKey,
+    ["HasOne"]
   );
-};
 
 /**
- * Returns true if an "Entity" BelongsTo the provided relationship as a HasMany
+ * Returns true if an "Entity" BelongsTo the provided relationship as a
+ * HasMany: the parent declares a HasMany to the entity through the
+ * relationship's own foreign key (see {@link declaresRelationshipTo})
  * @param Entity
  * @param rel
- * @param foreignKey
  * @returns
  */
 export const doesEntityBelongToRelAsHasMany = <T extends DynaRecord>(
   Entity: EntityClass<T>,
   rel: SingleTargetBelongsToOrOwnedBy
-): boolean => {
-  const relMetadata = Metadata.getEntity(rel.target.name);
-
-  return Object.values(relMetadata.relationships).some(
-    rel => isHasManyRelationship(rel) && rel.target === Entity
+): boolean =>
+  declaresRelationshipTo(
+    Metadata.getEntity(rel.target.name).relationships,
+    Entity,
+    rel.foreignKey,
+    ["HasMany"]
   );
-};

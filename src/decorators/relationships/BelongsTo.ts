@@ -23,10 +23,11 @@ import type { ForeignEntityAttribute } from "../types.js";
  *
  * Each parent declares an ordinary `@HasOne` or `@HasMany` through the foreign
  * key, and different parents may use different kinds. Metadata initialization
- * rejects a BelongsTo whose classes differ from its foreign key's, and a
- * parent that declares a `uniDirectional` `@HasMany` through the same foreign
- * key, since this BelongsTo keeps a copy of the parent in this entity's
- * partition.
+ * rejects a BelongsTo whose classes differ from its foreign key's, a listed
+ * class that declares no `@HasOne` or `@HasMany` back through the foreign key,
+ * since that parent's link would have no shape to be written in, and a parent
+ * that declares a `uniDirectional` `@HasMany` through the same foreign key,
+ * since this BelongsTo keeps a copy of the parent in this entity's partition.
  *
  * @example
  * ```typescript
@@ -34,10 +35,11 @@ import type { ForeignEntityAttribute } from "../types.js";
  * class Image extends MyTable {
  *   declare readonly type: "Image";
  *
- *   @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+ *   @ForeignKeyAttribute(() => [Listing, Store])
  *   public readonly ownerId: ForeignKey<Listing | Store>;
  *
- *   declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+ *   @TypeFieldAttribute({ foreignKey: "ownerId" })
+ *   public readonly ownerType: TypeField<Listing | Store, "ownerId">;
  *
  *   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
  *   public readonly owner: Listing | Store;
@@ -66,6 +68,14 @@ function BelongsTo<
  * `NullableForeignKey`, and required otherwise. A BelongsTo also keeps a copy
  * of the parent in this entity's partition, so the parent can be included
  * when this entity is read.
+ *
+ * The parent must declare a `@HasOne` or `@HasMany` back to this entity
+ * through the same foreign key: it gives the link a BelongsTo writes into the
+ * parent's partition its shape.
+ * Metadata initialization throws when the parent declares neither, naming both
+ * entities. To reference a parent without the links and copies, declare the
+ * foreign key alone, with no BelongsTo; its existence is still checked on
+ * every write.
  *
  * @typeParam Source - The entity the decorator is applied to.
  * @typeParam FK - The foreign key property on `Source`.

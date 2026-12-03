@@ -10,7 +10,7 @@ import DynaRecordBase, {
   TitanTextEmbedV2 as TitanModel
 } from "../../index.js";
 import type {
-  EntityType,
+  TypeField,
   ForeignKey,
   PartitionKey,
   Searchable as SearchableText,
@@ -1414,6 +1414,7 @@ describe("vectorIndexes", () => {
         SortKeyAttribute,
         StringAttribute,
         ForeignKeyAttribute,
+        TypeFieldAttribute,
         Searchable,
         TitanTextEmbedV2
       } = modules;
@@ -1445,12 +1446,11 @@ describe("vectorIndexes", () => {
         @StringAttribute({ alias: "Label" })
         public readonly label: SearchableText;
 
-        @ForeignKeyAttribute(() => [Listing, Store], {
-          discriminator: "taggedType"
-        })
+        @ForeignKeyAttribute(() => [Listing, Store])
         public readonly taggedId: ForeignKey<Listing | Store>;
 
-        declare readonly taggedType: EntityType<Listing | Store, "taggedId">;
+        @TypeFieldAttribute({ foreignKey: "taggedId" })
+        public readonly taggedType: TypeField<Listing | Store, "taggedId">;
       }
 
       FreshTable.vectorIndexes({

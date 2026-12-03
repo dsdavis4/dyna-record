@@ -186,6 +186,25 @@ export interface AttributeMetadataOptions {
 }
 
 /**
+ * A type field as {@link TypeFieldAttribute} declares it, before metadata
+ * initialization pairs it with its polymorphic foreign key.
+ */
+export interface TypeFieldDeclaration {
+  /**
+   * The type field's property name
+   */
+  attributeName: string;
+  /**
+   * The polymorphic foreign key it records the target of
+   */
+  foreignKey: string;
+  /**
+   * The type field's table attribute name, when it differs from the property
+   */
+  alias?: string;
+}
+
+/**
  * A relationship that is either BelongsTo (bi-directional to parent) or OwnedBy (uni directional to parent)
  */
 export type BelongsToOrOwnedByRelationship =

@@ -49,7 +49,7 @@ export type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
-  EntityType,
+  TypeField,
   Optional
 } from "./types.js";
 export type { AttributeKind } from "./metadata/types.js";

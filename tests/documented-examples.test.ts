@@ -10,6 +10,7 @@ import {
   ObjectAttribute,
   EnumAttribute,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   HasMany,
   HasOne,
   BelongsTo,
@@ -24,7 +25,7 @@ import type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
-  EntityType
+  TypeField
 } from "../src/types.js";
 import { JoinTable } from "../src/relationships/index.js";
 import {
@@ -223,13 +224,12 @@ class Image extends DocsTable {
   public readonly url: string;
 
   @ForeignKeyAttribute(() => [Listing, Store], {
-    alias: "OwnerId",
-    discriminator: "ownerType",
-    discriminatorAlias: "OwnerType"
+    alias: "OwnerId"
   })
   public readonly ownerId: ForeignKey<Listing | Store>;
 
-  declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Listing | Store, "ownerId">;
 
   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
   public readonly owner: Listing | Store;
@@ -242,10 +242,11 @@ class Tag extends DocsTable {
   @StringAttribute({ alias: "Label" })
   public readonly label: string;
 
-  @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "taggedType" })
+  @ForeignKeyAttribute(() => [Listing, Store])
   public readonly taggedId: ForeignKey<Listing | Store>;
 
-  declare readonly taggedType: EntityType<Listing | Store, "taggedId">;
+  @TypeFieldAttribute({ foreignKey: "taggedId" })
+  public readonly taggedType: TypeField<Listing | Store, "taggedId">;
 }
 
 @Entity
@@ -256,12 +257,12 @@ class Banner extends DocsTable {
   public readonly caption: string;
 
   @ForeignKeyAttribute(() => [Listing, Store], {
-    nullable: true,
-    discriminator: "placementType"
+    nullable: true
   })
   public readonly placementId?: NullableForeignKey<Listing | Store>;
 
-  declare readonly placementType?: EntityType<Listing | Store, "placementId">;
+  @TypeFieldAttribute({ foreignKey: "placementId" })
+  public readonly placementType?: TypeField<Listing | Store, "placementId">;
 
   @BelongsTo(() => [Listing, Store], { foreignKey: "placementId" })
   public readonly placement?: Listing | Store;
@@ -1617,19 +1618,19 @@ describe("documented examples compile", () => {
 
         // PolymorphicForeignKeyTargetsError: Order is not one of the listed classes
         // @ts-expect-error: the declaration and the listed classes disagree
-        @ForeignKeyAttribute(() => [Listing, Store], {
-          discriminator: "ownerType"
-        })
+        @ForeignKeyAttribute(() => [Listing, Store])
         public readonly ownerId: ForeignKey<Listing | Order>;
 
-        declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+        // TypeFieldForeignKeyError: ownerId is not a foreign key to Listing | Store
+        // @ts-expect-error: the type field's foreign key has other targets
+        @TypeFieldAttribute({ foreignKey: "ownerId" })
+        public readonly ownerType: TypeField<Listing | Store, "ownerId">;
 
-        @ForeignKeyAttribute(() => [Listing, Store], {
-          discriminator: "framedType"
-        })
+        @ForeignKeyAttribute(() => [Listing, Store])
         public readonly framedId: ForeignKey<Listing | Store>;
 
-        declare readonly framedType: EntityType<Listing | Store, "framedId">;
+        @TypeFieldAttribute({ foreignKey: "framedId" })
+        public readonly framedType: TypeField<Listing | Store, "framedId">;
 
         // PolymorphicBelongsToTargetError: framedId targets Listing and Store
         // @ts-expect-error: a single class for a polymorphic foreign key
@@ -1643,6 +1644,67 @@ describe("documented examples compile", () => {
       }
 
       return Poster;
+    };
+
+    expect(_declare).toBeDefined();
+  });
+
+  it("TSDoc: @TypeFieldAttribute and its error surfaces", () => {
+    const _declare = (): unknown => {
+      @Entity
+      class Leaflet extends DocsTable {
+        declare readonly type: "Leaflet";
+
+        @ForeignKeyAttribute(() => [Listing, Store])
+        public readonly ownerId: ForeignKey<Listing | Store>;
+
+        // @ts-expect-no-error: the documented declaration, with an alias
+        @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+        public readonly ownerType: TypeField<Listing | Store, "ownerId">;
+
+        // A nullable foreign key's type field is optional
+        @ForeignKeyAttribute(() => [Listing, Store], { nullable: true })
+        public readonly placementId?: NullableForeignKey<Listing | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "placementId" })
+        public readonly placementType?: TypeField<
+          Listing | Store,
+          "placementId"
+        >;
+
+        // PolymorphicForeignKeyTypeFieldError: framedId has no type field
+        // @ts-expect-error: a polymorphic foreign key without a type field
+        @ForeignKeyAttribute(() => [Listing, Store])
+        public readonly framedId: ForeignKey<Listing | Store>;
+
+        // TypeFieldDeclarationError: a plain string is not a TypeField
+        // @ts-expect-error: the property is not declared as TypeField
+        @TypeFieldAttribute({ foreignKey: "ownerId" })
+        public readonly ownerKind: string;
+
+        // TypeFieldForeignKeyError: the type names ownerId, the option placementId
+        // @ts-expect-error: the option and the type name different foreign keys
+        @TypeFieldAttribute({ foreignKey: "placementId" })
+        public readonly ownerName: TypeField<Listing | Store, "ownerId">;
+      }
+
+      @Entity
+      class Pamphlet extends DocsTable {
+        declare readonly type: "Pamphlet";
+
+        @ForeignKeyAttribute(() => [Listing, Store], { nullable: true })
+        public readonly placementId?: NullableForeignKey<Listing | Store>;
+
+        // TypeFieldNullabilityError: the foreign key is nullable, the type field required
+        // @ts-expect-error: optionality differs from the foreign key's
+        @TypeFieldAttribute({ foreignKey: "placementId" })
+        public readonly placementType: TypeField<
+          Listing | Store,
+          "placementId"
+        >;
+      }
+
+      return [Leaflet, Pamphlet];
     };
 
     expect(_declare).toBeDefined();

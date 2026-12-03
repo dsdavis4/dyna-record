@@ -2,6 +2,7 @@
 import {
   Entity,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   HasMany,
   BelongsTo,
   StringAttribute
@@ -9,7 +10,7 @@ import {
 import type {
   ForeignKey,
   NullableForeignKey,
-  EntityType
+  TypeField
 } from "../../../src/types.js";
 import { MockTable } from "../../integration/mockModels.js";
 
@@ -265,12 +266,11 @@ describe("HasMany", () => {
         class Sticker extends MockTable {
           declare readonly type: "Sticker";
 
-          @ForeignKeyAttribute(() => [Shop, Kiosk], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Shop, Kiosk])
           public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
-          declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Shop | Kiosk, "ownerId">;
         }
       });
 
@@ -298,12 +298,11 @@ describe("HasMany", () => {
         class Sticker extends MockTable {
           declare readonly type: "Sticker";
 
-          @ForeignKeyAttribute(() => [Shop, Kiosk], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Shop, Kiosk])
           public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
-          declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Shop | Kiosk, "ownerId">;
         }
       });
 
@@ -474,12 +473,11 @@ describe("HasMany", () => {
         class Sticker extends MockTable {
           declare readonly type: "Sticker";
 
-          @ForeignKeyAttribute(() => [Shop, Kiosk], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Shop, Kiosk])
           public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
-          declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Shop | Kiosk, "ownerId">;
         }
       });
 
@@ -510,12 +508,11 @@ describe("HasMany", () => {
         class Sticker extends MockTable {
           declare readonly type: "Sticker";
 
-          @ForeignKeyAttribute(() => [Shop, Kiosk], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Shop, Kiosk])
           public readonly ownerId: ForeignKey<Shop | Kiosk>;
 
-          declare readonly ownerType: EntityType<Shop | Kiosk, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Shop | Kiosk, "ownerId">;
         }
       });
 

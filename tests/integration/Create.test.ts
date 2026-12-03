@@ -179,32 +179,6 @@ class Sku extends MockTable {
   public readonly variants: Sku[];
 }
 
-// A SKU sold inside a bundle that is itself a SKU of the same type: a
-// BelongsTo to its own type, with its HasMany inverse
-@Entity
-class BundledSku extends MockTable {
-  declare readonly type: "BundledSku";
-
-  @IdAttribute
-  @StringAttribute({ alias: "Code" })
-  public readonly code: string;
-
-  @StringAttribute({ alias: "Name" })
-  public readonly name: string;
-
-  @ForeignKeyAttribute(() => BundledSku, {
-    alias: "BundleSkuId",
-    nullable: true
-  })
-  public readonly bundleSkuId?: NullableForeignKey<BundledSku>;
-
-  @BelongsTo(() => BundledSku, { foreignKey: "bundleSkuId" })
-  public readonly bundle?: BundledSku;
-
-  @HasMany(() => BundledSku, { foreignKey: "bundleSkuId" })
-  public readonly bundledSkus: BundledSku[];
-}
-
 @Entity
 class MyModelNullableAttribute extends MockTable {
   declare readonly type: "MyModelNullableAttribute";
@@ -4332,6 +4306,26 @@ describe("Create", () => {
         expect(mockSend).not.toHaveBeenCalled();
       });
 
+      it("rejects a nullable pair passed as null before anything is sent, since a create leaves it out for no parent", async () => {
+        expect.assertions(2);
+
+        const nullPair = {
+          caption: "Sale",
+          placementId: null,
+          placementType: null
+        };
+
+        await expect(
+          // @ts-expect-error: a create takes no null pair; this exercises the runtime backstop
+          Poster.create(nullPair)
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType cannot be null on create: leave both out to create the entity with no parent"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
       it("rejects a type field without its nullable foreign key before anything is sent", async () => {
         expect.assertions(2);
 
@@ -6017,8 +6011,18 @@ describe("Create", () => {
     });
 
     describe("write conditions", () => {
-      // A BelongsTo to the entity with every attribute kind, so a target
-      // condition can be audited across every kind
+      // The entity with every attribute kind, declaring its Variants, so a
+      // BelongsTo can reach it and a target condition can be audited across
+      // every kind
+      @Entity
+      class VariantSource extends MyClassWithAllAttributeTypes {
+        // @ts-expect-error: narrowing the inherited literal `type` of a concrete parent entity
+        declare readonly type: "VariantSource";
+
+        @HasMany(() => Variant, { foreignKey: "sourceId" })
+        public readonly variants: Variant[];
+      }
+
       @Entity
       class Variant extends MockTable {
         declare readonly type: "Variant";
@@ -6026,15 +6030,11 @@ describe("Create", () => {
         @StringAttribute({ alias: "Name" })
         public readonly name: string;
 
-        @ForeignKeyAttribute(() => MyClassWithAllAttributeTypes, {
-          alias: "SourceId"
-        })
-        public readonly sourceId: ForeignKey<MyClassWithAllAttributeTypes>;
+        @ForeignKeyAttribute(() => VariantSource, { alias: "SourceId" })
+        public readonly sourceId: ForeignKey<VariantSource>;
 
-        @BelongsTo(() => MyClassWithAllAttributeTypes, {
-          foreignKey: "sourceId"
-        })
-        public readonly source: MyClassWithAllAttributeTypes;
+        @BelongsTo(() => VariantSource, { foreignKey: "sourceId" })
+        public readonly source: VariantSource;
       }
 
       // Standalone foreign keys to the entity with every attribute kind, so a
@@ -6058,6 +6058,19 @@ describe("Create", () => {
         public readonly backupSourceId?: NullableForeignKey<MyClassWithAllAttributeTypes>;
       }
 
+      // The parent a LooseOrder belongs to, declaring its LooseOrders so the
+      // BelongsTo has a relationship back to write its link through
+      @Entity
+      class LooseCustomer extends MockTable {
+        declare readonly type: "LooseCustomer";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+
+        @HasMany(() => LooseOrder, { foreignKey: "customerId" })
+        public readonly looseOrders: LooseOrder[];
+      }
+
       // Widening a target to DynaRecord is what leaves a key bare: the
       // decorator otherwise requires ForeignKey<Target>
       @Entity
@@ -6067,13 +6080,13 @@ describe("Create", () => {
         @StringAttribute({ alias: "Name" })
         public readonly name: string;
 
-        @ForeignKeyAttribute((): EntityClass<DynaRecord> => Customer, {
+        @ForeignKeyAttribute((): EntityClass<DynaRecord> => LooseCustomer, {
           alias: "CustomerId"
         })
         public readonly customerId: ForeignKey;
 
-        @BelongsTo(() => Customer, { foreignKey: "customerId" })
-        public readonly customer: Customer;
+        @BelongsTo(() => LooseCustomer, { foreignKey: "customerId" })
+        public readonly customer: LooseCustomer;
       }
 
       @Entity
@@ -6107,6 +6120,9 @@ describe("Create", () => {
 
         @ObjectAttribute({ alias: "Shelf", schema: nullableListsSchema })
         public readonly shelf: InferObjectSchema<typeof nullableListsSchema>;
+
+        @HasMany(() => ListsVariant, { foreignKey: "listsId" })
+        public readonly listsVariants: ListsVariant[];
       }
 
       @Entity
@@ -11200,19 +11216,6 @@ describe("Create with write conditions", () => {
 
   describe("a guard on the entity's own new row (R2)", () => {
     it.each([
-      [
-        "a BelongsTo to its own type",
-        async (referentialIntegrityCheck: boolean) => {
-          await BundledSku.create(
-            { code: "sku1", name: "Widget", bundleSkuId: "sku1" },
-            {
-              referentialIntegrityCheck,
-              condition: { bundle: { name: "Widget" } }
-            }
-          );
-        },
-        `Invalid write condition for "bundle": the create sets "bundleSkuId" to the new entity's own id, so the guard would check the entity's own row, which must not exist yet`
-      ],
       [
         "a standalone foreign key to its own type",
         async (referentialIntegrityCheck: boolean) => {

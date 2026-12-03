@@ -2,12 +2,13 @@
 import {
   Entity,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   StringAttribute
 } from "../../../src/decorators/index.js";
 import type {
   NullableForeignKey,
   ForeignKey,
-  EntityType
+  TypeField
 } from "../../../src/types.js";
 import {
   MockTable,
@@ -23,22 +24,7 @@ import {
 } from "../../integration/mockModels.js";
 import Metadata from "../../../src/metadata/index.js";
 import Logger from "../../../src/Logger.js";
-import { ZodEnum, ZodNullable, ZodOptional, ZodString } from "zod";
-import { tableItemToEntity } from "../../../src/utils.js";
-
-// Defined at module load so its metadata registers before the first lookup
-@Entity
-class Banner extends MockTable {
-  declare readonly type: "Banner";
-
-  @ForeignKeyAttribute(() => [Customer, Pet], {
-    discriminator: "placementType",
-    nullable: true
-  })
-  public readonly placementId?: NullableForeignKey<Customer | Pet>;
-
-  declare readonly placementType?: EntityType<Customer | Pet, "placementId">;
-}
+import { ZodNullable, ZodOptional, ZodString } from "zod";
 
 describe("ForeignKeyAttribute", () => {
   it("uses the provided table alias as attribute metadata if one is provided", () => {
@@ -89,7 +75,7 @@ describe("ForeignKeyAttribute", () => {
   });
 
   describe("polymorphic foreign keys", () => {
-    it("registers the foreign key with its targets and type field", () => {
+    it("registers the foreign key with its targets", () => {
       expect.assertions(1);
 
       expect(Metadata.getEntityAttributes(Photo.name).ownerId).toEqual({
@@ -107,86 +93,6 @@ describe("ForeignKeyAttribute", () => {
         serializers: undefined,
         type: expect.any(ZodString)
       });
-    });
-
-    it("registers the type field as an enum of the target names with its alias", () => {
-      expect.assertions(2);
-
-      const typeField = Metadata.getEntityAttributes(Photo.name).ownerType;
-      expect(typeField).toEqual({
-        name: "ownerType",
-        alias: "OwnerType",
-        nullable: false,
-        kind: "enum",
-        foreignKeyTarget: undefined,
-        foreignKeyTargets: undefined,
-        typeField: undefined,
-        typeFieldFor: "ownerId",
-        enumValues: ["Product", "Showroom"],
-        objectSchema: undefined,
-        partialType: undefined,
-        serializers: undefined,
-        type: expect.any(ZodEnum)
-      });
-      expect(typeField.type.safeParse("Order").success).toBe(false);
-    });
-
-    it("finds the type field under its alias", () => {
-      expect.assertions(1);
-
-      expect(Metadata.getEntityTableAttributes(Photo.name).OwnerType.name).toBe(
-        "ownerType"
-      );
-    });
-
-    it("stores the type field under its property name when no discriminatorAlias is given", () => {
-      expect.assertions(3);
-
-      expect(
-        Metadata.getEntityAttributes(Banner.name).placementType.alias
-      ).toBe("placementType");
-      expect(
-        Metadata.getEntityTableAttributes(Banner.name).placementType.name
-      ).toBe("placementType");
-
-      const banner = tableItemToEntity(Banner, {
-        PK: "Banner#1",
-        SK: "Banner",
-        Id: "1",
-        Type: "Banner",
-        placementId: "c1",
-        placementType: "Customer",
-        CreatedAt: "2026-12-01T00:00:00.000Z",
-        UpdatedAt: "2026-12-01T00:00:00.000Z"
-      });
-      expect(banner.placementType).toBe("Customer");
-    });
-
-    it("makes the type field and foreign key nullable together", () => {
-      expect.assertions(2);
-
-      const attrs = Metadata.getEntityAttributes(Banner.name);
-      expect(attrs.placementId.nullable).toBe(true);
-      expect(attrs.placementType.nullable).toBe(true);
-    });
-
-    it("reads the declared type field back from a table item", () => {
-      expect.assertions(2);
-
-      const photo = tableItemToEntity(Photo, {
-        PK: "Photo#1",
-        SK: "Photo",
-        id: "1",
-        type: "Photo",
-        OwnerId: "s1",
-        OwnerType: "Showroom",
-        Url: "cover.png",
-        createdAt: "2026-12-01T00:00:00.000Z",
-        updatedAt: "2026-12-01T00:00:00.000Z"
-      });
-
-      expect(photo).toBeInstanceOf(Photo);
-      expect(photo.ownerType).toBe("Showroom");
     });
   });
 
@@ -397,12 +303,12 @@ describe("ForeignKeyAttribute", () => {
           declare readonly type: "ModelOne";
 
           // @ts-expect-no-error: the foreign key targets exactly the listed classes
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          // @ts-expect-no-error: the type field names its foreign key and targets
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
         }
       });
 
@@ -412,12 +318,26 @@ describe("ForeignKeyAttribute", () => {
           declare readonly type: "ModelOne";
 
           // @ts-expect-no-error: order of the listed classes does not matter
-          @ForeignKeyAttribute(() => [Pet, Customer], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Pet, Customer])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
+        }
+      });
+
+      it("accepts a type field declared above its foreign key", () => {
+        @Entity
+        class ModelOne extends MockTable {
+          declare readonly type: "ModelOne";
+
+          // @ts-expect-no-error: declaration order does not matter
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
+
+          // @ts-expect-no-error: declaration order does not matter
+          @ForeignKeyAttribute(() => [Customer, Pet])
+          public readonly ownerId: ForeignKey<Customer | Pet>;
         }
       });
 
@@ -427,12 +347,12 @@ describe("ForeignKeyAttribute", () => {
           declare readonly type: "ModelOne";
 
           // @ts-expect-error: the foreign key targets Order, which is not listed
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Order>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          // @ts-expect-error: ownerId is not a foreign key to the type field's targets
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
         }
       });
 
@@ -442,12 +362,12 @@ describe("ForeignKeyAttribute", () => {
           declare readonly type: "ModelOne";
 
           // @ts-expect-error: the foreign key targets only Customer
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          // @ts-expect-error: ownerId is not a foreign key to the type field's targets
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
         }
       });
 
@@ -457,86 +377,79 @@ describe("ForeignKeyAttribute", () => {
           declare readonly type: "ModelOne";
 
           // @ts-expect-error: the foreign key also targets Order
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet | Order>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          // @ts-expect-error: ownerId is not a foreign key to the type field's targets
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
         }
       });
 
-      it("requires discriminator", () => {
+      it("requires a type field", () => {
         @Entity
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-error: a polymorphic foreign key must name its type field
+          // @ts-expect-error: a polymorphic foreign key must have a type field
           @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
         }
       });
 
-      it("rejects a discriminator naming no property", () => {
+      it("requires a type field even when options are given", () => {
         @Entity
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-error: 'ownerKind' is not declared on the entity
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerKind"
-          })
+          // @ts-expect-error: a polymorphic foreign key must have a type field
+          @ForeignKeyAttribute(() => [Customer, Pet], { alias: "OwnerId" })
           public readonly ownerId: ForeignKey<Customer | Pet>;
-
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
         }
       });
 
-      it("rejects a discriminator naming a plain string property", () => {
+      it("does not count a plain string property as the type field", () => {
         @Entity
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-error: the type field must be declared as EntityType
-
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          // @ts-expect-error: the type field must be declared as TypeField
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: string;
+          // @ts-expect-error: the type field must be declared as TypeField
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: string;
         }
       });
 
-      it("rejects a type field declared for other targets", () => {
+      it("does not count a type field declared for other targets", () => {
         @Entity
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-error: the type field is declared for Customer | Order
-
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          // @ts-expect-error: the only type field is declared for Customer | Order
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Order, "ownerId">;
+          // @ts-expect-error: ownerId is not a foreign key to Customer | Order
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Order, "ownerId">;
         }
       });
 
-      it("rejects a type field declared for another foreign key", () => {
+      it("does not count a type field declared for another foreign key", () => {
         @Entity
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-error: the type field belongs to 'otherId'
-
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          // @ts-expect-error: the only type field belongs to 'otherId'
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "otherId">;
+          // @ts-expect-error: the entity has no 'otherId' foreign key
+          @TypeFieldAttribute({ foreignKey: "otherId" })
+          public readonly ownerType: TypeField<Customer | Pet, "otherId">;
         }
       });
 
@@ -545,44 +458,36 @@ describe("ForeignKeyAttribute", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-no-error: each foreign key names its own type field
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          // @ts-expect-no-error: each foreign key has its own type field
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
-          // @ts-expect-no-error: each foreign key names its own type field
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "sponsorType"
-          })
+          // @ts-expect-no-error: each foreign key has its own type field
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly sponsorId: ForeignKey<Customer | Pet>;
 
-          declare readonly sponsorType: EntityType<Customer | Pet, "sponsorId">;
+          @TypeFieldAttribute({ foreignKey: "sponsorId" })
+          public readonly sponsorType: TypeField<Customer | Pet, "sponsorId">;
         }
       });
 
-      it("rejects swapped type fields between two polymorphic foreign keys", () => {
+      it("rejects one type field serving two polymorphic foreign keys", () => {
         @Entity
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          // @ts-expect-error: 'sponsorType' belongs to 'sponsorId'
-
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "sponsorType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "sponsorType"
-          })
+          // @ts-expect-error: 'ownerType' belongs to 'ownerId', so sponsorId has none
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly sponsorId: ForeignKey<Customer | Pet>;
-
-          declare readonly sponsorType: EntityType<Customer | Pet, "sponsorId">;
         }
       });
 
@@ -593,12 +498,13 @@ describe("ForeignKeyAttribute", () => {
 
           // @ts-expect-no-error: nullable foreign key and optional type field
           @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType",
             nullable: true
           })
           public readonly ownerId?: NullableForeignKey<Customer | Pet>;
 
-          declare readonly ownerType?: EntityType<Customer | Pet, "ownerId">;
+          // @ts-expect-no-error: nullable foreign key and optional type field
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType?: TypeField<Customer | Pet, "ownerId">;
         }
       });
 
@@ -609,12 +515,12 @@ describe("ForeignKeyAttribute", () => {
 
           // @ts-expect-error: nullable requires a NullableForeignKey
           @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType",
             nullable: true
           })
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
         }
       });
 
@@ -624,12 +530,11 @@ describe("ForeignKeyAttribute", () => {
           declare readonly type: "ModelOne";
 
           // @ts-expect-error: a NullableForeignKey requires nullable: true
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId?: NullableForeignKey<Customer | Pet>;
 
-          declare readonly ownerType?: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType?: TypeField<Customer | Pet, "ownerId">;
         }
       });
 

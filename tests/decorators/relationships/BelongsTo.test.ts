@@ -2,6 +2,7 @@
 import {
   Entity,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   BelongsTo,
   HasOne,
   HasMany,
@@ -10,7 +11,7 @@ import {
 import type {
   NullableForeignKey,
   ForeignKey,
-  EntityType
+  TypeField
 } from "../../../src/types.js";
 import {
   MockTable,
@@ -347,12 +348,11 @@ describe("BelongsTo", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-no-error: same classes as the foreign key, typed as their union
           @BelongsTo(() => [Customer, Pet], { foreignKey: "ownerId" })
@@ -365,12 +365,11 @@ describe("BelongsTo", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-no-error: order of the listed classes does not matter
           @BelongsTo(() => [Pet, Customer], { foreignKey: "ownerId" })
@@ -383,12 +382,11 @@ describe("BelongsTo", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-error: Order is not a target of the foreign key
           @BelongsTo(() => [Customer, Order], { foreignKey: "ownerId" })
@@ -401,12 +399,11 @@ describe("BelongsTo", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-error: the property must be typed as Customer | Pet
           @BelongsTo(() => [Customer, Pet], { foreignKey: "ownerId" })
@@ -419,12 +416,11 @@ describe("BelongsTo", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-error: a polymorphic foreign key needs every class listed
           @BelongsTo(() => Customer, { foreignKey: "ownerId" })
@@ -452,12 +448,12 @@ describe("BelongsTo", () => {
           declare readonly type: "ModelOne";
 
           @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType",
             nullable: true
           })
           public readonly ownerId?: NullableForeignKey<Customer | Pet>;
 
-          declare readonly ownerType?: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType?: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-no-error: optional for a nullable foreign key
           @BelongsTo(() => [Customer, Pet], { foreignKey: "ownerId" })
@@ -474,12 +470,11 @@ describe("BelongsTo", () => {
         class ModelOne extends MockTable {
           declare readonly type: "ModelOne";
 
-          @ForeignKeyAttribute(() => [Customer, Pet], {
-            discriminator: "ownerType"
-          })
+          @ForeignKeyAttribute(() => [Customer, Pet])
           public readonly ownerId: ForeignKey<Customer | Pet>;
 
-          declare readonly ownerType: EntityType<Customer | Pet, "ownerId">;
+          @TypeFieldAttribute({ foreignKey: "ownerId" })
+          public readonly ownerType: TypeField<Customer | Pet, "ownerId">;
 
           // @ts-expect-error: a non-nullable foreign key always has a parent
           @BelongsTo(() => [Customer, Pet], { foreignKey: "ownerId" })

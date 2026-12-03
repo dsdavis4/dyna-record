@@ -1,7 +1,7 @@
 import type DynaRecord from "../DynaRecord.js";
 import { type DefaultFields } from "../metadata/index.js";
 import type {
-  EntityTypeValue,
+  TypeFieldValue,
   ForeignKey,
   NullableForeignKey,
   Optional,
@@ -66,11 +66,11 @@ export type ForeignKeyToValue<T> = {
             : T[K] extends Optional<{ readonly __searchFilterable: infer U }>
               ? Optional<U>
               : T[K] extends Optional<{
-                    readonly __brand: { kind: "EntityType" };
+                    readonly __brand: { kind: "TypeField" };
                   }>
                 ? undefined extends T[K]
-                  ? Optional<EntityTypeValue<T[K]>>
-                  : EntityTypeValue<T[K]>
+                  ? Optional<TypeFieldValue<T[K]>>
+                  : TypeFieldValue<T[K]>
                 : T[K];
 };
 
@@ -126,11 +126,11 @@ export type EntityDefinedAttributes<T extends DynaRecord> = Omit<
 >;
 
 /**
- * The type field properties of `T`: those declared as {@link EntityType}.
+ * The type field properties of `T`: those declared as {@link TypeField}.
  */
 type TypeFieldKeys<T> = {
   [K in keyof T]-?: NonNullable<T[K]> extends {
-    readonly __brand: { kind: "EntityType" };
+    readonly __brand: { kind: "TypeField" };
   }
     ? K
     : never;
@@ -141,7 +141,7 @@ type TypeFieldKeys<T> = {
  */
 type TypeFieldForeignKey<T, D extends keyof T> =
   NonNullable<T[D]> extends {
-    readonly __brand: { kind: "EntityType"; foreignKey: infer FK };
+    readonly __brand: { kind: "TypeField"; foreignKey: infer FK };
   }
     ? FK & keyof T
     : never;

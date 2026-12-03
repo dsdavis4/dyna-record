@@ -35,7 +35,8 @@ import {
   Product,
   Showroom,
   Swatch,
-  Decal
+  Decal,
+  Poster
 } from "./mockModels.js";
 import {
   BelongsTo,
@@ -2349,6 +2350,86 @@ describe("Delete", () => {
         )
       ]);
       expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+    });
+
+    describe("a nullable child with no parent", () => {
+      const parentlessPoster = {
+        PK: "Poster#9",
+        SK: "Poster",
+        id: "9",
+        type: "Poster",
+        Caption: "c",
+        createdAt: at,
+        updatedAt: at
+      };
+
+      it("deletes only the child, pinning its foreign key and type field as absent", async () => {
+        expect.assertions(2);
+
+        mockQuery.mockResolvedValueOnce({ Items: [parentlessPoster] });
+
+        await Poster.delete("9");
+
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "QueryCommand" }],
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Poster#9", SK: "Poster" },
+                    ConditionExpression:
+                      "(attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType))",
+                    ExpressionAttributeNames: {
+                      "#PlacementId": "PlacementId",
+                      "#PlacementType": "PlacementType"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("fails as a concurrent change when the child was given a parent before the delete", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({ Items: [parentlessPoster] });
+        mockSend.mockImplementation((command: { name: string }) => {
+          if (command.name === "TransactWriteCommand") {
+            throw new TransactionCanceledException({
+              message: "MockMessage",
+              CancellationReasons: [
+                {
+                  Code: "ConditionalCheckFailed",
+                  Item: {
+                    PK: { S: "Poster#9" },
+                    SK: { S: "Poster" },
+                    PlacementId: { S: "s1" },
+                    PlacementType: { S: "Showroom" }
+                  }
+                }
+              ],
+              $metadata: {}
+            });
+          }
+        });
+
+        const e = await Poster.delete("9").catch((error: unknown) => error);
+
+        // The placement it was given has a link this delete would orphan
+        expect((e as TransactionWriteFailedError).errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Poster with ID '9' was given a parent through its foreign key 'placementId' by a concurrent write"
+          )
+        ]);
+      });
     });
 
     describe("write conditions", () => {

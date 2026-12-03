@@ -120,10 +120,11 @@ export type SingleTargetForeignKey<
  * class Image extends MyTable {
  *   declare readonly type: "Image";
  *
- *   @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+ *   @ForeignKeyAttribute(() => [Listing, Store])
  *   public readonly ownerId: ForeignKey<Listing | Store>;
  *
- *   declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+ *   @TypeFieldAttribute({ foreignKey: "ownerId" })
+ *   public readonly ownerType: TypeField<Listing | Store, "ownerId">;
  *
  *   // { foreignKey: "ownerId" } is PolymorphicBelongsToProps<Image, "ownerId", [typeof Listing, typeof Store]>
  *   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })

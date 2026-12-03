@@ -5,6 +5,7 @@ import {
   PartitionKeyAttribute,
   SortKeyAttribute,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   HasMany,
   BelongsTo,
   HasOne,
@@ -30,7 +31,7 @@ import type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
-  EntityType,
+  TypeField,
   Optional
 } from "../../src/types.js";
 
@@ -1255,13 +1256,12 @@ class Photo extends GalleryTable {
   declare readonly type: "Photo";
 
   @ForeignKeyAttribute(() => [Product, Showroom], {
-    alias: "OwnerId",
-    discriminator: "ownerType",
-    discriminatorAlias: "OwnerType"
+    alias: "OwnerId"
   })
   public readonly ownerId: ForeignKey<Product | Showroom>;
 
-  declare readonly ownerType: EntityType<Product | Showroom, "ownerId">;
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Product | Showroom, "ownerId">;
 
   @BelongsTo(() => [Product, Showroom], { foreignKey: "ownerId" })
   public readonly owner: Product | Showroom;
@@ -1277,16 +1277,12 @@ class Poster extends GalleryTable {
 
   @ForeignKeyAttribute(() => [Product, Showroom], {
     alias: "PlacementId",
-    discriminator: "placementType",
-    discriminatorAlias: "PlacementType",
     nullable: true
   })
   public readonly placementId?: NullableForeignKey<Product | Showroom>;
 
-  declare readonly placementType?: EntityType<
-    Product | Showroom,
-    "placementId"
-  >;
+  @TypeFieldAttribute({ foreignKey: "placementId", alias: "PlacementType" })
+  public readonly placementType?: TypeField<Product | Showroom, "placementId">;
 
   @BelongsTo(() => [Product, Showroom], { foreignKey: "placementId" })
   public readonly placement?: Product | Showroom;
@@ -1302,13 +1298,12 @@ class Swatch extends GalleryTable {
   declare readonly type: "Swatch";
 
   @ForeignKeyAttribute(() => [Product, Showroom], {
-    alias: "SampleOfId",
-    discriminator: "sampleOfType",
-    discriminatorAlias: "SampleOfType"
+    alias: "SampleOfId"
   })
   public readonly sampleOfId: ForeignKey<Product | Showroom>;
 
-  declare readonly sampleOfType: EntityType<Product | Showroom, "sampleOfId">;
+  @TypeFieldAttribute({ foreignKey: "sampleOfId", alias: "SampleOfType" })
+  public readonly sampleOfType: TypeField<Product | Showroom, "sampleOfId">;
 
   @StringAttribute({ alias: "Color" })
   public readonly color: string;
@@ -1323,13 +1318,15 @@ class Coupon extends GalleryTable {
 
   @ForeignKeyAttribute(() => [Product, Showroom], {
     alias: "RedeemableAtId",
-    nullable: true,
-    discriminator: "redeemableAtType",
-    discriminatorAlias: "RedeemableAtType"
+    nullable: true
   })
   public readonly redeemableAtId?: NullableForeignKey<Product | Showroom>;
 
-  declare readonly redeemableAtType?: EntityType<
+  @TypeFieldAttribute({
+    foreignKey: "redeemableAtId",
+    alias: "RedeemableAtType"
+  })
+  public readonly redeemableAtType?: TypeField<
     Product | Showroom,
     "redeemableAtId"
   >;
@@ -1345,13 +1342,12 @@ class Annotation extends GalleryTable {
   declare readonly type: "Annotation";
 
   @ForeignKeyAttribute(() => [Product, Showroom], {
-    alias: "SubjectId",
-    discriminator: "subjectType",
-    discriminatorAlias: "SubjectType"
+    alias: "SubjectId"
   })
   public readonly subjectId: ForeignKey<Product | Showroom>;
 
-  declare readonly subjectType: EntityType<Product | Showroom, "subjectId">;
+  @TypeFieldAttribute({ foreignKey: "subjectId", alias: "SubjectType" })
+  public readonly subjectType: TypeField<Product | Showroom, "subjectId">;
 
   @StringAttribute({ alias: "Body" })
   public readonly body: string;
@@ -1364,13 +1360,12 @@ class Decal extends GalleryTable {
   declare readonly type: "Decal";
 
   @ForeignKeyAttribute(() => [Product, Showroom], {
-    alias: "AppliedToId",
-    discriminator: "appliedToType",
-    discriminatorAlias: "AppliedToType"
+    alias: "AppliedToId"
   })
   public readonly appliedToId: ForeignKey<Product | Showroom>;
 
-  declare readonly appliedToType: EntityType<Product | Showroom, "appliedToId">;
+  @TypeFieldAttribute({ foreignKey: "appliedToId", alias: "AppliedToType" })
+  public readonly appliedToType: TypeField<Product | Showroom, "appliedToId">;
 
   @StringAttribute({ alias: "Pattern" })
   public readonly pattern: string;
@@ -1384,13 +1379,12 @@ class Thumbnail extends GalleryTable {
 
   @IdAttribute
   @ForeignKeyAttribute(() => [Product, Showroom], {
-    alias: "OwnerId",
-    discriminator: "ownerType",
-    discriminatorAlias: "OwnerType"
+    alias: "OwnerId"
   })
   public readonly ownerId: ForeignKey<Product | Showroom>;
 
-  declare readonly ownerType: EntityType<Product | Showroom, "ownerId">;
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Product | Showroom, "ownerId">;
 
   @StringAttribute({ alias: "Url" })
   public readonly url: string;

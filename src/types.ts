@@ -77,12 +77,13 @@ export type ExtractForeignKeyTarget<Value> =
  *
  * A polymorphic foreign key names several target entities, and its value is a
  * bare id, so the entity also stores the target's type beside it. Declare the
- * field with `declare readonly`, the same way `type` is declared: dyna-record
- * sets it on every write, and it is read back on every read. The brand names
- * the foreign key so that create and update can require the two together, and
- * so that two polymorphic foreign keys on one entity cannot be confused. Like
- * {@link ForeignKey}, the brand is stripped from caller-facing inputs, so
- * `create`, `update` and filters accept the plain type name.
+ * field as `TypeField` of the foreign key's targets, decorated with
+ * {@link TypeFieldAttribute} naming that foreign key; make it optional when the
+ * foreign key is nullable. The brand names the foreign key so that create and
+ * update can require the two together, and so that two polymorphic foreign
+ * keys on one entity cannot be confused. Like {@link ForeignKey}, the brand is
+ * stripped from caller-facing inputs, so `create`, `update` and filters accept
+ * the plain type name.
  *
  * @typeParam T - The target entities of the foreign key, as a union.
  * @typeParam FK - The name of the foreign key property the type field belongs to.
@@ -93,20 +94,21 @@ export type ExtractForeignKeyTarget<Value> =
  * class Image extends MyTable {
  *   declare readonly type: "Image";
  *
- *   @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "ownerType" })
+ *   @ForeignKeyAttribute(() => [Listing, Store])
  *   public readonly ownerId: ForeignKey<Listing | Store>;
  *
- *   declare readonly ownerType: EntityType<Listing | Store, "ownerId">; // "Listing" | "Store"
+ *   @TypeFieldAttribute({ foreignKey: "ownerId" })
+ *   public readonly ownerType: TypeField<Listing | Store, "ownerId">; // "Listing" | "Store"
  * }
  * ```
  */
-export type EntityType<T extends DynaRecord, FK extends string> = Brand<
+export type TypeField<T extends DynaRecord, FK extends string> = Brand<
   T["type"],
-  { kind: "EntityType"; foreignKey: FK; entity: T }
+  { kind: "TypeField"; foreignKey: FK; entity: T }
 >;
 
 /**
- * The plain type names an {@link EntityType} holds, without its brand: the
+ * The plain type names a {@link TypeField} holds, without its brand: the
  * value a caller passes for a type field in `create`, `update` and filters.
  * Resolves to `never` for a value that is not a type field.
  *
@@ -115,8 +117,8 @@ export type EntityType<T extends DynaRecord, FK extends string> = Brand<
  *
  * @typeParam V - The type field's declared type.
  */
-export type EntityTypeValue<V> = V extends {
-  readonly __brand: { kind: "EntityType"; entity: infer E extends DynaRecord };
+export type TypeFieldValue<V> = V extends {
+  readonly __brand: { kind: "TypeField"; entity: infer E extends DynaRecord };
 }
   ? E["type"]
   : never;
@@ -178,7 +180,7 @@ export type ForeignKeyProperty = keyof DynaRecord & ForeignKey;
  * Resolves an attribute's declared type to the value a caller may pass for it,
  * by stripping the brands dyna-record imposes on its own behalf.
  *
- * A consumer never asked for {@link ForeignKey}, {@link EntityType} or
+ * A consumer never asked for {@link ForeignKey}, {@link TypeField} or
  * {@link Searchable} — the
  * library added them to track a relationship or an embedded field — so
  * requiring a caller to satisfy them would be the library's leak to clean up.
@@ -211,8 +213,8 @@ export type LibraryBrandToValue<T> = T extends undefined
       ? string
       : T extends Searchable
         ? string
-        : T extends { readonly __brand: { kind: "EntityType" } }
-          ? EntityTypeValue<T>
+        : T extends { readonly __brand: { kind: "TypeField" } }
+          ? TypeFieldValue<T>
           : T extends { readonly __searchFilterable: infer U }
             ? LibraryBrandToValue<U>
             : T;

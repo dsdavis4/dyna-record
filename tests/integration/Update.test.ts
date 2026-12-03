@@ -55,7 +55,8 @@ import {
   Decal,
   Annotation,
   Swatch,
-  Coupon
+  Coupon,
+  Home
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -92,7 +93,7 @@ import {
   type PartitionKey,
   type SortKey,
   type ForeignKey,
-  type EntityType,
+  type TypeField,
   type Searchable as SearchableText
 } from "../../src/types.js";
 import {
@@ -2768,6 +2769,364 @@ describe("Update", () => {
       } catch (e: any) {
         operationSharedAssertions(e);
       }
+    });
+  });
+
+  describe("new parents of different types that share an id", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2023-10-16T03:31:35.918Z"));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("copies each new parent into the entity's partition from that parent's own row", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Order#o1",
+            SK: "Order",
+            Id: "o1",
+            Type: "Order",
+            CustomerId: "c-old",
+            PaymentMethodId: "pm-old",
+            OrderDate: "2024-01-01T00:00:00.000Z",
+            CreatedAt: "2024-01-01T00:00:00.000Z",
+            UpdatedAt: "2024-01-01T00:00:00.000Z"
+          }
+        ]
+      });
+      // A Customer and a PaymentMethod both with id "x": an id is unique only
+      // within its type
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [
+          {
+            Item: {
+              PK: "Customer#x",
+              SK: "Customer",
+              Id: "x",
+              Type: "Customer",
+              Name: "Jane",
+              Address: "1 Main",
+              CreatedAt: "2024-01-01T00:00:00.000Z",
+              UpdatedAt: "2024-01-01T00:00:00.000Z"
+            }
+          },
+          {
+            Item: {
+              PK: "PaymentMethod#x",
+              SK: "PaymentMethod",
+              Id: "x",
+              Type: "PaymentMethod",
+              LastFour: "1234",
+              CustomerId: "c9",
+              CreatedAt: "2024-01-01T00:00:00.000Z",
+              UpdatedAt: "2024-01-01T00:00:00.000Z"
+            }
+          }
+        ]
+      });
+
+      await Order.update("o1", { customerId: "x", paymentMethodId: "x" });
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "mock-table",
+                  Key: { PK: "Customer#x", SK: "Customer" }
+                }
+              },
+              {
+                Get: {
+                  TableName: "mock-table",
+                  Key: { PK: "PaymentMethod#x", SK: "PaymentMethod" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "mock-table",
+                  Key: { PK: "Order#o1", SK: "Order" },
+                  ConditionExpression: "attribute_exists(PK)",
+                  ExpressionAttributeValues: {
+                    ":CustomerId": "x",
+                    ":PaymentMethodId": "x",
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  ExpressionAttributeNames: {
+                    "#CustomerId": "CustomerId",
+                    "#PaymentMethodId": "PaymentMethodId",
+                    "#UpdatedAt": "UpdatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #CustomerId = :CustomerId, #PaymentMethodId = :PaymentMethodId, #UpdatedAt = :UpdatedAt"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "mock-table",
+                  Key: { PK: "Customer#c-old", SK: "Order#o1" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "mock-table",
+                  Key: { PK: "Customer#x", SK: "Customer" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "mock-table",
+                  Item: {
+                    Id: "o1",
+                    Type: "Order",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Customer#x",
+                    SK: "Order#o1",
+                    CustomerId: "x",
+                    PaymentMethodId: "x",
+                    OrderDate: "2024-01-01T00:00:00.000Z"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "mock-table",
+                  Item: {
+                    Id: "x",
+                    Type: "Customer",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Order#o1",
+                    SK: "Customer",
+                    Name: "Jane",
+                    Address: "1 Main"
+                  },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "mock-table",
+                  Key: { PK: "PaymentMethod#pm-old", SK: "Order#o1" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "mock-table",
+                  Key: { PK: "PaymentMethod#x", SK: "PaymentMethod" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "mock-table",
+                  Item: {
+                    Id: "o1",
+                    Type: "Order",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "PaymentMethod#x",
+                    SK: "Order#o1",
+                    CustomerId: "x",
+                    PaymentMethodId: "x",
+                    OrderDate: "2024-01-01T00:00:00.000Z"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "mock-table",
+                  Item: {
+                    Id: "x",
+                    Type: "PaymentMethod",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Order#o1",
+                    SK: "PaymentMethod",
+                    LastFour: "1234",
+                    CustomerId: "c9"
+                  },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("keeps updating a child copy in the entity's partition whose id equals the new parent's", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Home#h1",
+            SK: "Home",
+            Id: "h1",
+            Type: "Home",
+            "MLS#": "m1",
+            PersonId: "p-old",
+            CreatedAt: "2024-01-01T00:00:00.000Z",
+            UpdatedAt: "2024-01-01T00:00:00.000Z"
+          },
+          // The Home's Address, whose id is the same as the new Person's
+          {
+            PK: "Home#h1",
+            SK: "Address",
+            Id: "x",
+            Type: "Address",
+            State: "CO",
+            HomeId: "h1",
+            PhoneBookId: "pb1",
+            CreatedAt: "2024-01-01T00:00:00.000Z",
+            UpdatedAt: "2024-01-01T00:00:00.000Z"
+          }
+        ]
+      });
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [
+          {
+            Item: {
+              PK: "Person#x",
+              SK: "Person",
+              Id: "x",
+              Type: "Person",
+              Name: "Jon",
+              CreatedAt: "2024-01-01T00:00:00.000Z",
+              UpdatedAt: "2024-01-01T00:00:00.000Z"
+            }
+          }
+        ]
+      });
+
+      await Home.update("h1", { personId: "x" });
+
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "mock-table",
+                  Key: { PK: "Person#x", SK: "Person" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      // The Home's copy in its Address's partition takes the new personId
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "mock-table",
+                  Key: { PK: "Home#h1", SK: "Home" },
+                  ConditionExpression: "attribute_exists(PK)",
+                  ExpressionAttributeValues: {
+                    ":PersonId": "x",
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  ExpressionAttributeNames: {
+                    "#PersonId": "PersonId",
+                    "#UpdatedAt": "UpdatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #PersonId = :PersonId, #UpdatedAt = :UpdatedAt"
+                }
+              },
+              {
+                Update: {
+                  TableName: "mock-table",
+                  Key: { PK: "Address#x", SK: "Home" },
+                  ConditionExpression: "attribute_exists(PK)",
+                  ExpressionAttributeValues: {
+                    ":PersonId": "x",
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  ExpressionAttributeNames: {
+                    "#PersonId": "PersonId",
+                    "#UpdatedAt": "UpdatedAt"
+                  },
+                  UpdateExpression:
+                    "SET #PersonId = :PersonId, #UpdatedAt = :UpdatedAt"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "mock-table",
+                  Key: { PK: "Person#p-old", SK: "Home" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "mock-table",
+                  Key: { PK: "Person#x", SK: "Person" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "mock-table",
+                  Item: {
+                    Id: "h1",
+                    Type: "Home",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2023-10-16T03:31:35.918Z",
+                    PK: "Person#x",
+                    SK: "Home",
+                    "MLS#": "m1",
+                    PersonId: "x"
+                  },
+                  ConditionExpression: "attribute_not_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "mock-table",
+                  Item: {
+                    Id: "x",
+                    Type: "Person",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2024-01-01T00:00:00.000Z",
+                    PK: "Home#h1",
+                    SK: "Person",
+                    Name: "Jon"
+                  },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
     });
   });
 
@@ -12004,7 +12363,7 @@ describe("Update", () => {
         id: "1",
         type: "Photo",
         ownerId: "s1" as ForeignKey<Product | Showroom>,
-        ownerType: "Showroom" as EntityType<Product | Showroom, "ownerId">,
+        ownerType: "Showroom" as TypeField<Product | Showroom, "ownerId">,
         url: "a.png",
         createdAt: new Date(at),
         updatedAt: new Date(at)
@@ -12458,6 +12817,70 @@ describe("Update", () => {
         createdAt: at,
         updatedAt: at
       };
+
+      it("conditions on the type field like any attribute of the entity's own row", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [photoItem("s1", "Showroom")]
+        });
+
+        await Photo.update(
+          "1",
+          { url: "b" },
+          { condition: { ownerType: "Showroom" } }
+        );
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Photo" },
+                    UpdateExpression:
+                      "SET #Url = :Url, #updatedAt = :updatedAt",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId) AND (#OwnerType = :wc3_OwnerType) AND (#OwnerType = :wc1_OwnerType1)",
+                    ExpressionAttributeNames: {
+                      "#OwnerId": "OwnerId",
+                      "#OwnerType": "OwnerType",
+                      "#Url": "Url",
+                      "#updatedAt": "updatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":Url": "b",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_OwnerType1": "Showroom",
+                      ":wc2_OwnerId": "s1",
+                      ":wc3_OwnerType": "Showroom"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Photo" },
+                    UpdateExpression:
+                      "SET #Url = :Url, #updatedAt = :updatedAt",
+                    ConditionExpression: "attribute_exists(PK)",
+                    ExpressionAttributeNames: {
+                      "#Url": "Url",
+                      "#updatedAt": "updatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":Url": "b",
+                      ":updatedAt": "2023-10-16T03:31:35.918Z"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
 
       it("checks the branch for the stored parent's type against that parent's row, through the pinned pair", async () => {
         expect.assertions(2);
@@ -13043,6 +13466,30 @@ describe("Update", () => {
               condition: {
                 // @ts-expect-error: the map must name at least one type
                 owner: {}
+              }
+            }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("conditions on the type field with the targets' type names", async () => {
+          // @ts-expect-no-error: a target's type name
+          await Photo.update(
+            "1",
+            { url: "b" },
+            { condition: { ownerType: "Showroom" } }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Photo.update(
+            "1",
+            { url: "b" },
+            {
+              condition: {
+                // @ts-expect-error: 'Order' is not a target of ownerId
+                ownerType: "Order"
               }
             }
           ).catch(() => {
