@@ -201,25 +201,31 @@ const mergeBindings = <V>(
 };
 
 /**
- * Returns the condition requiring a row to exist. Any key attribute proves
- * existence, since every item holds its whole primary key
+ * Returns a key attribute of a row, which proves whether the row exists,
+ * since every item holds its whole primary key
+ * @param row - The row
+ * @returns The attribute name (EX: `PK`)
+ */
+const keyAttributeOf = (row: TransactRowKey): string => {
+  const [keyAttribute] = Object.keys(row.Key);
+  return keyAttribute;
+};
+
+/**
+ * Returns the condition requiring a row to exist
  * @param row - The row
  * @returns The condition (EX: `attribute_exists(PK)`)
  */
-const rowExists = (row: TransactRowKey): string => {
-  const [keyAttribute] = Object.keys(row.Key);
-  return `attribute_exists(${keyAttribute})`;
-};
+const rowExists = (row: TransactRowKey): string =>
+  `attribute_exists(${keyAttributeOf(row)})`;
 
 /**
  * Returns the condition that holds while a row does not exist
  * @param row - The row
  * @returns The condition (EX: `attribute_not_exists(PK)`)
  */
-const rowMissing = (row: TransactRowKey): string => {
-  const [keyAttribute] = Object.keys(row.Key);
-  return `attribute_not_exists(${keyAttribute})`;
-};
+const rowMissing = (row: TransactRowKey): string =>
+  `attribute_not_exists(${keyAttributeOf(row)})`;
 
 /**
  * Converts a cancellation reason's returned row to native values.
@@ -565,15 +571,17 @@ class TransactionBuilder {
     if (startsCheck) {
       descriptor.existenceOptional = true;
     } else {
-      if (requireExistence && descriptor.existenceOptional === true) {
-        operation.ConditionExpression = `${String(operation.ConditionExpression)} AND ${rowExists(row)}`;
-        delete descriptor.existenceOptional;
-      }
+      const addsExistence =
+        requireExistence && descriptor.existenceOptional === true;
+      if (addsExistence) delete descriptor.existenceOptional;
 
-      operation.ConditionExpression =
-        operation.ConditionExpression === undefined
-          ? expression
-          : `${operation.ConditionExpression} AND ${expression}`;
+      operation.ConditionExpression = [
+        operation.ConditionExpression,
+        addsExistence ? rowExists(row) : undefined,
+        expression
+      ]
+        .filter(condition => condition !== undefined)
+        .join(" AND ");
     }
 
     if (names !== undefined) operation.ExpressionAttributeNames = names;

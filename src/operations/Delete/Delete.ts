@@ -209,9 +209,11 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * Pins the rows the delete was built from, once every library item is
    * queued and after the write condition's pins, so those keep reporting
    * their own failures first:
-   * - the entity's own row, to the `updatedAt` it was read with: everything
-   *   the delete removes was chosen from its read of the partition. An entity
-   *   with no relationships removes nothing it read, and is not pinned
+   * - the entity's own row, to the `updatedAt` it was read with: the links
+   *   and copies the delete removes were chosen from its read of the
+   *   partition. An entity with no relationships removes nothing it read, and
+   *   is not pinned. A link another write adds to the partition after the
+   *   read touches no pinned row, so it is not detected
    * - each child whose foreign key it clears, to still reference the entity.
    *   Each pin merges onto the clear the awaited dry runs queued on the
    *   child's row; added before, it would put a check on the row that the
@@ -322,28 +324,21 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param self
    */
   private buildDeleteSelfTransactions(self: Entity): void {
-    // A delete carrying a write condition deletes the row only if it still
-    // exists, so a row deleted after the earlier read is reported as not-found
-    // rather than as a failed condition. A pinned row must also still exist:
-    // a pin that the row still has no updatedAt holds on a missing row, and
-    // a row deleted since the read is a concurrent change
-    let options: DeleteOptions;
-    if (this.guardsAnything()) {
-      options = {
-        errorMessage: `${this.EntityClass.name} with ID '${self.id}' does not exist`,
-        conditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-      };
-    } else if (this.pinsOwnRow()) {
-      options = {
-        errorMessage: this.ownRow(self.id).missingRowMessage,
-        conditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-      };
-    } else {
-      options = {
-        errorMessage: `Failed to delete ${this.EntityClass.name} with Id: ${self.id}`
-      };
-    }
-    this.buildDeleteEntityTransaction(self, options);
+    // A guarded or pinned delete deletes the row only if it still exists, so a
+    // row deleted after the earlier read is reported (as not found, or as a
+    // concurrent delete) rather than reported as deleted. A pin that the row
+    // still has no updatedAt would hold on a missing row by itself
+    this.buildDeleteEntityTransaction(
+      self,
+      this.guardsAnything() || this.pinsOwnRow()
+        ? {
+            errorMessage: this.ownRow(self.id).missingRowMessage,
+            conditionExpression: `attribute_exists(${this.partitionKeyAlias})`
+          }
+        : {
+            errorMessage: `Failed to delete ${this.EntityClass.name} with Id: ${self.id}`
+          }
+    );
     this.buildDeleteAssociatedBelongsTransaction(self.id, self);
   }
 

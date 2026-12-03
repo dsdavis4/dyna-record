@@ -584,7 +584,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       })
     ]);
 
-    // Serialize table items to entities, keeping each as stored
+    // Serialize table items to entities
     const foreignRows = transactionResults.reduce<ReadRow[]>((acc, res) => {
       if (res.Item !== undefined && isString(res.Item[typeAlias])) {
         const entityMeta = Metadata.getEntity(res.Item[typeAlias]);

@@ -2045,7 +2045,7 @@ Some writes are deliberately not pinned:
 - **Rows read only for their keys**, such as the links a delete removes, are not pinned, so a parent's write does not fail every time one of its children changes.
 - **With `referentialIntegrityCheck: false`**, a parent the write read may still be deleted before the commit, since the option never requires the parent to exist; a parent that was changed instead still fails the write. A parent missing at read time is not copied and not pinned.
 - **Two writes in the same millisecond** leave the same `updatedAt`, so a pin cannot tell them apart.
-- **Writes to two different entities**, such as an Order created while its Customer is updated, touch no row the other pinned, so they do not conflict.
+- **A row added to a partition after the write read it** is not seen by that write. A child created, moved in or linked while its parent is deleted is left with its link and foreign key pointing at the deleted parent, and a child created while its parent is updated keeps the parent's older values in its copy. In the other order, a child create fails as a concurrent change when its parent changed first, since create pins the parent it copies.
 - **A row whose stored `updatedAt` is neither a string nor absent**, which only a write from outside dyna-record can produce, is not pinned.
 
 When a write carries a [write condition](#write-conditions) whose guard fails on a pinned row that also changed, the concurrent change is reported rather than the guard: the guard was evaluated against a row that changed under it.
