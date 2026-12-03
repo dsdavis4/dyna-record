@@ -16,6 +16,18 @@ import type {
 } from "./types.js";
 
 /**
+ * One item of an entity's partition: the entity it converts to and the item
+ * as stored
+ *
+ * @property {QueryResult} entity - The item converted to its entity
+ * @property {DynamoTableItem} item - The item as stored, under the table's attribute names
+ */
+export interface StoredQueryResult<T extends DynaRecord> {
+  entity: QueryResult<T>;
+  item: DynamoTableItem;
+}
+
+/**
  * Provides functionality to query entities from the database based on partition key, sort key, and optional filter conditions.
  *
  * The `Query` operation supports two main query patterns: querying by a simple entity ID or by more complex key conditions that include partition key, optional sort key, and filters. It can handle querying for both entities and their relationships, like "BelongsTo" links, based on the provided conditions.
@@ -38,6 +50,24 @@ class Query<T extends DynaRecord> extends OperationBase<T> {
     } else {
       return await this.queryByKey(key, options);
     }
+  }
+
+  /**
+   * Query an entity's partition, as {@link run} does with an entity id, and
+   * return each item with the item as stored. A write that pins a value it
+   * read compares the stored value, because converting to an entity changes
+   * some values (a stored date string becomes a `Date`)
+   * @param id - Entity Id
+   * @param options - Filter and Sort Key conditions, as {@link run} takes them
+   * @returns Each item converted to its entity, with the item as stored
+   */
+  public async runWithStoredItems(
+    id: string,
+    options?: Omit<QueryOptions, "indexName">
+  ): Promise<Array<StoredQueryResult<T>>> {
+    const items = await this.queryEntityItems(id, options);
+
+    return items.map(item => ({ entity: this.resolveQueryResult(item), item }));
   }
 
   /**
@@ -74,6 +104,22 @@ class Query<T extends DynaRecord> extends OperationBase<T> {
     id: string,
     options?: Omit<QueryOptions, "indexName">
   ): Promise<QueryResults<T>> {
+    const items = await this.queryEntityItems(id, options);
+
+    return this.resolveQueryResults(items);
+  }
+
+  /**
+   * Query an EntityPartition by EntityId, as {@link queryEntity} does, and
+   * return the items as stored
+   * @param id - Entity Id
+   * @param options - Filter and Sort Key conditions
+   * @returns The stored items
+   */
+  private async queryEntityItems(
+    id: string,
+    options?: Omit<QueryOptions, "indexName">
+  ): Promise<DynamoTableItem[]> {
     const modelPk = this.tableMetadata.partitionKeyAttribute.name;
     const modelSk = this.tableMetadata.sortKeyAttribute.name;
 
@@ -90,9 +136,7 @@ class Query<T extends DynaRecord> extends OperationBase<T> {
       options
     }).build();
 
-    const queryResults = await this.tableMetadata.dynamo.query(params);
-
-    return this.resolveQueryResults(queryResults);
+    return await this.tableMetadata.dynamo.query(params);
   }
 
   /**
@@ -103,13 +147,21 @@ class Query<T extends DynaRecord> extends OperationBase<T> {
   private resolveQueryResults(
     queryResults: DynamoTableItem[]
   ): QueryResults<T> {
+    return queryResults.map(res => this.resolveQueryResult(res));
+  }
+
+  /**
+   * Resolve one dynamo query result to the entity class, or to the linked
+   * entity it denormalizes
+   * @param res - The stored item
+   * @returns The entity
+   */
+  private resolveQueryResult(res: DynamoTableItem): QueryResult<T> {
     const typeAlias = this.tableMetadata.defaultAttributes.type.alias;
 
-    return queryResults.map(res =>
-      res[typeAlias] === this.EntityClass.name
-        ? tableItemToEntity<T>(this.EntityClass, res)
-        : this.tableItemToLinkedEntity(res)
-    );
+    return res[typeAlias] === this.EntityClass.name
+      ? tableItemToEntity<T>(this.EntityClass, res)
+      : this.tableItemToLinkedEntity(res);
   }
 
   private tableItemToLinkedEntity(tableItem: DynamoTableItem): QueryResult<T> {
