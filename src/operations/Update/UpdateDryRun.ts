@@ -19,6 +19,16 @@ class UpdateDryRun<T extends DynaRecord> extends Update<T> {
   protected override supportsSearchableEmbedding(): boolean {
     return false;
   }
+
+  /**
+   * A parent delete's child clear reads the child again just before it is
+   * built, so an `updatedAt` pin from that read could not catch a move in
+   * the meantime. The delete pins the child to still reference the parent
+   * being deleted instead
+   */
+  protected override pinsOwnRowWhenForeignKeyChanges(): boolean {
+    return false;
+  }
 }
 
 export default UpdateDryRun;

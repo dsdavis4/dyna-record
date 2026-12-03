@@ -32,8 +32,10 @@ import {
   renderUpdateExpression,
   extractForeignKeyFromEntity,
   flattenObjectForUpdate,
-  pinPolymorphicForeignKeys
+  pinPolymorphicForeignKeys,
+  pinUpdatedAt
 } from "../utils/index.js";
+import { Query } from "../Query/index.js";
 import OperationBase from "../OperationBase.js";
 import type { UpdatedAttributes, UpdateOperationOptions } from "./types.js";
 import { planPolymorphicMove } from "./polymorphicMovePlan.js";
@@ -85,6 +87,15 @@ interface BelongsToRelMetaAndKey {
 type BelongsToEntityLookup = Record<string, Entity>;
 
 /**
+ * A row the read before an update returned: converted to its entity, and as
+ * stored, which a pin compares against
+ */
+interface ReadRow {
+  entity: Entity;
+  item: DynamoTableItem;
+}
+
+/**
  * What the read before an update returns: the entity's own partition, and
  * each new parent read from its own row
  */
@@ -92,11 +103,11 @@ interface FetchedBeforeUpdate {
   /**
    * The entity's own row and the copies of its "has" relationships
    */
-  partitionEntities: Entity[];
+  partitionEntities: ReadRow[];
   /**
    * The parents the update sets, read from their own rows
    */
-  newParents: Entity[];
+  newParents: ReadRow[];
 }
 
 /**
@@ -131,6 +142,15 @@ interface PreFetchData {
    * Record of entities linked via belongsTo, that are being updated
    */
   newBelongsToEntityLookup: BelongsToEntityLookup;
+  /**
+   * The entity's own row as stored before the update
+   */
+  storedSelf: DynamoTableItem;
+  /**
+   * Each new parent as stored when read, keyed like
+   * {@link PreFetchData.newBelongsToEntityLookup}
+   */
+  newParentItems: Record<string, DynamoTableItem>;
 }
 
 interface UpdateMetadata<T extends DynaRecord> {
@@ -182,6 +202,21 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * with the condition's guards once every library item is queued
    */
   #searchableValuePin?: RowPin;
+
+  /**
+   * Whether the update adds, moves or clears a stored foreign key, so the
+   * links it deletes and the copies it writes are chosen from its read
+   */
+  #changesForeignKey = false;
+
+  /**
+   * The new parents the update copies into the entity's partition, by type
+   * and id
+   */
+  readonly #copiedParents: Array<{
+    target: EntityClass<DynaRecord>;
+    id: string;
+  }> = [];
 
   constructor(
     Entity: EntityClass<T>,
@@ -314,12 +349,22 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       );
     }
 
-    // Guards and pins merge only once every library item is queued
+    // Guards and pins merge only once every library item is queued. The pins
+    // on rows the update read come after the library's other pins, so those
+    // keep reporting their own failures first
+    if (
+      this.#writeCondition !== undefined &&
+      this.#searchableValuePin !== undefined
+    ) {
+      const { row, pin } = this.#searchableValuePin;
+      this.transactionBuilder.addPin(row, pin);
+    }
+
+    if (preFetch !== undefined) {
+      this.pinReadRows(id, preFetch, referentialIntegrityCheck);
+    }
+
     if (this.#writeCondition !== undefined) {
-      if (this.#searchableValuePin !== undefined) {
-        const { row, pin } = this.#searchableValuePin;
-        this.transactionBuilder.addPin(row, pin);
-      }
       attachWriteCondition({
         compiled: this.#writeCondition,
         id,
@@ -336,6 +381,59 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
   protected async commitTransaction(): Promise<void> {
     await this.transactionBuilder.executeTransaction();
+  }
+
+  /**
+   * Whether an update that changes a foreign key pins the entity's own row to
+   * the `updatedAt` it was read with. Overridden by {@link UpdateDryRun}: a
+   * parent delete's child clear reads the child again just before it is
+   * built, so the delete pins the child to still reference the parent
+   * instead
+   * @returns true for ordinary updates
+   */
+  protected pinsOwnRowWhenForeignKeyChanges(): boolean {
+    return true;
+  }
+
+  /**
+   * Pins the rows the update was built from to the `updatedAt` they were read
+   * with, so a change to one of them before the commit fails the update
+   * instead of committing stale links or copies:
+   * - the entity's own row, when the update adds, moves or clears a foreign
+   *   key, because its stored foreign keys chose the links deleted and its
+   *   attributes fill the copies written. An update that changes no foreign
+   *   key takes only keys from its read, and is not pinned
+   * - each new parent copied into the entity's partition. Without the
+   *   referential integrity check its pin also holds when the parent was
+   *   deleted, as the option never requires the parent to exist
+   * @param id - The id of the entity being updated
+   * @param preFetch - The rows read before the update
+   * @param referentialIntegrityCheck - Whether the update requires its new parents to exist
+   * @private
+   */
+  private pinReadRows(
+    id: string,
+    preFetch: PreFetchData,
+    referentialIntegrityCheck: boolean
+  ): void {
+    if (this.#changesForeignKey && this.pinsOwnRowWhenForeignKeyChanges()) {
+      pinUpdatedAt(
+        this.EntityClass,
+        id,
+        preFetch.storedSelf,
+        this.transactionBuilder
+      );
+    }
+
+    for (const { target, id: parentId } of this.#copiedParents) {
+      pinUpdatedAt(
+        target,
+        parentId,
+        preFetch.newParentItems[newParentKey(target.name, parentId)],
+        this.transactionBuilder,
+        { allowMissingRow: !referentialIntegrityCheck }
+      );
+    }
   }
 
   /**
@@ -473,9 +571,9 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     const typeAlias = this.tableMetadata.defaultAttributes.type.alias;
 
     // Get linked items from entity being updates partition as well as new foreign entities if adding or updating an FK
-    const [transactionResults, selfAndLinkedEntities] = await Promise.all([
+    const [transactionResults, selfAndLinkedRows] = await Promise.all([
       transactionBuilder.executeTransaction(),
-      this.EntityClass.query<DynaRecord>(id, {
+      new Query<DynaRecord>(this.EntityClass).runWithStoredItems(id, {
         consistentRead: true,
         filter: {
           type: [
@@ -486,19 +584,19 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       })
     ]);
 
-    // Serialize table items to entities
-    const foreignEntities = transactionResults.reduce<Entity[]>((acc, res) => {
+    // Serialize table items to entities, keeping each as stored
+    const foreignRows = transactionResults.reduce<ReadRow[]>((acc, res) => {
       if (res.Item !== undefined && isString(res.Item[typeAlias])) {
         const entityMeta = Metadata.getEntity(res.Item[typeAlias]);
         const entity = tableItemToEntity(entityMeta.EntityClass, res.Item);
-        acc.push(entity);
+        acc.push({ entity, item: res.Item });
       }
       return acc;
     }, []);
 
     return {
-      partitionEntities: selfAndLinkedEntities,
-      newParents: foreignEntities
+      partitionEntities: selfAndLinkedRows,
+      newParents: foreignRows
     };
   }
 
@@ -529,27 +627,36 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     id: string,
     fetched: FetchedBeforeUpdate
   ): PreFetchData {
-    let entityPreUpdate: Entity | undefined;
+    let self: ReadRow | undefined;
     const relatedEntities: Entity[] = [];
     const newBelongsToEntityLookup: BelongsToEntityLookup = {};
+    const newParentItems: Record<string, DynamoTableItem> = {};
 
-    fetched.partitionEntities.forEach(entity => {
-      if (id === entity.id && entity.type === this.EntityClass.name) {
-        entityPreUpdate = entity;
+    fetched.partitionEntities.forEach(row => {
+      if (id === row.entity.id && row.entity.type === this.EntityClass.name) {
+        self = row;
       } else {
-        relatedEntities.push(entity);
+        relatedEntities.push(row.entity);
       }
     });
 
-    fetched.newParents.forEach(entity => {
-      newBelongsToEntityLookup[newParentKey(entity.type, entity.id)] = entity;
+    fetched.newParents.forEach(({ entity, item }) => {
+      const key = newParentKey(entity.type, entity.id);
+      newBelongsToEntityLookup[key] = entity;
+      newParentItems[key] = item;
     });
 
-    if (entityPreUpdate === undefined) {
+    if (self === undefined) {
       throw new NotFoundError(`${this.EntityClass.name} does not exist: ${id}`);
     }
 
-    return { entityPreUpdate, relatedEntities, newBelongsToEntityLookup };
+    return {
+      entityPreUpdate: self.entity,
+      relatedEntities,
+      newBelongsToEntityLookup,
+      storedSelf: self.item,
+      newParentItems
+    };
   }
 
   /**
@@ -1086,6 +1193,8 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     persistToSelfConditionErrMessage?: string,
     referentialIntegrityCheck: boolean = true
   ): void {
+    this.#changesForeignKey = true;
+
     // Ensure that the new foreign key is valid and exists
     if (referentialIntegrityCheck) {
       this.buildEntityExistsCondition(relMeta.target, foreignKey);
@@ -1187,6 +1296,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     }
 
     const linkedEntity = newBelongsToEntityLookup[lookupKey];
+    this.#copiedParents.push({ target: relMeta.target, id: foreignKey });
 
     const key = {
       [this.partitionKeyAlias]: this.EntityClass.partitionKeyValue(
@@ -1225,6 +1335,8 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     relMeta: SingleTargetBelongsToOrOwnedBy,
     oldForeignKey: string
   ): void {
+    this.#changesForeignKey = true;
+
     // Keys to delete the denormalized record from entities own partition
     const oldKeysToSelf = {
       [this.partitionKeyAlias]: this.EntityClass.partitionKeyValue(entityId),
