@@ -360,7 +360,14 @@ describe("Delete", () => {
             {
               Delete: {
                 TableName: "mock-table",
-                Key: { PK: "Pet#123", SK: "Pet" }
+                Key: { PK: "Pet#123", SK: "Pet" },
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2022-09-03T23:31:21.148Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
@@ -421,7 +428,14 @@ describe("Delete", () => {
             {
               Delete: {
                 TableName: "mock-table",
-                Key: { PK: "Home#123", SK: "Home" }
+                Key: { PK: "Home#123", SK: "Home" },
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2022-09-03T23:31:21.148Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
@@ -506,7 +520,14 @@ describe("Delete", () => {
                   Key: {
                     PK: "Person#123",
                     SK: "Person"
-                  }
+                  },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -514,16 +535,19 @@ describe("Delete", () => {
                 Update: {
                   TableName: "mock-table",
                   Key: { PK: "Pet#001", SK: "Pet" },
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId)",
                   ExpressionAttributeNames: {
                     "#UpdatedAt": "UpdatedAt",
                     "#OwnerId": "OwnerId"
                   },
                   ExpressionAttributeValues: {
-                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc2_OwnerId": "123"
                   },
                   UpdateExpression:
-                    "SET #UpdatedAt = :UpdatedAt REMOVE #OwnerId"
+                    "SET #UpdatedAt = :UpdatedAt REMOVE #OwnerId",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -531,16 +555,19 @@ describe("Delete", () => {
                 Update: {
                   TableName: "mock-table",
                   Key: { PK: "Home#002", SK: "Home" },
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#PersonId = :wc3_PersonId)",
                   ExpressionAttributeNames: {
                     "#UpdatedAt": "UpdatedAt",
                     "#PersonId": "PersonId"
                   },
                   ExpressionAttributeValues: {
-                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc3_PersonId": "123"
                   },
                   UpdateExpression:
-                    "SET #UpdatedAt = :UpdatedAt REMOVE #PersonId"
+                    "SET #UpdatedAt = :UpdatedAt REMOVE #PersonId",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -833,7 +860,14 @@ describe("Delete", () => {
             {
               Delete: {
                 Key: { PK: "Book#123", SK: "Book" },
-                TableName: "mock-table"
+                TableName: "mock-table",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             // Delete denormalized records
@@ -925,7 +959,14 @@ describe("Delete", () => {
               // Delete the book
               Delete: {
                 Key: { PK: "Book#123", SK: "Book" },
-                TableName: "mock-table"
+                TableName: "mock-table",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             // Delete the denormalized Book from Person partition
@@ -1017,7 +1058,14 @@ describe("Delete", () => {
             {
               Delete: {
                 Key: { PK: "User#email@email.com", SK: "User" },
-                TableName: "mock-table"
+                TableName: "mock-table",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
@@ -1130,7 +1178,14 @@ describe("Delete", () => {
                     Key: {
                       PK: "Organization#123",
                       SK: "Organization"
-                    }
+                    },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -1140,16 +1195,19 @@ describe("Delete", () => {
                       PK: "Employee#001",
                       SK: "Employee"
                     },
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#OrganizationId = :wc2_OrganizationId)",
                     ExpressionAttributeNames: {
                       "#OrganizationId": "OrganizationId",
                       "#UpdatedAt": "UpdatedAt"
                     },
                     ExpressionAttributeValues: {
-                      ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                      ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc2_OrganizationId": "123"
                     },
                     UpdateExpression:
-                      "SET #UpdatedAt = :UpdatedAt REMOVE #OrganizationId"
+                      "SET #UpdatedAt = :UpdatedAt REMOVE #OrganizationId",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -1265,7 +1323,14 @@ describe("Delete", () => {
                     Key: {
                       PK: "Employee#123",
                       SK: "Employee"
-                    }
+                    },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2022-09-03T23:31:21.148Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -1492,7 +1557,14 @@ describe("Delete", () => {
                   // Delete the entity
                   Delete: {
                     TableName: "mock-table",
-                    Key: { PK: "Pet#123", SK: "Pet" }
+                    Key: { PK: "Pet#123", SK: "Pet" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2022-09-03T23:31:21.148Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -1592,7 +1664,14 @@ describe("Delete", () => {
                 {
                   Delete: {
                     TableName: "mock-table",
-                    Key: { PK: "Home#123", SK: "Home" }
+                    Key: { PK: "Home#123", SK: "Home" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2022-09-03T23:31:21.148Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -1840,14 +1919,16 @@ describe("Delete", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "(#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
-                    "#OwnerType": "OwnerType"
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
                   },
                   ExpressionAttributeValues: {
                     ":wc1_OwnerId": "s1",
-                    ":wc2_OwnerType": "Showroom"
+                    ":wc2_OwnerType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
@@ -1914,14 +1995,16 @@ describe("Delete", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "(#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
-                    "#OwnerType": "OwnerType"
+                    "#OwnerType": "OwnerType",
+                    "#updatedAt": "updatedAt"
                   },
                   ExpressionAttributeValues: {
                     ":wc1_OwnerId": "p1",
-                    ":wc2_OwnerType": "Product"
+                    ":wc2_OwnerType": "Product",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
@@ -1989,14 +2072,16 @@ describe("Delete", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Swatch#1", SK: "Swatch" },
                   ConditionExpression:
-                    "(#SampleOfId = :wc1_SampleOfId) AND (#SampleOfType = :wc2_SampleOfType)",
+                    "attribute_exists(PK) AND (#SampleOfId = :wc1_SampleOfId) AND (#SampleOfType = :wc2_SampleOfType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeNames: {
                     "#SampleOfId": "SampleOfId",
-                    "#SampleOfType": "SampleOfType"
+                    "#SampleOfType": "SampleOfType",
+                    "#updatedAt": "updatedAt"
                   },
                   ExpressionAttributeValues: {
                     ":wc1_SampleOfId": "p1",
-                    ":wc2_SampleOfType": "Product"
+                    ":wc2_SampleOfType": "Product",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
@@ -2058,14 +2143,16 @@ describe("Delete", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Decal#1", SK: "Decal" },
                   ConditionExpression:
-                    "(#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType)",
+                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeNames: {
                     "#AppliedToId": "AppliedToId",
-                    "#AppliedToType": "AppliedToType"
+                    "#AppliedToType": "AppliedToType",
+                    "#updatedAt": "updatedAt"
                   },
                   ExpressionAttributeValues: {
                     ":wc1_AppliedToId": "s1",
-                    ":wc2_AppliedToType": "Showroom"
+                    ":wc2_AppliedToType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
@@ -2135,7 +2222,14 @@ describe("Delete", () => {
               {
                 Delete: {
                   TableName: "gallery-table",
-                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc3_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -2169,6 +2263,123 @@ describe("Delete", () => {
                 Delete: {
                   TableName: "gallery-table",
                   Key: { PK: "Showroom#s1", SK: "Poster" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("fails as a concurrent change when the child it clears moved to a same-id parent of another type before its clear was read", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          posterItem({ PK: "Showroom#s1", SK: "Poster" })
+        ]
+      });
+      // Between the two reads the Poster moved to the Product with the same id
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            ...posterItem({ PK: "Poster#9", SK: "Poster" }),
+            PlacementType: "Product"
+          }
+        ]
+      });
+      mockSend.mockImplementation((command: { name: string }) => {
+        if (command.name === "TransactWriteCommand") {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              { Code: "None" },
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Poster#9" },
+                  SK: { S: "Poster" },
+                  PlacementId: { S: "s1" },
+                  PlacementType: { S: "Product" }
+                }
+              },
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        }
+      });
+
+      const e = await Showroom.delete("s1").catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Poster with ID '9' no longer references Showroom with ID 's1': it was changed by a concurrent write"
+        )
+      ]);
+      // The clear, built from the second read, would remove the Product's
+      // link. The pin that the Poster still references the Showroom conflicts
+      // with the clear's own pin on the Product, so the delete cannot commit
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc3_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#9", SK: "Poster" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#PlacementId = :wc1_PlacementId) AND (#PlacementType = :wc2_PlacementType) AND (#PlacementType = :wc4_PlacementType)",
+                  ExpressionAttributeValues: {
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_PlacementId": "s1",
+                    ":wc2_PlacementType": "Product",
+                    ":wc4_PlacementType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#updatedAt": "updatedAt",
+                    "#PlacementId": "PlacementId",
+                    "#PlacementType": "PlacementType"
+                  },
+                  UpdateExpression:
+                    "SET #updatedAt = :updatedAt REMOVE #PlacementId, #PlacementType",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#9", SK: "Product" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#s1", SK: "Poster#9" }
                 }
               }
             ]
@@ -2278,7 +2489,14 @@ describe("Delete", () => {
               {
                 Delete: {
                   TableName: "gallery-table",
-                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc3_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -2383,12 +2601,16 @@ describe("Delete", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Poster#9", SK: "Poster" },
                     ConditionExpression:
-                      "(attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType))",
+                      "attribute_exists(PK) AND (attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType)) AND (#updatedAt = :wc1_updatedAt)",
                     ExpressionAttributeNames: {
                       "#PlacementId": "PlacementId",
-                      "#PlacementType": "PlacementType"
+                      "#PlacementType": "PlacementType",
+                      "#updatedAt": "updatedAt"
                     },
-                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    ExpressionAttributeValues: {
+                      ":wc1_updatedAt": "2024-01-01T00:00:00.000Z"
+                    }
                   }
                 }
               ]
@@ -2465,14 +2687,16 @@ describe("Delete", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Photo#1", SK: "Photo" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (#OwnerId = :wc3_OwnerId) AND (#OwnerType = :wc4_OwnerType)",
+                      "attribute_exists(PK) AND (#OwnerId = :wc3_OwnerId) AND (#OwnerType = :wc4_OwnerType) AND (#updatedAt = :wc5_updatedAt)",
                     ExpressionAttributeNames: {
                       "#OwnerId": "OwnerId",
-                      "#OwnerType": "OwnerType"
+                      "#OwnerType": "OwnerType",
+                      "#updatedAt": "updatedAt"
                     },
                     ExpressionAttributeValues: {
                       ":wc3_OwnerId": "s1",
-                      ":wc4_OwnerType": "Showroom"
+                      ":wc4_OwnerType": "Showroom",
+                      ":wc5_updatedAt": "2024-01-01T00:00:00.000Z"
                     },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
@@ -2535,7 +2759,13 @@ describe("Delete", () => {
                   Delete: {
                     TableName: "gallery-table",
                     Key: { PK: "Product#x", SK: "Product" },
-                    ConditionExpression: "attribute_exists(PK)"
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                    ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -2642,7 +2872,13 @@ describe("Delete", () => {
                   Delete: {
                     TableName: "gallery-table",
                     Key: { PK: "Showroom#s1", SK: "Showroom" },
-                    ConditionExpression: "attribute_exists(PK)"
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                    ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -5586,6 +5822,42 @@ describe("Delete with write conditions", () => {
     vi.clearAllMocks();
   });
 
+  describe("on an entity with no relationships", () => {
+    it("pins nothing, since nothing it removes was chosen from its read", async () => {
+      expect.assertions(1);
+
+      mockQuery.mockResolvedValue({
+        Items: [
+          {
+            PK: "DeepNestedEntity#123",
+            SK: "DeepNestedEntity",
+            Id: "123",
+            Type: "DeepNestedEntity",
+            CreatedAt: "2023-01-01T00:00:00.000Z",
+            UpdatedAt: "2023-01-02T00:00:00.000Z"
+          }
+        ]
+      });
+
+      await DeepNestedEntity.delete("123");
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "mock-table",
+                  Key: { PK: "DeepNestedEntity#123", SK: "DeepNestedEntity" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+  });
+
   describe("on an entity with BelongsTo relationships", () => {
     const order = {
       PK: "Order#123",
@@ -5661,7 +5933,14 @@ describe("Delete with write conditions", () => {
         {
           Delete: {
             TableName: "mock-table",
-            Key: { PK: "Order#123", SK: "Order" }
+            Key: { PK: "Order#123", SK: "Order" },
+            ConditionExpression:
+              "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+            ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+            ExpressionAttributeValues: {
+              ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
+            },
+            ReturnValuesOnConditionCheckFailure: "ALL_OLD"
           }
         },
         ...linkDeletes
@@ -5703,6 +5982,84 @@ describe("Delete with write conditions", () => {
           [{ TransactItems: unconditionedItems }]
         ]);
       });
+
+      it("fails as a concurrent change when its row was deleted after it was read", async () => {
+        expect.assertions(2);
+
+        cancelTransactWrite([
+          { Code: "ConditionalCheckFailed" },
+          ...linkDeletes.map(() => ({ Code: "None" }))
+        ]);
+
+        const e = await failureOf(async () => {
+          await Order.delete("123");
+        });
+
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Order with ID '123' was deleted by a concurrent write after it was read"
+          )
+        ]);
+        expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+      });
+
+      it("fails as a concurrent change when its row changed after it was read", async () => {
+        expect.assertions(1);
+
+        cancelTransactWrite([
+          {
+            Code: "ConditionalCheckFailed",
+            Item: {
+              PK: { S: "Order#123" },
+              SK: { S: "Order" },
+              CustomerId: { S: "c2" },
+              UpdatedAt: { S: "2023-01-03T00:00:00.000Z" }
+            }
+          },
+          ...linkDeletes.map(() => ({ Code: "None" }))
+        ]);
+
+        const e = await failureOf(async () => {
+          await Order.delete("123");
+        });
+
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Order with ID '123' was changed by a concurrent write after it was read"
+          )
+        ]);
+      });
+
+      it("requires a row stored without updatedAt to still exist and still have none", async () => {
+        expect.assertions(1);
+
+        const { UpdatedAt: _updatedAt, ...orderWithoutUpdatedAt } = order;
+        mockQuery.mockResolvedValue({
+          Items: [orderWithoutUpdatedAt, customerCopy, paymentMethodCopy]
+        });
+
+        await Order.delete("123");
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: "mock-table",
+                    Key: { PK: "Order#123", SK: "Order" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_not_exists(#UpdatedAt))",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                ...linkDeletes
+              ]
+            }
+          ]
+        ]);
+      });
     });
 
     describe("a condition on the entity's own row (AE2)", () => {
@@ -5717,15 +6074,19 @@ describe("Delete with write conditions", () => {
       const guardedItems = [
         {
           // The condition merges onto the own Delete, which also requires the
-          // row to still exist
+          // row to still exist and to be unchanged since the delete read it
           Delete: {
             TableName: "mock-table",
             Key: { PK: "Order#123", SK: "Order" },
             ConditionExpression:
-              "attribute_exists(PK) AND (#OrderDate < :wc1_OrderDate1)",
-            ExpressionAttributeNames: { "#OrderDate": "OrderDate" },
+              "attribute_exists(PK) AND (#OrderDate < :wc1_OrderDate1) AND (#UpdatedAt = :wc2_UpdatedAt)",
+            ExpressionAttributeNames: {
+              "#OrderDate": "OrderDate",
+              "#UpdatedAt": "UpdatedAt"
+            },
             ExpressionAttributeValues: {
-              ":wc1_OrderDate1": "2023-10-10T00:00:00.000Z"
+              ":wc1_OrderDate1": "2023-10-10T00:00:00.000Z",
+              ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
             },
             ReturnValuesOnConditionCheckFailure: "ALL_OLD"
           }
@@ -5760,7 +6121,9 @@ describe("Delete with write conditions", () => {
             Item: {
               PK: { S: "Order#123" },
               SK: { S: "Order" },
-              OrderDate: { S: "2023-10-12T00:00:00.000Z" }
+              OrderDate: { S: "2023-10-12T00:00:00.000Z" },
+              // Unchanged since the delete read it
+              UpdatedAt: { S: "2023-01-02T00:00:00.000Z" }
             }
           },
           { Code: "None" },
@@ -5868,14 +6231,16 @@ describe("Delete with write conditions", () => {
                     TableName: "mock-table",
                     Key: { PK: "Order#123", SK: "Order" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (#OrderDate < :wc1_OrderDate1 AND #PaymentMethodId = :wc1_PaymentMethodId2)",
+                      "attribute_exists(PK) AND (#OrderDate < :wc1_OrderDate1 AND #PaymentMethodId = :wc1_PaymentMethodId2) AND (#UpdatedAt = :wc2_UpdatedAt)",
                     ExpressionAttributeNames: {
                       "#OrderDate": "OrderDate",
-                      "#PaymentMethodId": "PaymentMethodId"
+                      "#PaymentMethodId": "PaymentMethodId",
+                      "#UpdatedAt": "UpdatedAt"
                     },
                     ExpressionAttributeValues: {
                       ":wc1_OrderDate1": "2023-10-10T00:00:00.000Z",
-                      ":wc1_PaymentMethodId2": "pm1"
+                      ":wc1_PaymentMethodId2": "pm1",
+                      ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
                     },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
@@ -5904,9 +6269,15 @@ describe("Delete with write conditions", () => {
             TableName: "mock-table",
             Key: { PK: "Order#123", SK: "Order" },
             ConditionExpression:
-              "attribute_exists(PK) AND (#CustomerId = :wc2_CustomerId)",
-            ExpressionAttributeNames: { "#CustomerId": "CustomerId" },
-            ExpressionAttributeValues: { ":wc2_CustomerId": "c1" },
+              "attribute_exists(PK) AND (#CustomerId = :wc2_CustomerId) AND (#UpdatedAt = :wc3_UpdatedAt)",
+            ExpressionAttributeNames: {
+              "#CustomerId": "CustomerId",
+              "#UpdatedAt": "UpdatedAt"
+            },
+            ExpressionAttributeValues: {
+              ":wc2_CustomerId": "c1",
+              ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+            },
             ReturnValuesOnConditionCheckFailure: "ALL_OLD"
           }
         },
@@ -6130,14 +6501,16 @@ describe("Delete with write conditions", () => {
                   TableName: "mock-table",
                   Key: { PK: "Order#123", SK: "Order" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#PaymentMethodId = :wc3_PaymentMethodId) AND (#OrderDate < :wc2_OrderDate1)",
+                    "attribute_exists(PK) AND (#PaymentMethodId = :wc3_PaymentMethodId) AND (#OrderDate < :wc2_OrderDate1) AND (#UpdatedAt = :wc4_UpdatedAt)",
                   ExpressionAttributeNames: {
                     "#OrderDate": "OrderDate",
-                    "#PaymentMethodId": "PaymentMethodId"
+                    "#PaymentMethodId": "PaymentMethodId",
+                    "#UpdatedAt": "UpdatedAt"
                   },
                   ExpressionAttributeValues: {
                     ":wc2_OrderDate1": "2023-10-10T00:00:00.000Z",
-                    ":wc3_PaymentMethodId": "pm1"
+                    ":wc3_PaymentMethodId": "pm1",
+                    ":wc4_UpdatedAt": "2023-01-02T00:00:00.000Z"
                   },
                   ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
@@ -6270,39 +6643,53 @@ describe("Delete with write conditions", () => {
 
     /**
      * The Person's own Delete when the delete carries a condition: it
-     * requires the row to still exist
+     * requires the row to still exist and to be unchanged since the delete
+     * read it
      */
     const guardedSelfDelete = {
       Delete: {
         TableName: "mock-table",
         Key: { PK: "Person#123", SK: "Person" },
-        ConditionExpression: "attribute_exists(PK)"
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc3_UpdatedAt": "2022-10-15T08:31:15.148Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     const nullifyPet = {
       Update: {
         TableName: "mock-table",
         Key: { PK: "Pet#001", SK: "Pet" },
-        ConditionExpression: "attribute_exists(PK)",
+        ConditionExpression:
+          "attribute_exists(PK) AND (#OwnerId = :wc4_OwnerId)",
         ExpressionAttributeNames: {
           "#UpdatedAt": "UpdatedAt",
           "#OwnerId": "OwnerId"
         },
-        ExpressionAttributeValues: { ":UpdatedAt": now },
-        UpdateExpression: "SET #UpdatedAt = :UpdatedAt REMOVE #OwnerId"
+        ExpressionAttributeValues: { ":UpdatedAt": now, ":wc4_OwnerId": "123" },
+        UpdateExpression: "SET #UpdatedAt = :UpdatedAt REMOVE #OwnerId",
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     const nullifyHome = {
       Update: {
         TableName: "mock-table",
         Key: { PK: "Home#002", SK: "Home" },
-        ConditionExpression: "attribute_exists(PK)",
+        ConditionExpression:
+          "attribute_exists(PK) AND (#PersonId = :wc4_PersonId)",
         ExpressionAttributeNames: {
           "#UpdatedAt": "UpdatedAt",
           "#PersonId": "PersonId"
         },
-        ExpressionAttributeValues: { ":UpdatedAt": now },
-        UpdateExpression: "SET #UpdatedAt = :UpdatedAt REMOVE #PersonId"
+        ExpressionAttributeValues: {
+          ":UpdatedAt": now,
+          ":wc4_PersonId": "123"
+        },
+        UpdateExpression: "SET #UpdatedAt = :UpdatedAt REMOVE #PersonId",
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     /**
@@ -6362,6 +6749,36 @@ describe("Delete with write conditions", () => {
             addressHomeLink
           ]
         });
+    });
+
+    it("fails as a concurrent change when a child it clears moved to another parent after it was read", async () => {
+      expect.assertions(2);
+
+      cancelTransactWrite([
+        { Code: "None" },
+        {
+          Code: "ConditionalCheckFailed",
+          Item: {
+            PK: { S: "Pet#001" },
+            SK: { S: "Pet" },
+            OwnerId: { S: "999" },
+            UpdatedAt: { S: "2022-10-17T09:31:15.148Z" }
+          }
+        },
+        { Code: "None" },
+        ...trailingItems.map(() => ({ Code: "None" }))
+      ]);
+
+      const e = await failureOf(async () => {
+        await Person.delete("123");
+      });
+
+      expect(e.errors).toEqual([
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Pet with ID '001' no longer references Person with ID '123': it was changed by a concurrent write"
+        )
+      ]);
+      expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
     });
 
     describe("a HasMany guard on a nullable child", () => {
@@ -6507,7 +6924,25 @@ describe("Delete with write conditions", () => {
               TransactItems: [
                 guardedSelfDelete,
                 nullifyPet,
-                nullifyHome,
+                {
+                  Update: {
+                    TableName: "mock-table",
+                    Key: { PK: "Home#002", SK: "Home" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#PersonId = :wc5_PersonId)",
+                    ExpressionAttributeNames: {
+                      "#UpdatedAt": "UpdatedAt",
+                      "#PersonId": "PersonId"
+                    },
+                    ExpressionAttributeValues: {
+                      ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc5_PersonId": "123"
+                    },
+                    UpdateExpression:
+                      "SET #UpdatedAt = :UpdatedAt REMOVE #PersonId",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
                 ...trailingItems,
                 {
                   ConditionCheck: {
@@ -6583,11 +7018,54 @@ describe("Delete with write conditions", () => {
               {
                 Delete: {
                   TableName: "mock-table",
-                  Key: { PK: "Person#123", SK: "Person" }
+                  Key: { PK: "Person#123", SK: "Person" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2022-10-15T08:31:15.148Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
-              nullifyPet,
-              nullifyHome,
+              {
+                Update: {
+                  TableName: "mock-table",
+                  Key: { PK: "Pet#001", SK: "Pet" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId)",
+                  ExpressionAttributeNames: {
+                    "#UpdatedAt": "UpdatedAt",
+                    "#OwnerId": "OwnerId"
+                  },
+                  ExpressionAttributeValues: {
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc2_OwnerId": "123"
+                  },
+                  UpdateExpression:
+                    "SET #UpdatedAt = :UpdatedAt REMOVE #OwnerId",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Update: {
+                  TableName: "mock-table",
+                  Key: { PK: "Home#002", SK: "Home" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#PersonId = :wc3_PersonId)",
+                  ExpressionAttributeNames: {
+                    "#UpdatedAt": "UpdatedAt",
+                    "#PersonId": "PersonId"
+                  },
+                  ExpressionAttributeValues: {
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc3_PersonId": "123"
+                  },
+                  UpdateExpression:
+                    "SET #UpdatedAt = :UpdatedAt REMOVE #PersonId",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
               ...trailingItems
             ]
           }
@@ -6796,7 +7274,13 @@ describe("Delete with write conditions", () => {
       Delete: {
         TableName: "mock-table",
         Key: { PK: "Book#123", SK: "Book" },
-        ConditionExpression: "attribute_exists(PK)"
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc3_UpdatedAt": "2022-10-15T08:31:15.148Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     const deleteAuthorCopy = {
@@ -7002,7 +7486,13 @@ describe("Delete with write conditions", () => {
               Delete: {
                 TableName: "mock-table",
                 Key: { PK: "Accessory#a1", SK: "Accessory" },
-                ConditionExpression: "attribute_exists(PK)"
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
@@ -7062,9 +7552,15 @@ describe("Delete with write conditions", () => {
           TableName: "mock-table",
           Key: { PK: "Employee#123", SK: "Employee" },
           ConditionExpression:
-            "attribute_exists(PK) AND (#OrganizationId = :wc2_OrganizationId)",
-          ExpressionAttributeNames: { "#OrganizationId": "OrganizationId" },
-          ExpressionAttributeValues: { ":wc2_OrganizationId": "456" },
+            "attribute_exists(PK) AND (#OrganizationId = :wc2_OrganizationId) AND (#UpdatedAt = :wc3_UpdatedAt)",
+          ExpressionAttributeNames: {
+            "#OrganizationId": "OrganizationId",
+            "#UpdatedAt": "UpdatedAt"
+          },
+          ExpressionAttributeValues: {
+            ":wc2_OrganizationId": "456",
+            ":wc3_UpdatedAt": "2022-09-03T23:31:21.148Z"
+          },
           ReturnValuesOnConditionCheckFailure: "ALL_OLD"
         }
       },
@@ -7413,14 +7909,16 @@ describe("Delete with write conditions", () => {
                   TableName: "mock-table",
                   Key: { PK: "Category#c1", SK: "Category" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#ParentCategoryId = :wc2_ParentCategoryId) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    "attribute_exists(PK) AND (#ParentCategoryId = :wc2_ParentCategoryId) AND (attribute_exists(PK) AND (#Name = :wc1_Name1)) AND (#UpdatedAt = :wc3_UpdatedAt)",
                   ExpressionAttributeNames: {
                     "#ParentCategoryId": "ParentCategoryId",
-                    "#Name": "Name"
+                    "#Name": "Name",
+                    "#UpdatedAt": "UpdatedAt"
                   },
                   ExpressionAttributeValues: {
                     ":wc2_ParentCategoryId": "c1",
-                    ":wc1_Name1": "Home"
+                    ":wc1_Name1": "Home",
+                    ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
                   },
                   ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
@@ -7448,14 +7946,16 @@ describe("Delete with write conditions", () => {
             TableName: "mock-table",
             Key: { PK: "Category#c1", SK: "Category" },
             ConditionExpression:
-              "attribute_exists(PK) AND (#ParentCategoryId = :wc3_ParentCategoryId) AND (#Name = :wc2_Name1) AND (attribute_exists(PK))",
+              "attribute_exists(PK) AND (#ParentCategoryId = :wc3_ParentCategoryId) AND (#Name = :wc2_Name1) AND (attribute_exists(PK)) AND (#UpdatedAt = :wc4_UpdatedAt)",
             ExpressionAttributeNames: {
               "#ParentCategoryId": "ParentCategoryId",
-              "#Name": "Name"
+              "#Name": "Name",
+              "#UpdatedAt": "UpdatedAt"
             },
             ExpressionAttributeValues: {
               ":wc3_ParentCategoryId": "c1",
-              ":wc2_Name1": "Home"
+              ":wc2_Name1": "Home",
+              ":wc4_UpdatedAt": "2023-01-02T00:00:00.000Z"
             },
             ReturnValuesOnConditionCheckFailure: "ALL_OLD"
           }
@@ -7483,7 +7983,9 @@ describe("Delete with write conditions", () => {
               PK: { S: "Category#c1" },
               SK: { S: "Category" },
               Name: { S: "Garden" },
-              ParentCategoryId: { S: "c1" }
+              ParentCategoryId: { S: "c1" },
+              // Unchanged since the delete read it
+              UpdatedAt: { S: "2023-01-02T00:00:00.000Z" }
             }
           },
           { Code: "None" }
@@ -7575,7 +8077,14 @@ describe("Delete with write conditions", () => {
                 {
                   Delete: {
                     TableName: "mock-table",
-                    Key: { PK: "Pet#123", SK: "Pet" }
+                    Key: { PK: "Pet#123", SK: "Pet" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2022-09-03T23:31:21.148Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -7617,7 +8126,14 @@ describe("Delete with write conditions", () => {
     const deleteOwnRow = {
       Delete: {
         TableName: "mock-table",
-        Key: { PK: "Category#c1", SK: "Category" }
+        Key: { PK: "Category#c1", SK: "Category" },
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     const deleteSelfCopy = {
@@ -7678,9 +8194,15 @@ describe("Delete with write conditions", () => {
                       TableName: "mock-table",
                       Key: { PK: "Category#c1", SK: "Category" },
                       ConditionExpression:
-                        "attribute_exists(PK) AND (#Name = :wc1_Name1)",
-                      ExpressionAttributeNames: { "#Name": "Name" },
-                      ExpressionAttributeValues: { ":wc1_Name1": "Home" },
+                        "attribute_exists(PK) AND (#Name = :wc1_Name1) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: {
+                        "#Name": "Name",
+                        "#UpdatedAt": "UpdatedAt"
+                      },
+                      ExpressionAttributeValues: {
+                        ":wc1_Name1": "Home",
+                        ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                      },
                       ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                     }
                   },
@@ -7700,7 +8222,9 @@ describe("Delete with write conditions", () => {
               Item: {
                 PK: { S: "Category#c1" },
                 SK: { S: "Category" },
-                Name: { S: "Garden" }
+                Name: { S: "Garden" },
+                // Unchanged since the delete read it
+                UpdatedAt: { S: "2023-01-02T00:00:00.000Z" }
               }
             },
             { Code: "None" }
@@ -7775,16 +8299,19 @@ describe("Delete with write conditions", () => {
                   Update: {
                     TableName: "mock-table",
                     Key: { PK: "Category#c2", SK: "Category" },
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#ParentCategoryId = :wc2_ParentCategoryId)",
                     ExpressionAttributeNames: {
                       "#ParentCategoryId": "ParentCategoryId",
                       "#UpdatedAt": "UpdatedAt"
                     },
                     ExpressionAttributeValues: {
-                      ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                      ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc2_ParentCategoryId": "c1"
                     },
                     UpdateExpression:
-                      "SET #UpdatedAt = :UpdatedAt REMOVE #ParentCategoryId"
+                      "SET #UpdatedAt = :UpdatedAt REMOVE #ParentCategoryId",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -9058,7 +9585,14 @@ describe("Delete searchable entities (vector write path)", () => {
               // Delete the store
               Delete: {
                 TableName: "search-delete-table",
-                Key: { PK: "DeletableStore#123", SK: "DeletableStore" }
+                Key: { PK: "DeletableStore#123", SK: "DeletableStore" },
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2023-10-02T00:00:00.000Z"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
@@ -9068,15 +9602,18 @@ describe("Delete searchable entities (vector write path)", () => {
               Update: {
                 TableName: "search-delete-table",
                 Key: { PK: "DeletableListing#456", SK: "DeletableListing" },
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#StoreId = :wc2_StoreId)",
                 UpdateExpression: "SET #UpdatedAt = :UpdatedAt REMOVE #StoreId",
                 ExpressionAttributeNames: {
                   "#StoreId": "StoreId",
                   "#UpdatedAt": "UpdatedAt"
                 },
                 ExpressionAttributeValues: {
-                  ":UpdatedAt": "2023-10-16T03:31:35.918Z"
-                }
+                  ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                  ":wc2_StoreId": "123"
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
