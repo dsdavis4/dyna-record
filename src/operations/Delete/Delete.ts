@@ -128,6 +128,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param id
    * @param options - Optional operation options: a write condition
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
+   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when the entity's own row (for an entity with relationships) changed or was deleted between the read and the write, or a child whose foreign key it clears no longer references it.
    */
   public async run(
     id: string,

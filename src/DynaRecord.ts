@@ -416,7 +416,7 @@ abstract class DynaRecord implements DynaRecordBase {
    * @returns The new Entity
    * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema.
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid, such as a guard on a foreign key the attributes leave unset.
-   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed: the entity already exists, or a referenced entity does not exist.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed: the entity already exists, a referenced entity does not exist, or a parent copied into the new entity's partition was changed by a concurrent write after the create read it. A concurrent change is safe to retry: the retry reads again.
    *
    * @example Basic usage
    * ```typescript
@@ -499,7 +499,7 @@ abstract class DynaRecord implements DynaRecordBase {
    * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema.
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid, such as an `undefined` operand or a guard on a relationship whose foreign key the same update sets to `null`.
    * @throws {@link NotFoundError} When the update reads the entity first (it has relationships, or a condition needs its stored row) and the entity does not exist.
-   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed: a missing row, a referenced entity that does not exist, a relationship changed by a concurrent write, or a HasMany or HasAndBelongsToMany id that is not related.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed: a missing row, a referenced entity that does not exist, a relationship changed by a concurrent write, a row the update was built from (the entity's own row when the update changes a foreign key, or a new parent it copies) changed by a concurrent write after the update read it, or a HasMany or HasAndBelongsToMany id that is not related. A concurrent change is safe to retry: the retry reads again.
    *
    * @example Updating an entity
    * ```typescript
@@ -646,7 +646,7 @@ abstract class DynaRecord implements DynaRecordBase {
    * @param options - Optional operation options: a write condition, checked in the same transaction as the delete. The entity is deleted only if every part of the condition holds and its own row still exists. See {@link DeleteOperationOptions}
    * @throws {@link NotFoundError} When the entity does not exist.
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid.
-   * @throws {@link TransactionWriteFailedError} When a child's non-nullable foreign key would be cleared (holding a {@link NullConstraintViolationError}, before anything is sent), or when DynamoDB cancels the transaction. Its `errors` then hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entity's row being deleted by a concurrent write.
+   * @throws {@link TransactionWriteFailedError} When a child's non-nullable foreign key would be cleared (holding a {@link NullConstraintViolationError}, before anything is sent), or when DynamoDB cancels the transaction. Its `errors` then hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entity's row being changed or deleted by a concurrent write after the delete read it, or a child whose foreign key the delete clears having moved to another parent. A concurrent change is safe to retry: the retry reads again.
    *
    * @example Delete an entity
    * ```typescript

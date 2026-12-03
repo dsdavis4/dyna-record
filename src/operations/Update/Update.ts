@@ -249,7 +249,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @throws If the entity does not exist, an error is thrown.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
    * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not written together, or the type field names an entity the foreign key does not reference.
-   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when a polymorphic foreign key's stored pair changed between the read and the write.
+   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when a polymorphic foreign key's stored pair, the entity's own row (for an update that changes a foreign key), or a new parent it copies changed between the read and the write.
    */
   public async run(
     id: string,

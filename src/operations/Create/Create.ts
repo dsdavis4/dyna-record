@@ -99,6 +99,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @throws If a required foreign key does not correspond to an existing entity, an error is raised (unless referentialIntegrityCheck is false). A polymorphic foreign key's parent is checked under the type its type field names.
    * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not set together, are passed as `null` (leave both out for no parent), or the type field names an entity the foreign key does not reference.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
+   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when a parent copied into the new entity's partition changed between the read and the write.
    */
   public async run(
     attributes: CreateOptions<T>,

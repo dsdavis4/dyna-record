@@ -36,6 +36,7 @@ Note: ACID compliant according to DynamoDB [limitations](https://docs.aws.amazon
   - [Update](#update)
     - [Updating Object Attributes](#updating-object-attributes)
   - [Delete](#delete)
+  - [Concurrent writes](#concurrent-writes)
   - [Write conditions](#write-conditions)
     - [The entity's own row](#the-entitys-own-row)
     - [Related entities](#related-entities)
@@ -866,7 +867,7 @@ Every write checks, in the same transaction, that the parent exists as the state
 
 The links follow the parent's relationship. A Store's HasOne link is keyed by the child's type, so a second logo for the same Store fails, as for any HasOne. A Listing's HasMany link is keyed by the child's id. The child's partition holds a copy of its current parent, whichever type it is.
 
-Update and delete pin the stored pair on the child's own row. If another write moves the child between the read and the commit, the write fails with a `ConditionalCheckFailedError` inside `TransactionWriteFailedError` naming the concurrent change, instead of leaving links in the wrong parent's partition.
+Update and delete pin the stored pair on the child's own row. If another write moves the child between the read and the commit, the write fails with a `ConditionalCheckFailedError` inside `TransactionWriteFailedError` naming the concurrent change, instead of leaving links in the wrong parent's partition. A parent delete also pins each child it clears to still reference that parent by foreign key and type field, so a child that moved to a parent of another type with the same id fails the delete. [Concurrent writes](#concurrent-writes) lists the other rows writes pin.
 
 #### Reading
 
@@ -1120,7 +1121,7 @@ const grade: Grade = await Grade.create(
 );
 ```
 
-**Note:** When `referentialIntegrityCheck` is set to `false`, the condition checks that verify foreign key references exist are skipped. This means you can create entities even if the referenced entities don't exist, which may lead to data integrity issues. Use this option with caution.
+**Note:** When `referentialIntegrityCheck` is set to `false`, the condition checks that verify foreign key references exist are skipped. This means you can create entities even if the referenced entities don't exist, which may lead to data integrity issues. Use this option with caution. A parent the create read and copies is still [pinned](#concurrent-writes): it may be deleted before the commit, but a change to it fails the create.
 
 #### Conditional writes
 
@@ -1919,7 +1920,7 @@ const updatedInstance = await paymentMethodInstance.update(
 );
 ```
 
-**Note:** When `referentialIntegrityCheck` is set to `false`, the condition checks that verify foreign key references exist are skipped. This means you can update entities even if the referenced entities don't exist, which may lead to data integrity issues. Use this option with caution.
+**Note:** When `referentialIntegrityCheck` is set to `false`, the condition checks that verify foreign key references exist are skipped. This means you can update entities even if the referenced entities don't exist, which may lead to data integrity issues. Use this option with caution. A new parent the update read and copies is still [pinned](#concurrent-writes): it may be deleted before the commit, but a change to it fails the update.
 
 #### Conditional writes
 
@@ -2007,13 +2008,47 @@ await Order.delete("order-1", {
 });
 ```
 
-A delete with a condition also requires the entity's own row to still exist when the transaction commits, so a delete that races another delete fails as not-found rather than reporting success for a row that is already gone. A delete without a condition behaves exactly as before.
+A delete with a condition also requires the entity's own row to still exist when the transaction commits, so a delete that races another delete fails as not-found rather than reporting success for a row that is already gone. A delete without a condition of an entity with relationships requires the same, and reports a row deleted since its read as a [concurrent change](#concurrent-writes).
 
 A guard on a HasMany child or a HasOne child lands on the child's row, which the delete is already updating to clear its foreign key. It can only come into play when that foreign key is nullable: if it is not, deleting the parent fails with a `NullConstraintViolationError` before anything is sent, guard or no guard.
 
 #### Error Handling
 
 If deleting an entity or its relationships fails due to database constraints or errors during transaction execution, a TransactionWriteFailedError is thrown, possibly with details such as ConditionalCheckFailedError or NullConstraintViolationError for more specific issues related to relationship constraints or nullability violations. A failed [write condition](#write-conditions) is reported as a `WriteConditionFailedError`.
+
+### Concurrent writes
+
+Some writes read before they write. An update that moves an Order to another Customer reads the Order to find the link to delete in the old Customer's partition, and reads the new Customer to copy it into the Order's partition. A delete reads its partition to find the links and copies to remove. If another writer changes one of those rows between the read and the commit, a write built from the stale read would leave an orphan link or a stale copy behind.
+
+dyna-record prevents this by pinning, in the same transaction, the rows a write was built from to the `updatedAt` each was stored with when read. Every dyna-record write sets `updatedAt` on the rows it writes, so any change to a pinned row in the meantime fails the write instead:
+
+| Write                                             | Rows pinned                                                                                                                       |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `create`                                          | Each BelongsTo parent it copies into the new entity's partition                                                                   |
+| `update` that adds, moves or clears a foreign key | The entity's own row, and each new BelongsTo parent it copies                                                                     |
+| `update` that changes no foreign key              | None                                                                                                                              |
+| `delete` of an entity with relationships          | The entity's own row, which must also still exist. Each child whose foreign key it clears is pinned to still reference the entity |
+| `delete` of an entity with no relationships       | None                                                                                                                              |
+| `JoinTable.create`                                | Both linked entities, which it copies into each other's partitions                                                                |
+
+A pin that fails is reported as a plain `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, and nothing is written:
+
+- `Order with ID 'order-1' was changed by a concurrent write after it was read`
+- `Order with ID 'order-1' was deleted by a concurrent write after it was read`, for a delete whose row another writer deleted
+- `Order with ID 'order-1' no longer references Customer with ID 'customer-1': it was changed by a concurrent write`, for a child a parent delete clears that moved to another parent
+
+The write is safe to retry: the retry reads again and builds its transaction from the current rows. DynamoDB may also cancel the losing writer with a `TransactionConflict` instead of evaluating its conditions; that error is [passed through unchanged](#when-a-condition-fails) and is equally safe to retry.
+
+Some writes are deliberately not pinned:
+
+- **An update that changes no foreign key** takes only keys from its read, so two concurrent updates of an Order's attributes both succeed and every copy ends with the later commit's values, as before.
+- **Rows read only for their keys**, such as the links a delete removes, are not pinned, so a parent's write does not fail every time one of its children changes.
+- **With `referentialIntegrityCheck: false`**, a parent the write read may still be deleted before the commit, since the option never requires the parent to exist; a parent that was changed instead still fails the write. A parent missing at read time is not copied and not pinned.
+- **Two writes in the same millisecond** leave the same `updatedAt`, so a pin cannot tell them apart.
+- **Writes to two different entities**, such as an Order created while its Customer is updated, touch no row the other pinned, so they do not conflict.
+- **A row whose stored `updatedAt` is neither a string nor absent**, which only a write from outside dyna-record can produce, is not pinned.
+
+When a write carries a [write condition](#write-conditions) whose guard fails on a pinned row that also changed, the concurrent change is reported rather than the guard: the guard was evaluated against a row that changed under it.
 
 ### Write conditions
 
@@ -2324,7 +2359,7 @@ Failures that are not your condition are reported as a plain `ConditionalCheckFa
 
 - **Not found.** The entity's own row does not exist: `Order with ID 'order-1' does not exist`.
 - **Referential integrity.** A guarded related row does not exist: `Customer with ID 'customer-9' does not exist`.
-- **Concurrent change.** The library resolved a guard's target from its own earlier read, and another write changed that relationship before the transaction committed. The write fails rather than checking a stale target: `Order with ID 'order-1' no longer references Customer with ID 'customer-1': its foreign key 'customerId' was changed by a concurrent write`.
+- **Concurrent change.** The library resolved a guard's target from its own earlier read, and another write changed that relationship before the transaction committed. The write fails rather than checking a stale target: `Order with ID 'order-1' no longer references Customer with ID 'customer-1': its foreign key 'customerId' was changed by a concurrent write`. A row the write was built from that changed after the read is reported the same way, as described in [Concurrent writes](#concurrent-writes), and takes precedence over a guard that failed on the same row.
 - **Not related.** A HasMany or HasAndBelongsToMany id is not related to this entity: `Order with ID 'order-9' is not associated with Customer with ID 'customer-1' through 'orders'`, or `Store with ID 'store-9' is not linked to Customer with ID 'customer-1' through 'stores'`.
 
 A guard whose target cannot be found in what is stored, such as a BelongsTo whose foreign key is `null` or a HasOne with no child, is reported before anything is sent, as a `WriteConditionFailedError` naming that guard inside a `TransactionWriteFailedError`.

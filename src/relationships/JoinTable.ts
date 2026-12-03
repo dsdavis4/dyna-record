@@ -197,7 +197,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition on the entities being linked, checked in the same transaction as the link. See {@link JoinTableCreateOptions}
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid.
    * @throws {@link NotFoundError} Before anything is written, when either entity does not exist. The message names each missing entity, such as `Entities not found: (Store: store-9)`.
-   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entities already being linked.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entities already being linked, or either entity being changed by a concurrent write after the create read it. A concurrent change is safe to retry: the retry reads again.
    *
    * @example
    * ```typescript
