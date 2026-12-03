@@ -1,4 +1,5 @@
 import RelationshipMetadata from "./RelationshipMetadata.js";
+import type { RelationshipMetadataOptions } from "./types.js";
 
 /**
  * Represents the metadata for a "HasAndBelongsToMany" relationship metadata within the ORM system.
@@ -12,7 +13,7 @@ class HasAndBelongsToManyRelationship extends RelationshipMetadata {
   type = "HasAndBelongsToMany" as const;
   joinTableName: string;
 
-  constructor(item: RelationshipMetadata) {
+  constructor(item: RelationshipMetadataOptions) {
     super();
     Object.assign(this, item);
   }

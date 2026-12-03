@@ -5,10 +5,13 @@ import HasOneRelationship from "./HasOneRelationship.js";
 import OwnedByRelationship from "./OwnedByRelationship.js";
 import PolymorphicBelongsToRelationship from "./PolymorphicBelongsToRelationship.js";
 import PolymorphicOwnedByRelationship from "./PolymorphicOwnedByRelationship.js";
-import type { RelationshipMetadata } from "./types.js";
+import type {
+  RelationshipMetadata,
+  RelationshipMetadataOptions
+} from "./types.js";
 
 export const createRelationshipInstance = (
-  options: RelationshipMetadata
+  options: RelationshipMetadataOptions
 ): RelationshipMetadata => {
   if ("polymorphic" in options) {
     return options.type === "BelongsTo"

@@ -27,6 +27,21 @@ export type RelationshipMetadata =
   | PolymorphicOwnedByRelationship;
 
 /**
+ * The plain data a relationship is registered from: the fields of one of the
+ * {@link RelationshipMetadata} classes, written as an object literal.
+ *
+ * Relationship decorators pass this to metadata storage, which builds the
+ * matching class instance from it. It is a mapped copy of each class's
+ * fields rather than the class itself, so an object literal is never
+ * mistaken for an instance its constructor did not create.
+ */
+export type RelationshipMetadataOptions = RelationshipMetadata extends infer R
+  ? R extends unknown
+    ? { [K in keyof R]: R[K] }
+    : never
+  : never;
+
+/**
  * An array of "Has" relationships (EX: "HasMany")
  */
 export type HasRelationships = Array<

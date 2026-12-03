@@ -1,5 +1,6 @@
 import type { ForeignKeyProperty } from "../../types.js";
 import RelationshipMetadata from "./RelationshipMetadata.js";
+import type { RelationshipMetadataOptions } from "./types.js";
 
 /**
  * Represents the metadata for a "HasOne" relationship metadata in the ORM system,
@@ -13,7 +14,7 @@ class HasOneRelationship extends RelationshipMetadata {
   type = "HasOne" as const;
   foreignKey: ForeignKeyProperty;
 
-  constructor(item: RelationshipMetadata) {
+  constructor(item: RelationshipMetadataOptions) {
     super();
     Object.assign(this, item);
   }

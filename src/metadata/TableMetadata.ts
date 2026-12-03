@@ -134,20 +134,20 @@ class TableMetadata {
     this.defaultAttributes = defaultAttrMeta.entityDefaults;
     this.defaultTableAttributes = defaultAttrMeta.tableDefaults;
     // Placeholders, these are set later
-    this.partitionKeyAttribute = {
-      name: "",
+    this.partitionKeyAttribute = new AttributeMetadata({
+      attributeName: "",
       alias: defaultTableKeys.partitionKey,
       kind: "string",
       nullable: false,
       type: z.string()
-    };
-    this.sortKeyAttribute = {
-      name: "",
+    });
+    this.sortKeyAttribute = new AttributeMetadata({
+      attributeName: "",
       alias: defaultTableKeys.sortKey,
       kind: "string",
       nullable: false,
       type: z.string()
-    };
+    });
 
     const defaultAttrNames = Object.keys(this.defaultAttributes);
     // Set the default keys as reserved keys, the user defined primary and sort key are set later.
@@ -192,14 +192,14 @@ class TableMetadata {
         const { alias } = customDefaults[key] ?? tableKeyAlias;
         const isDateField = dateFields.includes(entityKey as DefaultDateFields);
         const kind: AttributeKind = isDateField ? "date" : "string";
-        const meta = {
-          name: entityKey,
+        const meta = new AttributeMetadata({
+          attributeName: entityKey,
           alias,
           kind,
           nullable: false,
           serializers: isDateField ? dateSerializer : undefined,
           type: isDateField ? z.date() : z.string()
-        };
+        });
         acc.entityDefaults[entityKey] = meta;
         acc.tableDefaults[alias] = meta;
         return acc;

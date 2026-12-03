@@ -1,5 +1,6 @@
 import type { ForeignKeyProperty } from "../../types.js";
 import RelationshipMetadata from "./RelationshipMetadata.js";
+import type { RelationshipMetadataOptions } from "./types.js";
 
 /**
  * Represents an "Owned By" relationship metadata within the ORM system. These are uni-directional relationships to the parent
@@ -14,7 +15,7 @@ class OwnedByRelationship extends RelationshipMetadata {
   type = "OwnedBy" as const;
   foreignKey: ForeignKeyProperty;
 
-  constructor(item: RelationshipMetadata) {
+  constructor(item: RelationshipMetadataOptions) {
     super();
     Object.assign(this, item);
   }

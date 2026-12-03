@@ -1,4 +1,5 @@
 import Metadata from "../../metadata/index.js";
+import { isPolymorphicTargetList } from "../../metadata/utils.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type {
   EntityClass,
@@ -117,7 +118,7 @@ function BelongsTo(
       const propertyName = context.name as keyof DynaRecord;
       const foreignKey = props.foreignKey as ForeignKeyProperty;
 
-      if (isTargetList(target)) {
+      if (isPolymorphicTargetList(target)) {
         Metadata.addEntityRelationship(this.constructor.name, {
           type: "BelongsTo",
           polymorphic: true,
@@ -137,13 +138,5 @@ function BelongsTo(
     });
   };
 }
-
-/**
- * Whether a relationship's target function returned a list of classes, which
- * makes it polymorphic. `Array.isArray` does not narrow a readonly tuple.
- */
-const isTargetList = (
-  target: EntityClass<DynaRecord> | PolymorphicTargetClasses
-): target is PolymorphicTargetClasses => Array.isArray(target);
 
 export default BelongsTo;

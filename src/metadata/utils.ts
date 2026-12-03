@@ -19,7 +19,7 @@ import type {
 } from "./types.js";
 import BelongsToRelationshipMetadata from "./relationship-metadata/BelongsToRelationship.js";
 import OwnedByRelationshipMetadata from "./relationship-metadata/OwnedByRelationship.js";
-import type { EntityClass } from "../types.js";
+import type { EntityClass, PolymorphicTargetClasses } from "../types.js";
 import type AttributeMetadata from "./AttributeMetadata.js";
 
 /**
@@ -109,6 +109,17 @@ export const isPolymorphicForeignKeyAttributeMetadata = (
 };
 
 /**
+ * Whether a decorator's target function returned a list of classes, which
+ * makes the foreign key or relationship polymorphic. `Array.isArray` does not
+ * narrow a readonly tuple.
+ *
+ * @param target - What the target function returned.
+ */
+export const isPolymorphicTargetList = (
+  target: EntityClass<DynaRecord> | PolymorphicTargetClasses
+): target is PolymorphicTargetClasses => Array.isArray(target);
+
+/**
  * The entities a relationship points at: its single target, or every target
  * of a polymorphic relationship.
  *
@@ -142,16 +153,21 @@ export const resolveRelationshipTarget = (
   const target = rel.targets.find(cls => cls.name === typeValue);
   if (target === undefined) return undefined;
 
-  const item = {
-    type: rel.type,
-    propertyName: rel.propertyName,
-    foreignKey: rel.foreignKey,
-    target
-  };
+  const { propertyName, foreignKey } = rel;
 
   return rel.type === "BelongsTo"
-    ? new BelongsToRelationshipMetadata(item)
-    : new OwnedByRelationshipMetadata(item);
+    ? new BelongsToRelationshipMetadata({
+        type: "BelongsTo",
+        propertyName,
+        foreignKey,
+        target
+      })
+    : new OwnedByRelationshipMetadata({
+        type: "OwnedBy",
+        propertyName,
+        foreignKey,
+        target
+      });
 };
 
 /**
