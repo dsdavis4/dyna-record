@@ -1,58 +1,149 @@
 import Metadata from "../../metadata/index.js";
+import { isPolymorphicTargetList } from "../../metadata/utils.js";
 import type DynaRecord from "../../DynaRecord.js";
-import type { EntityClass, ForeignKeyProperty } from "../../types.js";
+import type {
+  EntityClass,
+  ForeignKeyProperty,
+  PolymorphicTargetClasses
+} from "../../types.js";
 import type {
   BelongsToField,
   BelongsToProps,
-  BelongsToTarget
+  BelongsToTarget,
+  PolymorphicBelongsToProps,
+  SingleTargetForeignKey,
+  ExactPropertyType
 } from "./types.js";
 import type { ForeignEntityAttribute } from "../types.js";
 
 /**
- * A decorator for defining a "BelongsTo" relationship between entities in a single-table design using DynaRecord. This relationship indicates that the decorated field is a reference to another entity, effectively establishing a parent-child linkage. The decorator dynamically enforces the presence or optionality of this reference based on the nature of the foreign key, enhancing type safety and relationship integrity within the ORM model.
+ * A "BelongsTo" relationship through a polymorphic foreign key: the parent is
+ * any one of several entities. List the same classes as the foreign key, and
+ * type the property as their union. Narrow an included parent on its `type`.
  *
- * The decorator must reference a foreign key defined on the model.
+ * Each parent declares an ordinary `@HasOne` or `@HasMany` through the foreign
+ * key, and different parents may use different kinds. Metadata initialization
+ * rejects a BelongsTo whose classes differ from its foreign key's, a listed
+ * class that declares no `@HasOne` or `@HasMany` back through the foreign key,
+ * since that parent's link would have no shape to be written in, and a parent
+ * that declares a `uniDirectional` `@HasMany` through the same foreign key,
+ * since this BelongsTo keeps a copy of the parent in this entity's partition.
  *
- * IMPORTANT - If referenced through a {@link NullableForeignKey} then set the belongs to attribute to optional.
- *
- * The decorator takes into consideration whether the relationship is defined by a `NullableForeignKey`, allowing the field to be optional if so, otherwise ensuring it is not optional. This behavior aligns with relational database design principles, where a foreign key can either strictly enforce a relationship or allow for its absence.
- *
- * @template T The source entity type, from which the relationship originates.
- * @template K The target entity type, to which the relationship points.
- * @template FK The type of the foreign key attribute within the source entity, used to establish the relationship. Must be defined on the model.
- * @param getTarget A function returning the class (constructor function) of the target entity. This enables late binding and avoids circular dependency issues.
- * @param props Configuration object for the relationship, including the name of the foreign key attribute.
- * @returns A class field decorator function that initializes the source entity's class prototype, registering the relationship with the ORM's metadata system. This registration process includes specifying the relationship type as "BelongsTo", along with detailing the target entity and foreign key.
- *
- * Usage example:
+ * @example
  * ```typescript
- * class Order extends TableClass {
- *   @ForeignKeyProperty({ alias: "UserId" })
- *   public readonly userId: ForeignKey<User>;
+ * @Entity
+ * class Image extends MyTable {
+ *   declare readonly type: "Image";
  *
- *   @BelongsTo(() => User, { foreignKey: 'userId' })
- *   public user: User;
+ *   @ForeignKeyAttribute(() => [Listing, Store])
+ *   public readonly ownerId: ForeignKey<Listing | Store>;
+ *
+ *   @TypeFieldAttribute({ foreignKey: "ownerId" })
+ *   public readonly ownerType: TypeField<Listing | Store, "ownerId">;
+ *
+ *   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+ *   public readonly owner: Listing | Store;
  * }
  * ```
- * In this example, `@BelongsTo` decorates the `user` field of the `Order` entity, establishing a "BelongsTo" relationship with the `User` entity via the `userId` foreign key. This decoration signifies that each `Order` instance is related to a specific `User` instance.
+ */
+function BelongsTo<
+  Source extends DynaRecord,
+  FK extends ForeignEntityAttribute<Source>,
+  Classes extends PolymorphicTargetClasses,
+  Name extends string
+>(
+  getTargets: () => Classes,
+  props: PolymorphicBelongsToProps<Source, FK, Classes>
+): (
+  _value: undefined,
+  context: ClassFieldDecoratorContext<Source, BelongsToField<Source, FK>> & {
+    readonly name: Name;
+  } & ExactPropertyType<Source, Name, BelongsToField<Source, FK>>
+) => void;
+/**
+ * Declares that this entity belongs to another entity, through a foreign key
+ * declared on this entity.
+ *
+ * The property is optional exactly when the foreign key is a
+ * `NullableForeignKey`, and required otherwise. A BelongsTo also keeps a copy
+ * of the parent in this entity's partition, so the parent can be included
+ * when this entity is read.
+ *
+ * The parent must declare a `@HasOne` or `@HasMany` back to this entity
+ * through the same foreign key: it gives the link a BelongsTo writes into the
+ * parent's partition its shape.
+ * Metadata initialization throws when the parent declares neither, naming both
+ * entities. To reference a parent without the links and copies, declare the
+ * foreign key alone, with no BelongsTo; its existence is still checked on
+ * every write.
+ *
+ * @typeParam Source - The entity the decorator is applied to.
+ * @typeParam FK - The foreign key property on `Source`.
+ * @param getTarget - Returns the parent entity class. A function, so classes can reference each other.
+ * @param props - The foreign key on this entity that references the parent.
+ * @returns A class field decorator for a property typed as the parent entity.
+ *
+ * @example
+ * ```typescript
+ * @Entity
+ * class Listing extends MyTable {
+ *   declare readonly type: "Listing";
+ *
+ *   @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+ *   public readonly storeId: ForeignKey<Store>;
+ *
+ *   @BelongsTo(() => Store, { foreignKey: "storeId" })
+ *   public readonly store: Store; // required: the foreign key is not nullable
+ *
+ *   @ForeignKeyAttribute(() => Brand, { alias: "BrandId", nullable: true })
+ *   public readonly brandId?: NullableForeignKey<Brand>;
+ *
+ *   @BelongsTo(() => Brand, { foreignKey: "brandId" })
+ *   public readonly brand?: Brand; // optional: the foreign key is nullable
+ * }
+ * ```
  */
 function BelongsTo<
   Source extends DynaRecord,
   FK extends ForeignEntityAttribute<Source>
 >(
   getTarget: () => EntityClass<BelongsToTarget<Source, FK>>,
-  props: BelongsToProps<Source, FK>
+  props: BelongsToProps<Source, FK> & {
+    foreignKey: SingleTargetForeignKey<Source, FK>;
+  }
+): (
+  _value: undefined,
+  context: ClassFieldDecoratorContext<Source, BelongsToField<Source, FK>>
+) => void;
+function BelongsTo(
+  getTarget: () => EntityClass<DynaRecord> | PolymorphicTargetClasses,
+  props: { foreignKey: unknown }
 ) {
   return function (
     _value: undefined,
-    context: ClassFieldDecoratorContext<Source, BelongsToField<Source, FK>>
+    context: ClassFieldDecoratorContext<DynaRecord>
   ) {
-    context.addInitializer(function (this: Source) {
+    context.addInitializer(function (this: DynaRecord) {
+      const target = getTarget();
+      const propertyName = context.name as keyof DynaRecord;
+      const foreignKey = props.foreignKey as ForeignKeyProperty;
+
+      if (isPolymorphicTargetList(target)) {
+        Metadata.addEntityRelationship(this.constructor.name, {
+          type: "BelongsTo",
+          polymorphic: true,
+          propertyName,
+          foreignKey,
+          targets: target
+        });
+        return;
+      }
+
       Metadata.addEntityRelationship(this.constructor.name, {
         type: "BelongsTo",
-        propertyName: context.name as keyof DynaRecord,
-        target: getTarget(),
-        foreignKey: props.foreignKey as ForeignKeyProperty
+        propertyName,
+        target,
+        foreignKey
       });
     });
   };

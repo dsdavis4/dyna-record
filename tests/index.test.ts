@@ -2,6 +2,20 @@ import * as publicEntry from "../index.js";
 import DynaRecord from "../index.js";
 import type {
   BelongsToForeignKeyTargetError,
+  TypeField,
+  ForeignKeyTo,
+  PolymorphicBelongsToProps,
+  PolymorphicBelongsToTargetError,
+  PolymorphicBelongsToTargetsMismatchError,
+  PolymorphicForeignKeyTargetsError,
+  PolymorphicForeignKeyTypeFieldError,
+  PolymorphicTargetCondition,
+  PolymorphicTypeFieldKey,
+  TargetConditionFor,
+  TypeFieldAttributeOptions,
+  TypeFieldDeclarationError,
+  TypeFieldForeignKeyError,
+  TypeFieldNullabilityError,
   CreateCondition,
   CreateOperationOptions,
   CreateRelationshipConditionError,
@@ -19,6 +33,7 @@ import type {
   WriteConditionFailure,
   WriteConditionGuard
 } from "../index.js";
+import type { EntityClass } from "../src/types.js";
 
 /**
  * Every name the entry point resolves at run time, in sort order.
@@ -48,6 +63,7 @@ const publicRuntimeExports = [
   "EnumAttribute",
   "ObjectAttribute",
   "ForeignKeyAttribute",
+  "TypeFieldAttribute",
   // Relationship decorators
   "HasMany",
   "HasOne",
@@ -100,6 +116,32 @@ type PublicWriteConditionTypes = [
   WriteConditionFailure
 ];
 
+/**
+ * The type-only exports of polymorphic relationships: the type field's
+ * declaration, the decorators' option and error surfaces, and the
+ * write-condition map. Named here for the same reason as the list above.
+ */
+type PublicPolymorphicTypes = [
+  TypeField<DynaRecord, "ownerId">,
+  ForeignKeyTo<DynaRecord, DynaRecord>,
+  PolymorphicTypeFieldKey<DynaRecord, "ownerId", DynaRecord>,
+  PolymorphicForeignKeyTargetsError,
+  PolymorphicForeignKeyTypeFieldError,
+  TypeFieldAttributeOptions<"ownerId">,
+  TypeFieldDeclarationError,
+  TypeFieldForeignKeyError,
+  TypeFieldNullabilityError,
+  PolymorphicBelongsToProps<
+    DynaRecord,
+    never,
+    [EntityClass<DynaRecord>, EntityClass<DynaRecord>]
+  >,
+  PolymorphicBelongsToTargetError,
+  PolymorphicBelongsToTargetsMismatchError,
+  PolymorphicTargetCondition<DynaRecord>,
+  TargetConditionFor<DynaRecord>
+];
+
 describe("the public entry point", () => {
   it("resolves exactly the pinned set of runtime exports", () => {
     expect.assertions(1);
@@ -113,6 +155,14 @@ describe("the public entry point", () => {
     expect.assertions(1);
 
     const types: PublicWriteConditionTypes | undefined = undefined;
+
+    expect(types).toBeUndefined();
+  });
+
+  it("exports the polymorphic relationship types", () => {
+    expect.assertions(1);
+
+    const types: PublicPolymorphicTypes | undefined = undefined;
 
     expect(types).toBeUndefined();
   });

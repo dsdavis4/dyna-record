@@ -1,5 +1,6 @@
 import type { ForeignKeyProperty } from "../../types.js";
 import RelationshipMetadata from "./RelationshipMetadata.js";
+import type { RelationshipMetadataOptions } from "./types.js";
 
 /**
  * Extends `RelationshipMetadata` to specifically handle "HasMany" relationship metadata within the ORM system.
@@ -15,7 +16,7 @@ class HasManyRelationship extends RelationshipMetadata {
   foreignKey: ForeignKeyProperty;
   uniDirectional?: boolean = false;
 
-  constructor(item: RelationshipMetadata) {
+  constructor(item: RelationshipMetadataOptions) {
     super();
     Object.assign(this, item);
   }

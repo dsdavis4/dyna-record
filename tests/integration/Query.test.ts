@@ -21,7 +21,10 @@ import {
   Pet,
   Sponsor,
   Teacher,
-  Warehouse
+  Warehouse,
+  Photo,
+  Product,
+  Showroom
 } from "./mockModels.js";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
@@ -161,6 +164,148 @@ class NestedListsEntity extends MockTable {
 describe("Query", () => {
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("polymorphic foreign keys", () => {
+    const at = "2024-01-01T00:00:00.000Z";
+
+    it("returns a child with its type field and its parent's copy as that parent's class", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Photo#1",
+            SK: "Photo",
+            id: "1",
+            type: "Photo",
+            OwnerId: "s1",
+            OwnerType: "Showroom",
+            Url: "a.png",
+            createdAt: at,
+            updatedAt: at
+          },
+          {
+            PK: "Photo#1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      const results = await Photo.query("1");
+
+      expect(results.map(result => result.constructor)).toEqual([
+        Photo,
+        Showroom
+      ]);
+      expect(results).toEqual([
+        {
+          pk: "Photo#1",
+          sk: "Photo",
+          id: "1",
+          type: "Photo",
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "a.png",
+          createdAt: new Date(at),
+          updatedAt: new Date(at)
+        },
+        {
+          pk: "Photo#1",
+          sk: "Showroom",
+          id: "s1",
+          type: "Showroom",
+          name: "N",
+          createdAt: new Date(at),
+          updatedAt: new Date(at)
+        }
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Photo#1" },
+            ConsistentRead: false
+          }
+        ]
+      ]);
+    });
+
+    it("filters a parent's partition on its children's type field through the field's alias", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Product#p1",
+            SK: "Swatch#9",
+            id: "9",
+            type: "Swatch",
+            SampleOfId: "p1",
+            SampleOfType: "Product",
+            Color: "c",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      const results = await Product.query("p1", {
+        filter: { type: "Swatch", sampleOfType: "Product" }
+      });
+
+      expect(results).toEqual([
+        {
+          pk: "Product#p1",
+          sk: "Swatch#9",
+          id: "9",
+          type: "Swatch",
+          sampleOfId: "p1",
+          sampleOfType: "Product",
+          color: "c",
+          createdAt: new Date(at),
+          updatedAt: new Date(at)
+        }
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK3",
+            FilterExpression:
+              "#type = :type1 AND #SampleOfType = :SampleOfType2",
+            ExpressionAttributeNames: {
+              "#PK": "PK",
+              "#type": "type",
+              "#SampleOfType": "SampleOfType"
+            },
+            ExpressionAttributeValues: {
+              ":PK3": "Product#p1",
+              ":type1": "Swatch",
+              ":SampleOfType2": "Product"
+            },
+            ConsistentRead: false
+          }
+        ]
+      ]);
+    });
+
+    it("rejects a type field filter value that is not a target before sending", async () => {
+      expect.assertions(2);
+
+      await expect(
+        // @ts-expect-error: 'Order' is not a target; this exercises the runtime backstop
+        Photo.query("1", { filter: { type: "Photo", ownerType: "Order" } })
+      ).rejects.toThrow(FilterError);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
   });
 
   describe("deserializes object attributes from JSON strings", () => {
@@ -2206,6 +2351,27 @@ describe("Query", () => {
         mockQuery.mockResolvedValueOnce({
           Items: []
         });
+      });
+
+      it("types a polymorphic type field in results and filters", async () => {
+        // @ts-expect-no-error: the type field filters on the target type names
+        const results = await Photo.query("1", {
+          filter: { type: "Photo", ownerType: "Showroom" }
+        });
+
+        // @ts-expect-error: 'Order' is not a target of ownerId
+        await Photo.query("1", {
+          filter: { type: "Photo", ownerType: "Order" }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        const photo = results.find(item => item.type === "Photo");
+        if (photo?.type === "Photo") {
+          // @ts-expect-no-error: the type field reads as the target type names
+          const name: "Product" | "Showroom" = photo.ownerType;
+          Logger.log(name);
+        }
       });
 
       it("does not serialize relationships", async () => {

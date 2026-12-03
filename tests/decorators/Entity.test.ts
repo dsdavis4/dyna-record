@@ -42,6 +42,11 @@ class Garage extends TestTable {
 
   @HasMany(() => Truck, { foreignKey: "garageId" })
   public readonly trucks: Truck[];
+
+  // Pickup inherits Truck's BelongsTo, and a BelongsTo's parent must declare
+  // a relationship back to the exact entity
+  @HasMany(() => Pickup, { foreignKey: "garageId" })
+  public readonly pickups: Pickup[];
 }
 
 @Entity

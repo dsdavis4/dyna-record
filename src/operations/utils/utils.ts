@@ -1,14 +1,14 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type {
-  BelongsToOrOwnedByRelationship,
-  RelationshipMetadata
+  RelationshipMetadata,
+  SingleTargetBelongsToOrOwnedBy
 } from "../../metadata/index.js";
 import Metadata from "../../metadata/index.js";
 import {
   doesEntityBelongToRelAsHasMany,
   doesEntityBelongToRelAsHasOne,
-  isBelongsToRelationship,
-  isRelationshipMetadataWithForeignKey
+  isRelationshipMetadataWithForeignKey,
+  relationshipTargets
 } from "../../metadata/utils.js";
 import type {
   DynamoTableItem,
@@ -21,8 +21,8 @@ import { type EntityAttributesOnly } from "../types.js";
 
 /**
  * Creates an object including
- *  - relationsLookup: Object to look up RelationshipMetadata by Entity name
- *  - belongsToRelationships: An array of BelongsTo relationships
+ *  - relationsLookup: Object to look up RelationshipMetadata by Entity name. A
+ *    polymorphic relationship is found under each of its targets' names.
  * @param includedRelationships
  * @returns
  */
@@ -31,15 +31,13 @@ export const buildEntityRelationshipMetaObj = (
 ): RelationshipMetaObj => {
   return Object.values(relationships).reduce<RelationshipMetaObj>(
     (acc, rel) => {
-      if (isBelongsToRelationship(rel)) {
-        acc.belongsToRelationships.push(rel);
-      }
-
-      acc.relationsLookup[rel.target.name] = rel;
+      relationshipTargets(rel).forEach(target => {
+        acc.relationsLookup[target.name] = rel;
+      });
 
       return acc;
     },
-    { relationsLookup: {}, belongsToRelationships: [] }
+    { relationsLookup: {} }
   );
 };
 
@@ -70,7 +68,7 @@ export const extractForeignKeyFromEntity = (
 export const buildBelongsToLinkKey = (
   entityClass: EntityClass<DynaRecord>,
   entityId: string,
-  relMeta: BelongsToOrOwnedByRelationship,
+  relMeta: SingleTargetBelongsToOrOwnedBy,
   foreignKey: string
 ): DynamoTableItem => {
   const tableMeta = Metadata.getEntityTable(entityClass.name);

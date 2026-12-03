@@ -61,13 +61,13 @@ class Shop extends FilterSearchTable {
   @StringAttribute({ alias: "Name" })
   public readonly name: string;
 
-  @HasMany(() => Product, { foreignKey: "shopId" })
-  public readonly products: Product[];
+  @HasMany(() => ShopProduct, { foreignKey: "shopId" })
+  public readonly products: ShopProduct[];
 }
 
 @Entity
-class Product extends FilterSearchTable {
-  declare readonly type: "Product";
+class ShopProduct extends FilterSearchTable {
+  declare readonly type: "ShopProduct";
 
   @Searchable()
   @StringAttribute({ alias: "Description" })
@@ -96,7 +96,7 @@ const { productSearchIndex } = FilterSearchTable.vectorIndexes({
     model: TitanTextEmbedV2,
     provider: mockProvider,
     scopedBy: () => Shop,
-    members: [() => Product]
+    members: [() => ShopProduct]
   }
 });
 
@@ -169,10 +169,10 @@ describe("searchFilterAttributeResolver", () => {
 
     const builder = searchBuilderInstance();
 
-    expect(() => builder.filterParams({ type: "Product" })).toThrowError(
+    expect(() => builder.filterParams({ type: "ShopProduct" })).toThrowError(
       FilterError
     );
-    expect(() => builder.filterParams({ type: "Product" })).toThrowError(
+    expect(() => builder.filterParams({ type: "ShopProduct" })).toThrowError(
       'Invalid search filter key "type": the "type" discriminator cannot be filtered on directly. Narrow a search to specific entities with the "in" option'
     );
   });
@@ -247,7 +247,7 @@ describe("searchFilterAttributeResolver", () => {
   describe("types", () => {
     it("accepts scalar equality values for filterable attributes", () => {
       // @ts-expect-no-error: scalar equality on member attributes
-      const filter: SearchFilterParams<Product> = {
+      const filter: SearchFilterParams<ShopProduct> = {
         category: "books",
         price: 10,
         shopId: "123"
@@ -257,45 +257,47 @@ describe("searchFilterAttributeResolver", () => {
     });
 
     it("rejects non-equality filter shapes and undeclared attributes at compile time", () => {
-      // @ts-expect-error: the type discriminator belongs to the search in option
-      const typeFilter: SearchFilterParams<Product> = { type: "Product" };
+      const typeFilter: SearchFilterParams<ShopProduct> = {
+        // @ts-expect-error: the type discriminator belongs to the search in option
+        type: "ShopProduct"
+      };
 
-      const orFilter: SearchFilterParams<Product> = {
+      const orFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: $or blocks are not supported in search filters
         $or: [{ category: "books" }]
       };
 
-      const beginsWithFilter: SearchFilterParams<Product> = {
+      const beginsWithFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: $beginsWith conditions are not supported in search filters
         category: { $beginsWith: "boo" }
       };
 
-      const containsFilter: SearchFilterParams<Product> = {
+      const containsFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: $contains conditions are not supported in search filters
         category: { $contains: "boo" }
       };
 
-      const inFilter: SearchFilterParams<Product> = {
+      const inFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: IN conditions (array values) are not supported in search filters
         category: ["books", "movies"]
       };
 
-      const nestedOperatorFilter: SearchFilterParams<Product> = {
+      const nestedOperatorFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: nested operator objects are not valid scalar values
         price: { $gt: 10 }
       };
 
-      const unknownAttributeFilter: SearchFilterParams<Product> = {
+      const unknownAttributeFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: someUnknownAttribute is not an attribute of the searched members
         someUnknownAttribute: "test"
       };
 
-      const unbrandedScalarFilter: SearchFilterParams<Product> = {
+      const unbrandedScalarFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: id is a scalar attribute but carries no SearchFilterable brand — only declared filterables are filter keys
         id: "123"
       };
 
-      const searchableAttributeFilter: SearchFilterParams<Product> = {
+      const searchableAttributeFilter: SearchFilterParams<ShopProduct> = {
         // @ts-expect-error: the searchable text attribute is embedded, never equality-filtered
         description: "test"
       };

@@ -2,6 +2,7 @@ import {
   MockTable,
   SearchTable,
   OtherTable,
+  GalleryTable,
   addressSchema,
   arrayOfObjectsSchema,
   arrayOfUnionsSchema,
@@ -3215,11 +3216,90 @@ describe("TableMetadata", () => {
                 target: "Discovery",
                 foreignKey: "vendorId"
               },
-              orders: {
+              rebates: {
                 type: "HasMany",
-                propertyName: "orders",
-                target: "Order",
-                foreignKey: "customerId"
+                propertyName: "rebates",
+                target: "Rebate",
+                foreignKey: "vendorId"
+              }
+            }
+          },
+          Rebate: {
+            tableClassName: "MockTable",
+            attributes: {
+              id: { name: "id", alias: "Id", kind: "string", nullable: false },
+              type: {
+                name: "type",
+                alias: "Type",
+                kind: "string",
+                nullable: false
+              },
+              createdAt: {
+                name: "createdAt",
+                alias: "CreatedAt",
+                kind: "date",
+                nullable: false
+              },
+              updatedAt: {
+                name: "updatedAt",
+                alias: "UpdatedAt",
+                kind: "date",
+                nullable: false
+              },
+              amount: {
+                name: "amount",
+                alias: "Amount",
+                kind: "number",
+                nullable: false
+              },
+              vendorId: {
+                name: "vendorId",
+                alias: "VendorId",
+                kind: "foreignKey",
+                nullable: false,
+                foreignKeyTarget: "Vendor"
+              }
+            },
+            tableAttributes: {
+              Id: { name: "id", alias: "Id", kind: "string", nullable: false },
+              Type: {
+                name: "type",
+                alias: "Type",
+                kind: "string",
+                nullable: false
+              },
+              CreatedAt: {
+                name: "createdAt",
+                alias: "CreatedAt",
+                kind: "date",
+                nullable: false
+              },
+              UpdatedAt: {
+                name: "updatedAt",
+                alias: "UpdatedAt",
+                kind: "date",
+                nullable: false
+              },
+              Amount: {
+                name: "amount",
+                alias: "Amount",
+                kind: "number",
+                nullable: false
+              },
+              VendorId: {
+                name: "vendorId",
+                alias: "VendorId",
+                kind: "foreignKey",
+                nullable: false,
+                foreignKeyTarget: "Vendor"
+              }
+            },
+            relationships: {
+              vendor: {
+                type: "BelongsTo",
+                propertyName: "vendor",
+                target: "Vendor",
+                foreignKey: "vendorId"
               }
             }
           },
@@ -3666,7 +3746,7 @@ describe("TableMetadata", () => {
                 type: "HasOne",
                 propertyName: "profile",
                 target: "Profile",
-                foreignKey: "userId"
+                foreignKey: "teacherId"
               }
             }
           },
@@ -4102,6 +4182,18 @@ describe("TableMetadata", () => {
                 nullable: false,
                 foreignKeyTarget: "Student"
               },
+
+              teacherId: {
+                name: "teacherId",
+
+                alias: "teacherId",
+
+                kind: "foreignKey",
+
+                nullable: true,
+
+                foreignKeyTarget: "Teacher"
+              },
               alternateEmail: {
                 name: "alternateEmail",
                 alias: "alternateEmail",
@@ -4146,6 +4238,18 @@ describe("TableMetadata", () => {
                 kind: "foreignKey",
                 nullable: false,
                 foreignKeyTarget: "Student"
+              },
+
+              teacherId: {
+                name: "teacherId",
+
+                alias: "teacherId",
+
+                kind: "foreignKey",
+
+                nullable: true,
+
+                foreignKeyTarget: "Teacher"
               },
               alternateEmail: {
                 name: "alternateEmail",
@@ -4632,6 +4736,417 @@ describe("TableMetadata", () => {
               "b6384a09c7b543e61e7e29fe933a517e48a7079d49b6d1097a56c0a7fd43fd01"
           }
         ]
+      });
+    });
+  });
+
+  describe("GalleryTable.metadata()", () => {
+    const defaultAttributes = {
+      id: { name: "id", alias: "id", kind: "string", nullable: false },
+      type: { name: "type", alias: "type", kind: "string", nullable: false },
+      createdAt: {
+        name: "createdAt",
+        alias: "createdAt",
+        kind: "date",
+        nullable: false
+      },
+      updatedAt: {
+        name: "updatedAt",
+        alias: "updatedAt",
+        kind: "date",
+        nullable: false
+      }
+    };
+
+    const ownerId = {
+      name: "ownerId",
+      alias: "OwnerId",
+      kind: "foreignKey",
+      nullable: false,
+      foreignKeyTargets: ["Product", "Showroom"],
+      typeField: "ownerType"
+    };
+
+    const ownerType = {
+      name: "ownerType",
+      alias: "OwnerType",
+      kind: "enum",
+      nullable: false,
+      values: ["Product", "Showroom"],
+      typeFieldFor: "ownerId"
+    };
+
+    const url = { name: "url", alias: "Url", kind: "string", nullable: false };
+
+    const stringAttribute = (name: string, alias: string) => ({
+      name,
+      alias,
+      kind: "string",
+      nullable: false
+    });
+
+    const foreignKeyTo = (name: string, alias: string, typeField: string) => ({
+      name,
+      alias,
+      kind: "foreignKey",
+      nullable: false,
+      foreignKeyTargets: ["Product", "Showroom"],
+      typeField
+    });
+
+    const typeFieldOf = (
+      name: string,
+      alias: string,
+      typeFieldFor: string
+    ) => ({
+      name,
+      alias,
+      kind: "enum",
+      nullable: false,
+      values: ["Product", "Showroom"],
+      typeFieldFor
+    });
+
+    const placementId = {
+      name: "placementId",
+      alias: "PlacementId",
+      kind: "foreignKey",
+      nullable: true,
+      foreignKeyTargets: ["Product", "Showroom"],
+      typeField: "placementType"
+    };
+
+    const placementType = {
+      name: "placementType",
+      alias: "PlacementType",
+      kind: "enum",
+      nullable: true,
+      values: ["Product", "Showroom"],
+      typeFieldFor: "placementId"
+    };
+
+    const caption = {
+      name: "caption",
+      alias: "Caption",
+      kind: "string",
+      nullable: false
+    };
+
+    it("serializes a polymorphic foreign key, its type field and its relationships", () => {
+      expect.assertions(1);
+
+      expect(GalleryTable.metadata().entities).toStrictEqual({
+        Showroom: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            name: {
+              name: "name",
+              alias: "Name",
+              kind: "string",
+              nullable: false
+            }
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            Name: {
+              name: "name",
+              alias: "Name",
+              kind: "string",
+              nullable: false
+            }
+          },
+          relationships: {
+            coverPhoto: {
+              type: "HasOne",
+              propertyName: "coverPhoto",
+              target: "Photo",
+              foreignKey: "ownerId"
+            },
+            swatches: {
+              type: "HasMany",
+              propertyName: "swatches",
+              target: "Swatch",
+              foreignKey: "sampleOfId",
+              uniDirectional: true
+            },
+            featuredPoster: {
+              type: "HasOne",
+              propertyName: "featuredPoster",
+              target: "Poster",
+              foreignKey: "placementId"
+            },
+            coupons: {
+              type: "HasMany",
+              propertyName: "coupons",
+              target: "Coupon",
+              foreignKey: "redeemableAtId",
+              uniDirectional: true
+            }
+          }
+        },
+        Product: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            title: {
+              name: "title",
+              alias: "Title",
+              kind: "string",
+              nullable: false
+            }
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            Title: {
+              name: "title",
+              alias: "Title",
+              kind: "string",
+              nullable: false
+            }
+          },
+          relationships: {
+            photos: {
+              type: "HasMany",
+              propertyName: "photos",
+              target: "Photo",
+              foreignKey: "ownerId"
+            },
+            swatches: {
+              type: "HasMany",
+              propertyName: "swatches",
+              target: "Swatch",
+              foreignKey: "sampleOfId",
+              uniDirectional: true
+            },
+            decals: {
+              type: "HasMany",
+              propertyName: "decals",
+              target: "Decal",
+              foreignKey: "appliedToId",
+              uniDirectional: true
+            },
+            posters: {
+              type: "HasMany",
+              propertyName: "posters",
+              target: "Poster",
+              foreignKey: "placementId"
+            },
+            coupons: {
+              type: "HasMany",
+              propertyName: "coupons",
+              target: "Coupon",
+              foreignKey: "redeemableAtId",
+              uniDirectional: true
+            }
+          }
+        },
+        Photo: {
+          tableClassName: "GalleryTable",
+          attributes: { ...defaultAttributes, ownerId, ownerType, url },
+          tableAttributes: {
+            ...defaultAttributes,
+            OwnerId: ownerId,
+            OwnerType: ownerType,
+            Url: url
+          },
+          relationships: {
+            owner: {
+              type: "BelongsTo",
+              propertyName: "owner",
+              targets: ["Product", "Showroom"],
+              foreignKey: "ownerId"
+            }
+          }
+        },
+        Poster: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            placementId,
+            placementType,
+            caption
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            PlacementId: placementId,
+            PlacementType: placementType,
+            Caption: caption
+          },
+          relationships: {
+            placement: {
+              type: "BelongsTo",
+              propertyName: "placement",
+              targets: ["Product", "Showroom"],
+              foreignKey: "placementId"
+            }
+          }
+        },
+        Swatch: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            sampleOfId: foreignKeyTo(
+              "sampleOfId",
+              "SampleOfId",
+              "sampleOfType"
+            ),
+            sampleOfType: typeFieldOf(
+              "sampleOfType",
+              "SampleOfType",
+              "sampleOfId"
+            ),
+            color: stringAttribute("color", "Color")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            SampleOfId: foreignKeyTo(
+              "sampleOfId",
+              "SampleOfId",
+              "sampleOfType"
+            ),
+            SampleOfType: typeFieldOf(
+              "sampleOfType",
+              "SampleOfType",
+              "sampleOfId"
+            ),
+            Color: stringAttribute("color", "Color")
+          },
+          relationships: {
+            // Both parents' uniDirectional HasMany, merged into one entry
+            sampleOfId: {
+              type: "OwnedBy",
+              propertyName: "sampleOfId",
+              targets: ["Showroom", "Product"],
+              foreignKey: "sampleOfId"
+            }
+          }
+        },
+        Coupon: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            redeemableAtId: {
+              ...foreignKeyTo(
+                "redeemableAtId",
+                "RedeemableAtId",
+                "redeemableAtType"
+              ),
+              nullable: true
+            },
+            redeemableAtType: {
+              ...typeFieldOf(
+                "redeemableAtType",
+                "RedeemableAtType",
+                "redeemableAtId"
+              ),
+              nullable: true
+            },
+            code: stringAttribute("code", "Code")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            RedeemableAtId: {
+              ...foreignKeyTo(
+                "redeemableAtId",
+                "RedeemableAtId",
+                "redeemableAtType"
+              ),
+              nullable: true
+            },
+            RedeemableAtType: {
+              ...typeFieldOf(
+                "redeemableAtType",
+                "RedeemableAtType",
+                "redeemableAtId"
+              ),
+              nullable: true
+            },
+            Code: stringAttribute("code", "Code")
+          },
+          relationships: {
+            // Both parents' uniDirectional HasMany, merged into one entry
+            redeemableAtId: {
+              type: "OwnedBy",
+              propertyName: "redeemableAtId",
+              targets: ["Showroom", "Product"],
+              foreignKey: "redeemableAtId"
+            }
+          }
+        },
+        Annotation: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            subjectId: foreignKeyTo("subjectId", "SubjectId", "subjectType"),
+            subjectType: typeFieldOf("subjectType", "SubjectType", "subjectId"),
+            body: stringAttribute("body", "Body")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            SubjectId: foreignKeyTo("subjectId", "SubjectId", "subjectType"),
+            SubjectType: typeFieldOf("subjectType", "SubjectType", "subjectId"),
+            Body: stringAttribute("body", "Body")
+          },
+          relationships: {}
+        },
+        Decal: {
+          tableClassName: "GalleryTable",
+          attributes: {
+            ...defaultAttributes,
+            appliedToId: foreignKeyTo(
+              "appliedToId",
+              "AppliedToId",
+              "appliedToType"
+            ),
+            appliedToType: typeFieldOf(
+              "appliedToType",
+              "AppliedToType",
+              "appliedToId"
+            ),
+            pattern: stringAttribute("pattern", "Pattern")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            AppliedToId: foreignKeyTo(
+              "appliedToId",
+              "AppliedToId",
+              "appliedToType"
+            ),
+            AppliedToType: typeFieldOf(
+              "appliedToType",
+              "AppliedToType",
+              "appliedToId"
+            ),
+            Pattern: stringAttribute("pattern", "Pattern")
+          },
+          relationships: {
+            // Only Product keeps its decals
+            appliedToId: {
+              type: "OwnedBy",
+              propertyName: "appliedToId",
+              targets: ["Product"],
+              foreignKey: "appliedToId"
+            }
+          }
+        },
+        Thumbnail: {
+          tableClassName: "GalleryTable",
+          idField: "ownerId",
+          attributes: {
+            ...defaultAttributes,
+            ownerId: foreignKeyTo("ownerId", "OwnerId", "ownerType"),
+            ownerType: typeFieldOf("ownerType", "OwnerType", "ownerId"),
+            url: stringAttribute("url", "Url")
+          },
+          tableAttributes: {
+            ...defaultAttributes,
+            OwnerId: foreignKeyTo("ownerId", "OwnerId", "ownerType"),
+            OwnerType: typeFieldOf("ownerType", "OwnerType", "ownerId"),
+            Url: stringAttribute("url", "Url")
+          },
+          relationships: {}
+        }
       });
     });
   });

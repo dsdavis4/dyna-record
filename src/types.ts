@@ -1,7 +1,4 @@
-import type {
-  BelongsToRelationship,
-  RelationshipMetadata
-} from "./metadata/index.js";
+import type { RelationshipMetadata } from "./metadata/index.js";
 import type { NativeScalarAttributeValue } from "@aws-sdk/util-dynamodb";
 import type DynaRecord from "./DynaRecord.js";
 
@@ -74,6 +71,107 @@ export type ExtractForeignKeyTarget<Value> =
       : never;
 
 /**
+ * The type field that records which target a polymorphic foreign key points
+ * at: the `type` literal of each target entity, branded with the name of the
+ * foreign key it belongs to.
+ *
+ * A polymorphic foreign key names several target entities, and its value is a
+ * bare id, so the entity also stores the target's type beside it. Declare the
+ * field as `TypeField` of the foreign key's targets, decorated with
+ * {@link TypeFieldAttribute} naming that foreign key; make it optional when the
+ * foreign key is nullable. The brand names the foreign key so that create and
+ * update can require the two together, and so that two polymorphic foreign
+ * keys on one entity cannot be confused. Like {@link ForeignKey}, the brand is
+ * stripped from caller-facing inputs, so `create`, `update` and filters accept
+ * the plain type name.
+ *
+ * @typeParam T - The target entities of the foreign key, as a union.
+ * @typeParam FK - The name of the foreign key property the type field belongs to.
+ *
+ * @example
+ * ```typescript
+ * @Entity
+ * class Image extends MyTable {
+ *   declare readonly type: "Image";
+ *
+ *   @ForeignKeyAttribute(() => [Listing, Store])
+ *   public readonly ownerId: ForeignKey<Listing | Store>;
+ *
+ *   @TypeFieldAttribute({ foreignKey: "ownerId" })
+ *   public readonly ownerType: TypeField<Listing | Store, "ownerId">; // "Listing" | "Store"
+ * }
+ * ```
+ */
+export type TypeField<T extends DynaRecord, FK extends string> = Brand<
+  T["type"],
+  { kind: "TypeField"; foreignKey: FK; entity: T }
+>;
+
+/**
+ * The plain type names a {@link TypeField} holds, without its brand: the
+ * value a caller passes for a type field in `create`, `update` and filters.
+ * Resolves to `never` for a value that is not a type field.
+ *
+ * Internal: exported for the input and filter types in `src`, never from the
+ * package entry point.
+ *
+ * @typeParam V - The type field's declared type.
+ */
+export type TypeFieldValue<V> = V extends {
+  readonly __brand: { kind: "TypeField"; entity: infer E extends DynaRecord };
+}
+  ? E["type"]
+  : never;
+
+/**
+ * The classes a polymorphic foreign key or relationship can point at: two or
+ * more entity classes, returned from the decorator's target function.
+ *
+ * Internal: exported for the decorators in `src`, never from the package entry
+ * point.
+ */
+export type PolymorphicTargetClasses = readonly [
+  EntityClass<DynaRecord>,
+  EntityClass<DynaRecord>,
+  ...Array<EntityClass<DynaRecord>>
+];
+
+/**
+ * The target entities of a {@link PolymorphicTargetClasses} tuple, as a union.
+ *
+ * Internal: exported for the decorators in `src`, never from the package entry
+ * point.
+ */
+export type PolymorphicTargets<A extends PolymorphicTargetClasses> =
+  InstanceType<A[number]>;
+
+/**
+ * Resolves whether a type is a union of more than one member.
+ *
+ * Internal: exported for type-level checks in `src`, never from the package
+ * entry point.
+ */
+export type IsUnion<T, U = T> = T extends unknown
+  ? [U] extends [T]
+    ? false
+    : true
+  : false;
+
+/**
+ * An entity's attributes where the library handles every entity alike, keyed
+ * by attribute name.
+ *
+ * The operations are typed per entity at their public surface. Inside, one
+ * code path serves every entity, so it reads attributes by name. Typing those
+ * paths against the base `DynaRecord` would not do: the base declares none of
+ * an entity's own attributes, so a type built from it has no keys at all.
+ *
+ * Internal: exported for the operations in `src`, never from the package entry
+ * point.
+ */
+export type EntityAttributeValues = Record<string, unknown>;
+
+/**
  * Represents a foreign key property on an entity within a DynaRecord model
  */
 export type ForeignKeyProperty = keyof DynaRecord & ForeignKey;
@@ -82,7 +180,8 @@ export type ForeignKeyProperty = keyof DynaRecord & ForeignKey;
  * Resolves an attribute's declared type to the value a caller may pass for it,
  * by stripping the brands dyna-record imposes on its own behalf.
  *
- * A consumer never asked for {@link ForeignKey} or {@link Searchable} — the
+ * A consumer never asked for {@link ForeignKey}, {@link TypeField} or
+ * {@link Searchable} — the
  * library added them to track a relationship or an embedded field — so
  * requiring a caller to satisfy them would be the library's leak to clean up.
  * A consumer's own {@link Brand}, by contrast, exists precisely so that a
@@ -114,9 +213,11 @@ export type LibraryBrandToValue<T> = T extends undefined
       ? string
       : T extends Searchable
         ? string
-        : T extends { readonly __searchFilterable: infer U }
-          ? LibraryBrandToValue<U>
-          : T;
+        : T extends { readonly __brand: { kind: "TypeField" } }
+          ? TypeFieldValue<T>
+          : T extends { readonly __searchFilterable: infer U }
+            ? LibraryBrandToValue<U>
+            : T;
 
 /**
  * A branded string type marking an attribute as the entity's searchable text
@@ -328,7 +429,6 @@ export type RelationshipLookup = Record<string, RelationshipMetadata>;
  */
 export interface RelationshipMetaObj {
   relationsLookup: RelationshipLookup;
-  belongsToRelationships: BelongsToRelationship[];
 }
 
 /**

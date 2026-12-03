@@ -25,6 +25,8 @@ export type {
   WriteCondition,
   CreateCondition,
   TargetCondition,
+  PolymorphicTargetCondition,
+  TargetConditionFor,
   RelatedEntityCondition,
   ForeignKeyTargetGuard,
   UntypedForeignKeyTargetError,
@@ -47,6 +49,7 @@ export type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
+  TypeField,
   Optional
 } from "./types.js";
 export type { AttributeKind } from "./metadata/types.js";

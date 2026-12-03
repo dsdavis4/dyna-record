@@ -1,41 +1,75 @@
 import Metadata from "../../metadata/index.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { EntityClass, ForeignKeyProperty, Optional } from "../../types.js";
-import { type ForeignEntityAttribute } from "../types.js";
+import { type ForeignKeyTo } from "../types.js";
 
-interface HasOneProps<T extends DynaRecord> {
-  foreignKey: ForeignEntityAttribute<T> & keyof T;
+interface HasOneProps<T extends DynaRecord, K extends DynaRecord> {
+  /**
+   * The foreign key on the target entity that references this entity. It must
+   * be declared to reference this entity: as `ForeignKey<ThisEntity>`, a
+   * polymorphic foreign key listing it, or a bare `ForeignKey`.
+   */
+  foreignKey: ForeignKeyTo<T, K>;
 }
 
 /**
- * A decorator for defining a one-to-one relationship between entities in a single-table design ORM system. This relationship implies that an instance of the entity to which this decorator is applied can be associated with at most one instance of another entity. The `HasOne` decorator plays a crucial role in establishing and managing such relationships by automatically registering the necessary metadata, thereby enabling the ORM to recognize and navigate these associations effectively.
+ * Declares that this entity has at most one entity of another type: the
+ * target entity's foreign key references this entity.
  *
- * @template T The source entity class that has a one-to-one relationship with another entity. This is the class on which the decorator is applied.
- * @template K The target entity class that is related to `T` in a one-to-one relationship.
- * @param getTarget A function returning the constructor of the target entity class `T`. This function is essential for dynamically establishing the relationship, helping to circumvent circular dependency issues.
- * @param props Configuration options for the one-to-one relationship, particularly the foreign key within the target entity that links it back to the source entity. This setup is critical for accurately linking and managing the entities involved.
- * @returns A class field decorator function that, when applied to a field, registers the one-to-one relationship in the ORM's metadata system. The registration includes the target entity and the specified foreign key, ensuring that the ORM correctly interprets and maintains the relationship.
+ * `foreignKey` names that foreign key on the target entity, and it must be
+ * declared to reference this entity: `ForeignKey<ThisEntity>` (or
+ * `NullableForeignKey<ThisEntity>`), a polymorphic foreign key that lists this
+ * entity, or a bare `ForeignKey`. dyna-record writes a foreign key's links only
+ * into the partitions of the entities it references, so a relationship
+ * through a foreign key to another entity could never be populated: the types
+ * reject it, and metadata initialization fails for it when types are bypassed.
  *
- * Usage example:
+ * Creating a second target entity for the same parent fails with an
+ * "already has an associated" error.
+ *
+ * @typeParam T - The target entity, which declares the foreign key.
+ * @typeParam K - The entity the decorator is applied to.
+ * @param getTarget - Returns the target entity class. A function, so classes can reference each other.
+ * @param props - The target's foreign key that references this entity.
+ * @returns A class field decorator for an optional property typed as the target entity.
+ *
+ * @example
  * ```typescript
- * class User extends TableClass {
- *   @HasOne(() => Profile, { foreignKey: 'userId' })
- *   public profile?: Profile;
+ * @Entity
+ * class Store extends MyTable {
+ *   declare readonly type: "Store";
+ *
+ *   @HasOne(() => StoreSettings, { foreignKey: "storeId" })
+ *   public readonly settings?: StoreSettings;
  * }
  *
- * class Profile extends TableClass {
- *   @ForeignKeyProperty()
- *   public readonly userId: ForeignKey<User>;
+ * @Entity
+ * class StoreSettings extends MyTable {
+ *   declare readonly type: "StoreSettings";
  *
- *   @BelongsTo(() => User, { foreignKey: "userId" })
- *   public readonly user: User;
+ *   @ForeignKeyAttribute(() => Store)
+ *   public readonly storeId: ForeignKey<Store>;
+ *
+ *   @BelongsTo(() => Store, { foreignKey: "storeId" })
+ *   public readonly store: Store;
  * }
  * ```
- * Here, the `@HasOne` decorator is applied to the `profile` field of the `User` class, establishing a one-to-one relationship between a `User` and a `Profile`. The foreign key (`userId`) in the `Profile` entity points back to the `User` entity, enabling the ORM to manage this relationship by linking a user to at most one profile.
+ *
+ * @example A parent of a polymorphic child
+ * ```typescript
+ * // Image.ownerId is ForeignKey<Listing | Store>, so Store can name it
+ * @Entity
+ * class Store extends MyTable {
+ *   declare readonly type: "Store";
+ *
+ *   @HasOne(() => Image, { foreignKey: "ownerId" })
+ *   public readonly logo?: Image;
+ * }
+ * ```
  */
 function HasOne<T extends DynaRecord, K extends DynaRecord>(
   getTarget: () => EntityClass<T>,
-  props: HasOneProps<T>
+  props: HasOneProps<T, K>
 ) {
   return function (
     _value: undefined,

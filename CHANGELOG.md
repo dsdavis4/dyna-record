@@ -1,3 +1,126 @@
+## 3.6.0 - 2026-12-02
+
+### Added
+
+- **Polymorphic relationships.** An entity can belong to one parent at a time whose type is one of several entities, through a single foreign key. Before this, it took a foreign key per parent type and code to keep all but one of them empty. The foreign key lists every type it can reference, and a type field records which one the current parent is. The parents can relate to the child differently: here a Store has one Image and a Listing has many. The child may declare a BelongsTo typed as the union of the targets, or leave it out and have each parent declare a `uniDirectional` HasMany.
+
+  ```typescript
+  @Entity
+  class Image extends MyTable {
+    declare readonly type: "Image";
+
+    @ForeignKeyAttribute(() => [Listing, Store])
+    public readonly ownerId: ForeignKey<Listing | Store>;
+
+    @TypeFieldAttribute({ foreignKey: "ownerId" })
+    public readonly ownerType: TypeField<Listing | Store, "ownerId">;
+
+    @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+    public readonly owner: Listing | Store;
+  }
+
+  // On Store:   @HasOne(() => Image, { foreignKey: "ownerId" })
+  // On Listing: @HasMany(() => Image, { foreignKey: "ownerId" })
+
+  await Image.create({
+    ownerId: "store-1",
+    ownerType: "Store",
+    url: "logo.png"
+  });
+  await Image.update("image-1", { ownerId: "listing-1", ownerType: "Listing" });
+  ```
+
+  - **Writes take the foreign key and its type field together.** `create` requires both, and `update` takes both, both `null` for a nullable key, or neither. Either one alone, or a type name that is not a target, is a compile error, and a `ValidationError` before anything is sent where the types are bypassed. So is a `null` pair on `create`, which leaves the pair out to create an entity with no parent.
+  - **Each write checks the parent under its stated type** in the same transaction, and writes the link the parent's relationship calls for. A move between parents removes the old parent's link and copy and writes the new one's, whatever the types of the two parents.
+  - **Update and delete pin the stored pair** on the child's own row. If another write moves the child between the read and the commit, the write fails with a `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, instead of leaving links in the wrong partition.
+  - **Deleting a parent clears a nullable polymorphic child's foreign key and type field together.** Deleting a child removes only the link in its current parent's partition.
+  - **Reads return the type field.** `findById`, `query` and search results carry it. An included parent is an instance of its own class, typed as the union of the targets and narrowed on `type`. The type field filters like any attribute.
+  - **`@TypeFieldAttribute({ foreignKey, alias? })` and `TypeField<Targets, "foreignKey">`** declare the type field: the decorator names the foreign key it belongs to, and the type is a brand over the targets' `type` names that records the same foreign key. The type field takes its nullability from the foreign key. A polymorphic foreign key with no type field, a type field naming another foreign key than its type does or one with other targets, and a type field whose optionality differs from the foreign key's are each a compile error.
+
+- **Write conditions on a polymorphic parent.** A polymorphic BelongsTo, or a polymorphic foreign key's `target`, takes a map from target type name to a condition on that target's row, typed against each target. The branch for the parent's actual type is checked: the parent the write sets, or else the stored one.
+
+  ```typescript
+  await Image.update(
+    "image-1",
+    { url: "logo-2.png" },
+    {
+      condition: {
+        owner: { Store: { status: "open" }, Listing: { status: "published" } }
+      }
+    }
+  );
+  ```
+
+  A type the map leaves out never passes. When the write sets that type, the condition is a `FilterError` before anything is sent. When the stored parent is of that type, the write fails with a `WriteConditionFailedError` inside `TransactionWriteFailedError`, also before anything is sent. An empty map, or a type the foreign key does not reference, is a compile error and a `FilterError`. A parent's HasOne or HasMany guard on a polymorphic child also checks the child's type field, so a parent of another type with the same id cannot pass. `PolymorphicTargetCondition` and `TargetConditionFor` are exported.
+
+- **Setup validation for polymorphic relationships.** Metadata initialization throws an error naming the entity and property when:
+
+  - a foreign key listing several classes has no type field (a property typed `TypeField` without the decorator does not count) or two, or lists its own entity;
+  - a type field's `foreignKey` is not a polymorphic foreign key of the same entity, or its property is also another attribute, a default field or a relationship;
+  - a BelongsTo lists different classes from its foreign key, or a class that declares no HasOne or HasMany back through it, which would leave that parent's link with no shape to write;
+  - a parent declares a HasOne or a two-way HasMany through a polymorphic foreign key whose child has no BelongsTo through it;
+  - a parent declares a `uniDirectional` HasMany through one whose child has a BelongsTo through it;
+  - a parent's relationship names a polymorphic foreign key that does not list that parent.
+
+  As with vector index validation, the error is thrown from every operation, on every table, until it is fixed. A polymorphic foreign key cannot scope a vector index: setup keeps its existing "no foreign key attribute referencing" error.
+
+### Changed
+
+- **A BelongsTo whose parent declares no HasOne or HasMany back to the child now fails at setup, instead of on the first write.** The parent's HasOne or HasMany gives the link a BelongsTo writes into the parent's partition its shape, so without one, every create, update or delete that set the foreign key already failed with `Failed to build BelongsTo key for linked record`. That same misconfiguration is now reported when metadata initializes, as an error naming both entities and the fixes:
+
+  ```
+  Sticker.shop is a BelongsTo through Sticker.shopId, which references Shop, but Shop declares no HasOne or HasMany through it, so its link could not be written: add one to Shop, or remove the BelongsTo and keep Sticker.shopId as a standalone foreign key
+  ```
+
+  As with the other setup checks, the error is thrown from every operation, on every table, until it is fixed, so it surfaces on startup rather than on the first write that hits it. This includes a BelongsTo a subclass entity inherits, when the parent's relationship names only the base class. Polymorphic foreign keys get the same check.
+
+- **An entity with two relationships to the same type is now rejected at setup.** An entity's partition identifies the records a relationship stores (a copy of the parent for a BelongsTo, links for the others) only by the related type, so two relationships to one type could not be told apart. These shapes did not throw: they silently returned or wrote the wrong relationship's records. A BelongsTo to a Region beside a HasMany of Regions returned the home Region among the HasMany's records when both were included, and Delete routed one relationship's records as the other's. A BelongsTo and a HasOne to the same type wrote the same key, as did two HasAndBelongsToMany relationships to one type through different join tables, and a self-referential BelongsTo wrote its parent copy over the entity's own row. Metadata initialization now throws an error naming the entity, the type and both relationships:
+
+  ```
+  Store relates to Region through both Store.region and Store.shipsTo, but Store's partition identifies Region records only by their type, so it cannot tell the two relationships apart: keep one relationship to Region
+  ```
+
+  An application declaring such a shape will fail at startup on upgrading, even if it only used the parts that appeared to work; those parts were reading or writing the other relationship's records. The two sides of a self-referential HasAndBelongsToMany, which share one join table, and a self-referential `uniDirectional` HasMany are still accepted.
+
+- **A BelongsTo's parent must declare its HasOne or HasMany back through the same foreign key, and a link now takes its shape from that relationship.** The link a BelongsTo writes into its parent's partition took its shape (a HasOne's single link or a HasMany's per-child link) from any HasOne or HasMany the parent declared to the child, whatever foreign key that relationship went through. When the child's BelongsTo used a different foreign key, its link was written as part of the other relationship. That shape did not throw: including the other relationship returned the child, and for a HasOne a second child failed as `already has an associated`. A link now takes its shape from the parent's relationship through the BelongsTo's own foreign key, and metadata initialization rejects a BelongsTo whose parent declares none, with the error above. A graph whose relationships were declared through mismatched foreign keys fails at startup on upgrading.
+
+- **A HasOne or HasMany through a foreign key that references another entity is now rejected at setup.** dyna-record writes links only for the entity a foreign key references, so such a relationship was always empty, and `findById` with it included returned nothing. The types now reject it (below); where they are bypassed, metadata initialization throws an error naming the relationship, the foreign key and the entity it references:
+
+  ```
+  Shop.stickers is a HasMany through Sticker.kioskId, which references Kiosk, not Shop, so dyna-record would write its links only for Kiosk and this relationship would always be empty: name a foreign key on Sticker that references Shop
+  ```
+
+  An application declaring one will fail at startup on upgrading; the relationship it removes never held anything. A relationship a subclass inherits from the concrete entity its foreign key references (for a polymorphic foreign key, one of its targets) is not rejected: extending `Garage` with `BigGarage` copies `Garage`'s HasMany of Trucks onto `BigGarage`, through `Truck.garageId`, which references `Garage`. That copy is always empty for a `BigGarage`, but the subclass cannot remove it and nothing is misrouted, so setup accepts it as before.
+
+- **A BelongsTo whose parent declares a `uniDirectional` HasMany back through the same single-target foreign key is now rejected at setup.** Both relationships write the child's link into the parent's partition, so every create that set the foreign key put the same item twice in one transaction, which DynamoDB rejects: the child could never be created with a parent. Metadata initialization now throws, as it already did for a polymorphic foreign key:
+
+  ```
+  Shop.stickers is a uniDirectional HasMany through Sticker.shopId, but Sticker.shop is a BelongsTo through the same foreign key, which keeps a copy of Shop in Sticker's partition: remove uniDirectional or the BelongsTo
+  ```
+
+- **A BelongsTo, or a polymorphic foreign key, naming a class that is not an `@Entity` fails setup with an error naming that class.** The new setup checks read the target's relationships; such a target now fails with `Shop is not an entity, but Sticker.shop is a BelongsTo to it: decorate Shop with @Entity` rather than a `TypeError`. Writes through it already failed.
+
+### Fixed
+
+- **An update that set parents could copy the wrong entity into the updated entity's partition.** `update` read each new parent before writing, then matched what it read to the relationships by id alone. An id is unique only within its type, so two problems followed. When one update set two foreign keys to parents of different types that share an id (EX: `Order.update("o1", { customerId: "x", paymentMethodId: "x" })`), one parent's row was copied under the other's key. And when a child copy in the entity's own partition had the same id as a new parent, that child was taken for the parent, and its copy of the updated entity was left out of the update and went stale. The new parents are now read apart from the entity's partition and matched by type and id. Neither case raised an error before; the stored copies were simply wrong.
+
+### Breaking (type-level only)
+
+- **A parent's `@HasOne` and `@HasMany` accept only a foreign key that references that parent.** `foreignKey` used to accept any foreign key on the child. One referencing another entity compiled, but dyna-record writes links only for the entity a foreign key references, so the relationship was always empty, and `findById` with it included always returned nothing. That is now a compile error:
+
+  ```typescript
+  @Entity
+  class Teacher extends MyTable {
+    declare readonly type: "Teacher";
+
+    // Course.studentId is ForeignKey<Student>: no longer compiles
+    @HasMany(() => Course, { foreignKey: "studentId" })
+    public readonly courses: Course[];
+  }
+  ```
+
+  Name the child's foreign key that references the parent, `teacherId: ForeignKey<Teacher>`, adding it if the child has none. A bare `ForeignKey`, which names no target, is still accepted, and so is a polymorphic foreign key that lists the parent among its targets.
+
 ## 3.5.3 - 2026-10-28
 
 ### Fixed

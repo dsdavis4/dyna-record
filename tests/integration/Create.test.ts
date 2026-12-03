@@ -38,7 +38,12 @@ import {
   Author,
   Book,
   mockEmbeddingProviderCalls,
-  mockArticleEmbeddingProviderCalls
+  mockArticleEmbeddingProviderCalls,
+  Photo,
+  Poster,
+  Swatch,
+  Annotation,
+  Thumbnail
 } from "./mockModels.js";
 import {
   TransactionCanceledException,
@@ -172,32 +177,6 @@ class Sku extends MockTable {
 
   @HasMany(() => Sku, { foreignKey: "baseSkuId", uniDirectional: true })
   public readonly variants: Sku[];
-}
-
-// A SKU sold inside a bundle that is itself a SKU of the same type: a
-// BelongsTo to its own type, with its HasMany inverse
-@Entity
-class BundledSku extends MockTable {
-  declare readonly type: "BundledSku";
-
-  @IdAttribute
-  @StringAttribute({ alias: "Code" })
-  public readonly code: string;
-
-  @StringAttribute({ alias: "Name" })
-  public readonly name: string;
-
-  @ForeignKeyAttribute(() => BundledSku, {
-    alias: "BundleSkuId",
-    nullable: true
-  })
-  public readonly bundleSkuId?: NullableForeignKey<BundledSku>;
-
-  @BelongsTo(() => BundledSku, { foreignKey: "bundleSkuId" })
-  public readonly bundle?: BundledSku;
-
-  @HasMany(() => BundledSku, { foreignKey: "bundleSkuId" })
-  public readonly bundledSkus: BundledSku[];
 }
 
 @Entity
@@ -3540,6 +3519,853 @@ describe("Create", () => {
     });
   });
 
+  describe("polymorphic foreign keys", () => {
+    const now = "2023-10-16T03:31:35.918Z";
+
+    const showroom = {
+      PK: "Showroom#s1",
+      SK: "Showroom",
+      id: "s1",
+      type: "Showroom",
+      Name: "Downtown",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z"
+    };
+
+    const product = {
+      PK: "Product#p1",
+      SK: "Product",
+      id: "p1",
+      type: "Product",
+      Title: "Lamp",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z"
+    };
+
+    beforeEach(() => {
+      vi.setSystemTime(new Date(now));
+      mockedGenerateId.mockReturnValueOnce("uuid1");
+    });
+
+    describe("write conditions", () => {
+      it("guards the parent the create sets under its type's branch", async () => {
+        expect.assertions(1);
+
+        mockTransactGetItems.mockResolvedValueOnce({
+          Responses: [{ Item: showroom }]
+        });
+
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          { condition: { owner: { Showroom: { name: "Downtown" } } } }
+        );
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Photo#uuid1",
+                      SK: "Photo",
+                      id: "uuid1",
+                      type: "Photo",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      OwnerId: "s1",
+                      OwnerType: "Showroom",
+                      Url: "a.png"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Showroom" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: { "#Name": "Name" },
+                    ExpressionAttributeValues: { ":wc1_Name1": "Downtown" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Showroom#s1",
+                      SK: "Photo",
+                      id: "uuid1",
+                      type: "Photo",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      OwnerId: "s1",
+                      OwnerType: "Showroom",
+                      Url: "a.png"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Photo#uuid1",
+                      SK: "Showroom",
+                      id: "s1",
+                      type: "Showroom",
+                      Name: "Downtown",
+                      createdAt: "2024-01-01T00:00:00.000Z",
+                      updatedAt: "2024-01-02T00:00:00.000Z"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("guards a foreign-key-only parent through the target wrapper", async () => {
+        expect.assertions(1);
+
+        await Swatch.create(
+          { sampleOfId: "p1", sampleOfType: "Product", color: "red" },
+          {
+            condition: {
+              sampleOfId: { target: { Product: { title: "Lamp" } } }
+            }
+          }
+        );
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Swatch#uuid1",
+                      SK: "Swatch",
+                      id: "uuid1",
+                      type: "Swatch",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      SampleOfId: "p1",
+                      SampleOfType: "Product",
+                      Color: "red"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#p1", SK: "Product" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Title = :wc1_Title1))",
+                    ExpressionAttributeNames: { "#Title": "Title" },
+                    ExpressionAttributeValues: { ":wc1_Title1": "Lamp" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    Item: {
+                      PK: "Product#p1",
+                      SK: "Swatch#uuid1",
+                      id: "uuid1",
+                      type: "Swatch",
+                      createdAt: "2023-10-16T03:31:35.918Z",
+                      updatedAt: "2023-10-16T03:31:35.918Z",
+                      SampleOfId: "p1",
+                      SampleOfType: "Product",
+                      Color: "red"
+                    },
+                    ConditionExpression: "attribute_not_exists(PK)"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("rejects a type the condition has no branch for before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Photo.create(
+            { ownerId: "p1", ownerType: "Product", url: "a.png" },
+            { condition: { owner: { Showroom: {} } } }
+          )
+        ).rejects.toThrow(
+          new FilterError(
+            'Invalid write condition for "owner": the create sets "ownerType" to Product, which the condition has no branch for. Add a Product branch'
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a guard on a nullable pair the create leaves out before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Poster.create(
+            { caption: "c" },
+            { condition: { placement: { Showroom: {} } } }
+          )
+        ).rejects.toThrow(
+          new FilterError(
+            'Invalid write condition for "placement": the create does not set "placementId", so there is no row for the guard to check'
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+    });
+
+    it("links a child to a parent that has one of it, under the HasOne key", async () => {
+      expect.assertions(5);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: showroom }]
+      });
+
+      const photo = await Photo.create({
+        ownerId: "s1",
+        ownerType: "Showroom",
+        url: "cover.png"
+      });
+
+      const photoAttributes = {
+        id: "uuid1",
+        type: "Photo",
+        OwnerId: "s1",
+        OwnerType: "Showroom",
+        Url: "cover.png",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(photo).toEqual({
+        pk: "Photo#uuid1",
+        sk: "Photo",
+        id: "uuid1",
+        type: "Photo",
+        ownerId: "s1",
+        ownerType: "Showroom",
+        url: "cover.png",
+        createdAt: new Date(now),
+        updatedAt: new Date(now)
+      });
+      expect(photo).toBeInstanceOf(Photo);
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Photo#uuid1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              // The parent the type field names exists
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              // Showroom has one Photo, so the link is keyed by the child's type
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Showroom#s1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              // The parent's copy in the child's partition
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Photo#uuid1",
+                    SK: "Showroom",
+                    id: "s1",
+                    type: "Showroom",
+                    Name: "Downtown",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-02T00:00:00.000Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("links a child to a parent that has many of it, under the HasMany key", async () => {
+      expect.assertions(3);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: product }]
+      });
+
+      await Photo.create({
+        ownerId: "p1",
+        ownerType: "Product",
+        url: "front.png"
+      });
+
+      const photoAttributes = {
+        id: "uuid1",
+        type: "Photo",
+        OwnerId: "p1",
+        OwnerType: "Product",
+        Url: "front.png",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "TransactGetCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Photo#uuid1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              // Product has many Photos, so the link is keyed by the child's id
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Product#p1",
+                    SK: "Photo#uuid1",
+                    ...photoAttributes
+                  }
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Photo#uuid1",
+                    SK: "Product",
+                    id: "p1",
+                    type: "Product",
+                    Title: "Lamp",
+                    createdAt: "2024-01-01T00:00:00.000Z",
+                    updatedAt: "2024-01-02T00:00:00.000Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("checks the parent under the stated type, even when another type has the same id", async () => {
+      expect.assertions(2);
+
+      // A Showroom s1 exists, but the Photo names a Product s1, which does not
+      mockTransactGetItems.mockResolvedValueOnce({ Responses: [{}] });
+
+      await Photo.create({
+        ownerId: "s1",
+        ownerType: "Product",
+        url: "front.png"
+      });
+
+      const photoAttributes = {
+        id: "uuid1",
+        type: "Photo",
+        OwnerId: "s1",
+        OwnerType: "Product",
+        Url: "front.png",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(mockTransactGetCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Get: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#s1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+      // No parent copy is written for a parent the read did not find; the
+      // existence check fails the transaction
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: { PK: "Photo#uuid1", SK: "Photo", ...photoAttributes }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#s1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Product#s1",
+                    SK: "Photo#uuid1",
+                    ...photoAttributes
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("rejects a second child for a parent that has one of it", async () => {
+      expect.assertions(2);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: showroom }]
+      });
+      mockSend
+        .mockResolvedValueOnce("Prefetch data")
+        .mockImplementationOnce(() => {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "ConditionalCheckFailed" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        });
+
+      try {
+        await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "second.png"
+        });
+      } catch (e: any) {
+        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Showroom with id: s1 already has an associated Photo"
+          )
+        ]);
+      }
+    });
+
+    it.each([
+      ["Product", "p1"],
+      ["Showroom", "s1"]
+    ] as const)(
+      "links a foreign-key-only child into its uniDirectional %s parent's partition only",
+      async (parentType, parentId) => {
+        expect.assertions(2);
+
+        await Swatch.create({
+          sampleOfId: parentId,
+          sampleOfType: parentType,
+          color: "teal"
+        });
+
+        const swatchAttributes = {
+          id: "uuid1",
+          type: "Swatch",
+          SampleOfId: parentId,
+          SampleOfType: parentType,
+          Color: "teal",
+          createdAt: now,
+          updatedAt: now
+        };
+
+        // No BelongsTo, so nothing is read and no parent copy is written
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      PK: "Swatch#uuid1",
+                      SK: "Swatch",
+                      ...swatchAttributes
+                    }
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: `${parentType}#${parentId}`, SK: parentType },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "gallery-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      PK: `${parentType}#${parentId}`,
+                      SK: "Swatch#uuid1",
+                      ...swatchAttributes
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      }
+    );
+
+    it("checks that a parent no relationship covers exists, and writes no link", async () => {
+      expect.assertions(2);
+
+      await Annotation.create({
+        subjectId: "p1",
+        subjectType: "Product",
+        body: "Fragile"
+      });
+
+      expect(mockSend.mock.calls).toEqual([[{ name: "TransactWriteCommand" }]]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Annotation#uuid1",
+                    SK: "Annotation",
+                    id: "uuid1",
+                    type: "Annotation",
+                    SubjectId: "p1",
+                    SubjectType: "Product",
+                    Body: "Fragile",
+                    createdAt: now,
+                    updatedAt: now
+                  }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Product" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("skips the existence checks but still writes the link when referentialIntegrityCheck is false", async () => {
+      expect.assertions(1);
+
+      await Swatch.create(
+        { sampleOfId: "p1", sampleOfType: "Product", color: "teal" },
+        { referentialIntegrityCheck: false }
+      );
+
+      const swatchAttributes = {
+        id: "uuid1",
+        type: "Swatch",
+        SampleOfId: "p1",
+        SampleOfType: "Product",
+        Color: "teal",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Swatch#uuid1",
+                    SK: "Swatch",
+                    ...swatchAttributes
+                  }
+                }
+              },
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Product#p1",
+                    SK: "Swatch#uuid1",
+                    ...swatchAttributes
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("writes only the child when a nullable pair is left out", async () => {
+      expect.assertions(2);
+
+      await Poster.create({ caption: "Sale" });
+
+      expect(mockSend.mock.calls).toEqual([[{ name: "TransactWriteCommand" }]]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Poster#uuid1",
+                    SK: "Poster",
+                    id: "uuid1",
+                    type: "Poster",
+                    Caption: "Sale",
+                    createdAt: now,
+                    updatedAt: now
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("fails with the existing error when an @IdAttribute polymorphic foreign key repeats across types", async () => {
+      expect.assertions(3);
+
+      mockSend.mockImplementationOnce(() => {
+        throw new TransactionCanceledException({
+          message: "MockMessage",
+          CancellationReasons: [
+            { Code: "ConditionalCheckFailed" },
+            { Code: "None" }
+          ],
+          $metadata: {}
+        });
+      });
+
+      // A Thumbnail for Product main already took the id main
+      try {
+        await Thumbnail.create({
+          ownerId: "main",
+          ownerType: "Showroom",
+          url: "showroom.png"
+        });
+      } catch (e: any) {
+        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Thumbnail with id: main already exists"
+          )
+        ]);
+      }
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Put: {
+                  TableName: "gallery-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Thumbnail#main",
+                    SK: "Thumbnail",
+                    id: "main",
+                    type: "Thumbnail",
+                    OwnerId: "main",
+                    OwnerType: "Showroom",
+                    Url: "showroom.png",
+                    createdAt: now,
+                    updatedAt: now
+                  }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#main", SK: "Showroom" },
+                  ConditionExpression: "attribute_exists(PK)"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    describe("runtime backstop", () => {
+      it("rejects a nullable foreign key without its type field before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the type field is missing; this exercises the runtime backstop
+          Poster.create({ caption: "Sale", placementId: "s1" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType identify the parent together: set both, clear both, or leave both out"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a nullable pair passed as null before anything is sent, since a create leaves it out for no parent", async () => {
+        expect.assertions(2);
+
+        const nullPair = {
+          caption: "Sale",
+          placementId: null,
+          placementType: null
+        };
+
+        await expect(
+          // @ts-expect-error: a create takes no null pair; this exercises the runtime backstop
+          Poster.create(nullPair)
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType cannot be null on create: leave both out to create the entity with no parent"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a type field without its nullable foreign key before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the foreign key is missing; this exercises the runtime backstop
+          Poster.create({ caption: "Sale", placementType: "Showroom" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType identify the parent together: set both, clear both, or leave both out"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a required type field that is left out before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the type field is missing; this exercises the runtime backstop
+          Photo.create({ ownerId: "s1", url: "cover.png" })
+        ).rejects.toThrow(ValidationError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a type name that is not a target before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          Photo.create({
+            ownerId: "s1",
+            // @ts-expect-error: 'Order' is not a target; this exercises the runtime backstop
+            ownerType: "Order",
+            url: "cover.png"
+          })
+        ).rejects.toThrow(ValidationError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe("create deeply nested object with nullable fields omitted", () => {
     beforeEach(() => {
       vi.setSystemTime(new Date("2023-10-16T03:31:35.918Z"));
@@ -3755,6 +4581,161 @@ describe("Create", () => {
       });
     });
 
+    describe("polymorphic foreign keys", () => {
+      it("guards a polymorphic parent with one condition per target type", async () => {
+        // @ts-expect-no-error: a branch for the type the create sets
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          { condition: { owner: { Showroom: { name: "N" } } } }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          {
+            condition: {
+              // @ts-expect-error: a polymorphic parent takes a map by type, not one condition
+              owner: { name: "N" }
+            }
+          }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        await Photo.create(
+          { ownerId: "s1", ownerType: "Showroom", url: "a.png" },
+          {
+            condition: {
+              owner: {
+                // @ts-expect-error: title is a Product attribute, not a Showroom one
+                Showroom: { title: "T" }
+              }
+            }
+          }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: the map inside target on a foreign-key-only parent
+        await Swatch.create(
+          { sampleOfId: "p1", sampleOfType: "Product", color: "red" },
+          { condition: { sampleOfId: { target: { Product: { title: "T" } } } } }
+        ).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("requires the foreign key and its type field together", async () => {
+        // @ts-expect-no-error: the foreign key and its type field together
+        await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "cover.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the type field is required with the foreign key
+        await Photo.create({ ownerId: "s1", url: "cover.png" }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the foreign key is required with the type field
+        await Photo.create({ ownerType: "Showroom", url: "cover.png" }).catch(
+          () => {
+            Logger.log("Testing types");
+          }
+        );
+      });
+
+      it("accepts only the targets' type names for the type field", async () => {
+        await Photo.create({
+          ownerId: "s1",
+          // @ts-expect-error: 'Order' is not a target of ownerId
+          ownerType: "Order",
+          url: "cover.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: each target's type name is accepted
+        await Photo.create({
+          ownerId: "p1",
+          ownerType: "Product",
+          url: "front.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("takes a nullable foreign key and its type field together or not at all", async () => {
+        // @ts-expect-no-error: a nullable pair may be left out
+        await Poster.create({ caption: "Sale" }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: or passed together
+        await Poster.create({
+          caption: "Sale",
+          placementId: "s1",
+          placementType: "Showroom"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: or both passed as undefined
+        await Poster.create({
+          caption: "Sale",
+          placementId: undefined,
+          placementType: undefined
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the type field without its foreign key
+        await Poster.create({
+          caption: "Sale",
+          placementType: "Showroom"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: the foreign key without its type field
+        await Poster.create({ caption: "Sale", placementId: "s1" }).catch(
+          () => {
+            Logger.log("Testing types");
+          }
+        );
+      });
+
+      it("still rejects attributes the entity does not declare", async () => {
+        await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "cover.png",
+          // @ts-expect-error: 'caption' is not a Photo attribute
+          caption: "nope"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("returns the type field typed as the targets' type names", async () => {
+        const photo = await Photo.create({
+          ownerId: "s1",
+          ownerType: "Showroom",
+          url: "cover.png"
+        }).catch(() => undefined);
+
+        if (photo !== undefined) {
+          // @ts-expect-no-error: the type field reads as the target type names
+          const name: "Product" | "Showroom" = photo.ownerType;
+          Logger.log(name);
+        }
+      });
+    });
+
     it("will not accept relationship attributes on create", async () => {
       await Order.create({
         orderDate: new Date(),
@@ -3867,8 +4848,8 @@ describe("Create", () => {
       class CustomerLocal extends MockTable {
         declare readonly type: "CustomerLocal";
 
-        @HasOne(() => ContactInformation, { foreignKey: "customerId" })
-        public contactInformation?: ContactInformation;
+        @HasOne(() => ContactInformationLocal, { foreignKey: "customerId" })
+        public contactInformation?: ContactInformationLocal;
       }
 
       // @ts-expect-no-error NullableForeignKey can be omitted if its defined as optional
@@ -5030,8 +6011,18 @@ describe("Create", () => {
     });
 
     describe("write conditions", () => {
-      // A BelongsTo to the entity with every attribute kind, so a target
-      // condition can be audited across every kind
+      // The entity with every attribute kind, declaring its Variants, so a
+      // BelongsTo can reach it and a target condition can be audited across
+      // every kind
+      @Entity
+      class VariantSource extends MyClassWithAllAttributeTypes {
+        // @ts-expect-error: narrowing the inherited literal `type` of a concrete parent entity
+        declare readonly type: "VariantSource";
+
+        @HasMany(() => Variant, { foreignKey: "sourceId" })
+        public readonly variants: Variant[];
+      }
+
       @Entity
       class Variant extends MockTable {
         declare readonly type: "Variant";
@@ -5039,15 +6030,11 @@ describe("Create", () => {
         @StringAttribute({ alias: "Name" })
         public readonly name: string;
 
-        @ForeignKeyAttribute(() => MyClassWithAllAttributeTypes, {
-          alias: "SourceId"
-        })
-        public readonly sourceId: ForeignKey<MyClassWithAllAttributeTypes>;
+        @ForeignKeyAttribute(() => VariantSource, { alias: "SourceId" })
+        public readonly sourceId: ForeignKey<VariantSource>;
 
-        @BelongsTo(() => MyClassWithAllAttributeTypes, {
-          foreignKey: "sourceId"
-        })
-        public readonly source: MyClassWithAllAttributeTypes;
+        @BelongsTo(() => VariantSource, { foreignKey: "sourceId" })
+        public readonly source: VariantSource;
       }
 
       // Standalone foreign keys to the entity with every attribute kind, so a
@@ -5071,6 +6058,19 @@ describe("Create", () => {
         public readonly backupSourceId?: NullableForeignKey<MyClassWithAllAttributeTypes>;
       }
 
+      // The parent a LooseOrder belongs to, declaring its LooseOrders so the
+      // BelongsTo has a relationship back to write its link through
+      @Entity
+      class LooseCustomer extends MockTable {
+        declare readonly type: "LooseCustomer";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+
+        @HasMany(() => LooseOrder, { foreignKey: "customerId" })
+        public readonly looseOrders: LooseOrder[];
+      }
+
       // Widening a target to DynaRecord is what leaves a key bare: the
       // decorator otherwise requires ForeignKey<Target>
       @Entity
@@ -5080,13 +6080,13 @@ describe("Create", () => {
         @StringAttribute({ alias: "Name" })
         public readonly name: string;
 
-        @ForeignKeyAttribute((): EntityClass<DynaRecord> => Customer, {
+        @ForeignKeyAttribute((): EntityClass<DynaRecord> => LooseCustomer, {
           alias: "CustomerId"
         })
         public readonly customerId: ForeignKey;
 
-        @BelongsTo(() => Customer, { foreignKey: "customerId" })
-        public readonly customer: Customer;
+        @BelongsTo(() => LooseCustomer, { foreignKey: "customerId" })
+        public readonly customer: LooseCustomer;
       }
 
       @Entity
@@ -5120,6 +6120,9 @@ describe("Create", () => {
 
         @ObjectAttribute({ alias: "Shelf", schema: nullableListsSchema })
         public readonly shelf: InferObjectSchema<typeof nullableListsSchema>;
+
+        @HasMany(() => ListsVariant, { foreignKey: "listsId" })
+        public readonly listsVariants: ListsVariant[];
       }
 
       @Entity
@@ -5468,8 +6471,8 @@ describe("Create", () => {
       it("accepts a HasOne beside a typed foreign key to the same entity", async () => {
         // Known limit: the types tell a BelongsTo from a HasOne only by
         // whether a typed foreign key to the same entity exists. Here one
-        // does, so paymentMethod reads as a BelongsTo backed by
-        // backupPaymentMethodId and the type accepts it. The condition
+        // does, so terminal reads as a BelongsTo backed by
+        // backupTerminalId and the type accepts it. The condition
         // compiler reads the relationship metadata and throws a FilterError
         // at run time
         @Entity
@@ -5479,20 +6482,31 @@ describe("Create", () => {
           @StringAttribute({ alias: "Name" })
           public readonly name: string;
 
-          @ForeignKeyAttribute(() => PaymentMethod, {
-            alias: "BackupPaymentMethodId"
+          @ForeignKeyAttribute(() => KioskTerminal, {
+            alias: "BackupTerminalId"
           })
-          public readonly backupPaymentMethodId: ForeignKey<PaymentMethod>;
+          public readonly backupTerminalId: ForeignKey<KioskTerminal>;
 
-          @HasOne(() => PaymentMethod, { foreignKey: "customerId" })
-          public readonly paymentMethod?: PaymentMethod;
+          @HasOne(() => KioskTerminal, { foreignKey: "kioskId" })
+          public readonly terminal?: KioskTerminal;
+        }
+
+        @Entity
+        class KioskTerminal extends MockTable {
+          declare readonly type: "KioskTerminal";
+
+          @StringAttribute({ alias: "Label" })
+          public readonly label: string;
+
+          @ForeignKeyAttribute(() => Kiosk, { alias: "KioskId" })
+          public readonly kioskId: ForeignKey<Kiosk>;
         }
 
         await Kiosk.create(
-          { name: "Lobby", backupPaymentMethodId: "pm1" },
+          { name: "Lobby", backupTerminalId: "t1" },
           {
             // @ts-expect-no-error: known limit — read as a BelongsTo; the compiler refuses it at run time
-            condition: { paymentMethod: {} }
+            condition: { terminal: {} }
           }
         ).catch(() => {
           Logger.log("Testing types");
@@ -10202,19 +11216,6 @@ describe("Create with write conditions", () => {
 
   describe("a guard on the entity's own new row (R2)", () => {
     it.each([
-      [
-        "a BelongsTo to its own type",
-        async (referentialIntegrityCheck: boolean) => {
-          await BundledSku.create(
-            { code: "sku1", name: "Widget", bundleSkuId: "sku1" },
-            {
-              referentialIntegrityCheck,
-              condition: { bundle: { name: "Widget" } }
-            }
-          );
-        },
-        `Invalid write condition for "bundle": the create sets "bundleSkuId" to the new entity's own id, so the guard would check the entity's own row, which must not exist yet`
-      ],
       [
         "a standalone foreign key to its own type",
         async (referentialIntegrityCheck: boolean) => {

@@ -426,7 +426,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    */
   private static denormalizeLinkRecord(
     transactionBuilder: TransactionBuilder,
-    keys: ForeignKeyProperties<JoinTable<DynaRecord, DynaRecord>>,
+    keys: Record<string, string>,
     parentEntityMeta: JoinTableMetadata,
     linkedEntityMeta: JoinTableMetadata,
     linkedRecord: DynamoTableItem,
@@ -506,7 +506,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    */
   private static deleteLink(
     transactionBuilder: TransactionBuilder,
-    keys: ForeignKeyProperties<JoinTable<DynaRecord, DynaRecord>>,
+    keys: Record<string, string>,
     parentEntityMeta: JoinTableMetadata,
     linkedEntityMeta: JoinTableMetadata
   ): void {
@@ -531,7 +531,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
   }
 
   private static joinTableKey(
-    keys: ForeignKeyProperties<JoinTable<DynaRecord, DynaRecord>>,
+    keys: Record<string, string>,
     parentEntityMeta: JoinTableMetadata,
     linkedEntityMeta: JoinTableMetadata
   ): Record<string, string> {
@@ -551,7 +551,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
   }
 
   private static transactionProps(
-    keys: ForeignKeyProperties<JoinTable<DynaRecord, DynaRecord>>,
+    keys: Record<string, string>,
     parentEntityMeta: JoinTableMetadata,
     linkedEntityMeta: JoinTableMetadata
   ): TransactionProps {

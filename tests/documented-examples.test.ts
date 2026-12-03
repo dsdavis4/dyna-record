@@ -10,6 +10,7 @@ import {
   ObjectAttribute,
   EnumAttribute,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   HasMany,
   HasOne,
   BelongsTo,
@@ -19,7 +20,13 @@ import type {
   ObjectSchema,
   InferObjectSchema
 } from "../src/decorators/index.js";
-import type { PartitionKey, SortKey, ForeignKey } from "../src/types.js";
+import type {
+  PartitionKey,
+  SortKey,
+  ForeignKey,
+  NullableForeignKey,
+  TypeField
+} from "../src/types.js";
 import { JoinTable } from "../src/relationships/index.js";
 import {
   ConditionalCheckFailedError,
@@ -33,8 +40,10 @@ import type { JoinTableCondition } from "../src/relationships/JoinTable.js";
 import type {
   CreateCondition,
   ForeignKeyTargetGuard,
+  PolymorphicTargetCondition,
   RelatedEntityCondition,
   TargetCondition,
+  TargetConditionFor,
   WriteCondition
 } from "../src/operations/WriteCondition/index.js";
 import type {
@@ -175,6 +184,88 @@ class Store extends DocsTable {
     through: () => ({ joinTable: CustomerStore, foreignKey: "storeId" })
   })
   public readonly customers: Customer[];
+
+  // The README's polymorphic relationship schema additions
+  @HasOne(() => Image, { foreignKey: "ownerId" })
+  public readonly logo?: Image;
+
+  @HasMany(() => Tag, { foreignKey: "taggedId", uniDirectional: true })
+  public readonly tags: Tag[];
+
+  @HasMany(() => Banner, { foreignKey: "placementId" })
+  public readonly banners: Banner[];
+}
+
+@Entity
+class Listing extends DocsTable {
+  declare readonly type: "Listing";
+
+  @StringAttribute({ alias: "Title" })
+  public readonly title: string;
+
+  @EnumAttribute({ alias: "Status", values: ["draft", "published"] })
+  public readonly status: "draft" | "published";
+
+  @HasMany(() => Image, { foreignKey: "ownerId" })
+  public readonly images: Image[];
+
+  @HasMany(() => Tag, { foreignKey: "taggedId", uniDirectional: true })
+  public readonly tags: Tag[];
+
+  @HasMany(() => Banner, { foreignKey: "placementId" })
+  public readonly banners: Banner[];
+}
+
+@Entity
+class Image extends DocsTable {
+  declare readonly type: "Image";
+
+  @StringAttribute({ alias: "Url" })
+  public readonly url: string;
+
+  @ForeignKeyAttribute(() => [Listing, Store], {
+    alias: "OwnerId"
+  })
+  public readonly ownerId: ForeignKey<Listing | Store>;
+
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Listing | Store, "ownerId">;
+
+  @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
+  public readonly owner: Listing | Store;
+}
+
+@Entity
+class Tag extends DocsTable {
+  declare readonly type: "Tag";
+
+  @StringAttribute({ alias: "Label" })
+  public readonly label: string;
+
+  @ForeignKeyAttribute(() => [Listing, Store])
+  public readonly taggedId: ForeignKey<Listing | Store>;
+
+  @TypeFieldAttribute({ foreignKey: "taggedId" })
+  public readonly taggedType: TypeField<Listing | Store, "taggedId">;
+}
+
+@Entity
+class Banner extends DocsTable {
+  declare readonly type: "Banner";
+
+  @StringAttribute({ alias: "Caption" })
+  public readonly caption: string;
+
+  @ForeignKeyAttribute(() => [Listing, Store], {
+    nullable: true
+  })
+  public readonly placementId?: NullableForeignKey<Listing | Store>;
+
+  @TypeFieldAttribute({ foreignKey: "placementId" })
+  public readonly placementType?: TypeField<Listing | Store, "placementId">;
+
+  @BelongsTo(() => [Listing, Store], { foreignKey: "placementId" })
+  public readonly placement?: Listing | Store;
 }
 
 @Entity
@@ -1410,6 +1501,227 @@ describe("documented examples compile", () => {
     };
 
     expect(examples).toBeDefined();
+  });
+
+  it("README: polymorphic relationships", () => {
+    const _test = async (): Promise<void> => {
+      // Writing the pair
+      const logo = await Image.create({
+        ownerId: "store-1",
+        ownerType: "Store",
+        url: "logo.png"
+      });
+      await Image.create({
+        ownerId: "listing-1",
+        ownerType: "Listing",
+        url: "front.png"
+      });
+      await Image.update(logo.id, {
+        ownerId: "listing-1",
+        ownerType: "Listing"
+      });
+
+      // @ts-expect-error: the foreign key without its type field
+      await Image.update(logo.id, { ownerId: "listing-1" });
+
+      // Reading
+      const image = await Image.findById("image-1", {
+        include: [{ association: "owner" }]
+      });
+      if (image?.owner.type === "Store") {
+        console.log(image.owner.name);
+      } else if (image !== undefined) {
+        console.log(image.owner.title);
+      }
+      const store = await Store.findById("store-1", {
+        include: [{ association: "logo" }]
+      });
+      const listing = await Listing.findById("listing-1", {
+        include: [{ association: "images" }]
+      });
+      const storeImages = await Image.query("image-1", {
+        filter: { type: "Image", ownerType: "Store" }
+      });
+      console.log(store, listing, storeImages);
+
+      // Nullable parents
+      await Banner.create({ caption: "Spring sale" });
+      await Banner.update("banner-1", {
+        placementId: "store-1",
+        placementType: "Store"
+      });
+      await Banner.update("banner-1", {
+        placementId: null,
+        placementType: null
+      });
+
+      // Write conditions on a polymorphic parent
+      await Image.update(
+        "image-1",
+        { url: "logo-2.png" },
+        {
+          condition: {
+            owner: {
+              Store: { status: "open" },
+              Listing: { status: "published" }
+            }
+          }
+        }
+      );
+      await Image.delete("image-1", {
+        condition: {
+          owner: { Store: { status: "open" }, Listing: { status: "published" } }
+        }
+      });
+      await Tag.update(
+        "tag-1",
+        { label: "sale" },
+        { condition: { taggedId: { target: { Store: { status: "open" } } } } }
+      );
+      await Tag.create(
+        { taggedId: "store-1", taggedType: "Store", label: "new" },
+        { condition: { taggedId: { target: { Store: {} } } } }
+      );
+    };
+
+    expect(_test).toBeDefined();
+  });
+
+  it("README: a parent's foreignKey references that parent", () => {
+    // Declared inside a function that never runs: registering these entities
+    // would fail metadata initialization for every example in this file
+    const _declare = (): unknown => {
+      @Entity
+      class Shelf extends DocsTable {
+        declare readonly type: "Shelf";
+
+        // @ts-expect-error: Image.ownerId references Listing or Store, never a Shelf
+        @HasOne(() => Image, { foreignKey: "ownerId" })
+        public readonly image?: Image;
+
+        // @ts-expect-error: Order.storeId references Store, never a Shelf
+        @HasMany(() => Order, { foreignKey: "storeId" })
+        public readonly orders: Order[];
+      }
+
+      return Shelf;
+    };
+
+    expect(_declare).toBeDefined();
+  });
+
+  it("TSDoc: the polymorphic declaration error surfaces", () => {
+    const _declare = (): unknown => {
+      @Entity
+      class Poster extends DocsTable {
+        declare readonly type: "Poster";
+
+        // PolymorphicForeignKeyTargetsError: Order is not one of the listed classes
+        // @ts-expect-error: the declaration and the listed classes disagree
+        @ForeignKeyAttribute(() => [Listing, Store])
+        public readonly ownerId: ForeignKey<Listing | Order>;
+
+        // TypeFieldForeignKeyError: ownerId is not a foreign key to Listing | Store
+        // @ts-expect-error: the type field's foreign key has other targets
+        @TypeFieldAttribute({ foreignKey: "ownerId" })
+        public readonly ownerType: TypeField<Listing | Store, "ownerId">;
+
+        @ForeignKeyAttribute(() => [Listing, Store])
+        public readonly framedId: ForeignKey<Listing | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "framedId" })
+        public readonly framedType: TypeField<Listing | Store, "framedId">;
+
+        // PolymorphicBelongsToTargetError: framedId targets Listing and Store
+        // @ts-expect-error: a single class for a polymorphic foreign key
+        @BelongsTo(() => Store, { foreignKey: "framedId" })
+        public readonly framedIn: Store;
+
+        // ExactPropertyType: declared narrower than Listing | Store
+        // @ts-expect-error: the property must be the union of the targets
+        @BelongsTo(() => [Listing, Store], { foreignKey: "framedId" })
+        public readonly frame: Store;
+      }
+
+      return Poster;
+    };
+
+    expect(_declare).toBeDefined();
+  });
+
+  it("TSDoc: @TypeFieldAttribute and its error surfaces", () => {
+    const _declare = (): unknown => {
+      @Entity
+      class Leaflet extends DocsTable {
+        declare readonly type: "Leaflet";
+
+        @ForeignKeyAttribute(() => [Listing, Store])
+        public readonly ownerId: ForeignKey<Listing | Store>;
+
+        // @ts-expect-no-error: the documented declaration, with an alias
+        @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+        public readonly ownerType: TypeField<Listing | Store, "ownerId">;
+
+        // A nullable foreign key's type field is optional
+        @ForeignKeyAttribute(() => [Listing, Store], { nullable: true })
+        public readonly placementId?: NullableForeignKey<Listing | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "placementId" })
+        public readonly placementType?: TypeField<
+          Listing | Store,
+          "placementId"
+        >;
+
+        // PolymorphicForeignKeyTypeFieldError: framedId has no type field
+        // @ts-expect-error: a polymorphic foreign key without a type field
+        @ForeignKeyAttribute(() => [Listing, Store])
+        public readonly framedId: ForeignKey<Listing | Store>;
+
+        // TypeFieldDeclarationError: a plain string is not a TypeField
+        // @ts-expect-error: the property is not declared as TypeField
+        @TypeFieldAttribute({ foreignKey: "ownerId" })
+        public readonly ownerKind: string;
+
+        // TypeFieldForeignKeyError: the type names ownerId, the option placementId
+        // @ts-expect-error: the option and the type name different foreign keys
+        @TypeFieldAttribute({ foreignKey: "placementId" })
+        public readonly ownerName: TypeField<Listing | Store, "ownerId">;
+      }
+
+      @Entity
+      class Pamphlet extends DocsTable {
+        declare readonly type: "Pamphlet";
+
+        @ForeignKeyAttribute(() => [Listing, Store], { nullable: true })
+        public readonly placementId?: NullableForeignKey<Listing | Store>;
+
+        // TypeFieldNullabilityError: the foreign key is nullable, the type field required
+        // @ts-expect-error: optionality differs from the foreign key's
+        @TypeFieldAttribute({ foreignKey: "placementId" })
+        public readonly placementType: TypeField<
+          Listing | Store,
+          "placementId"
+        >;
+      }
+
+      return [Leaflet, Pamphlet];
+    };
+
+    expect(_declare).toBeDefined();
+  });
+
+  it("TSDoc: the polymorphic condition types", () => {
+    const store: TargetConditionFor<Store> = { status: "open" };
+    const owner: TargetConditionFor<Listing | Store> = {
+      Store: { status: "open" },
+      Listing: { status: "published" }
+    };
+    const map: PolymorphicTargetCondition<Listing | Store> = { Store: {} };
+
+    // @ts-expect-error: a polymorphic condition names at least one type
+    const empty: PolymorphicTargetCondition<Listing | Store> = {};
+
+    expect([store, owner, map, empty]).toBeDefined();
   });
 
   it("TSDoc: the error classes", () => {

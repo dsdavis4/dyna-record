@@ -9,14 +9,7 @@ import {
   type TransactWriteBuilder,
   type WriteConditionGuard
 } from "../../dynamo-utils/index.js";
-import { parenthesize } from "../../dynamo-utils/conditionExpression.js";
 import { FilterError } from "../../errors.js";
-import {
-  FilterExpressionBuilder,
-  writeConditionCapabilities,
-  type FilterAttributeResolver,
-  type FilterParams
-} from "../../filter-utils/index.js";
 import Metadata, {
   type EntityMetadata,
   type RelationshipMetadata
@@ -26,11 +19,30 @@ import {
   isForeignKeyAttributeMetadata,
   isHasManyRelationship,
   isHasOneRelationship,
-  isOwnedByRelationship
+  isOwnedByRelationship,
+  isPolymorphicForeignKeyAttributeMetadata,
+  isPolymorphicRelationship
 } from "../../metadata/utils.js";
 import type { EntityClass } from "../../types.js";
 import { isString } from "../../utils.js";
 import type { EntityAttributesOnly } from "../types.js";
+import {
+  compileTargetFragment,
+  compileFragment,
+  isConditionObject,
+  readAttribute,
+  targetConditionOf
+} from "./writeConditionFragments.js";
+import {
+  compilePolymorphicForeignKeyGuard,
+  compilePolymorphicParentGuard,
+  type CompiledPolymorphicParentGuard
+} from "./polymorphicWriteConditions.js";
+
+export type {
+  CompiledPolymorphicBranch,
+  CompiledPolymorphicParentGuard
+} from "./polymorphicWriteConditions.js";
 
 /**
  * The write operation a condition guards. Decides which keys a condition may
@@ -138,6 +150,7 @@ export interface CompiledHasAndBelongsToManyGuard
  * A compiled guard on a row other than the written entity's own
  */
 export type CompiledTargetGuard =
+  | CompiledPolymorphicParentGuard
   | CompiledParentGuard
   | CompiledHasOneGuard
   | CompiledHasManyGuard
@@ -255,14 +268,6 @@ interface ResolvedWriteCondition {
 }
 
 /**
- * Whether a value is an object that can hold condition keys
- * @param value - The value
- * @returns Whether it is a non-null, non-array object
- */
-const isConditionObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/**
  * Asserts that a write condition is an object of condition keys
  * @param condition - The condition as the caller passed it
  * @throws {FilterError} When it is not an object of condition keys
@@ -276,173 +281,6 @@ function assertConditionObject(
     );
   }
 }
-
-/**
- * Reads one attribute of an object
- * @param source - The object
- * @param key - The attribute name
- * @returns The attribute's value, or undefined when it has none
- */
-const readAttribute = (source: object, key: string): unknown =>
-  key in source ? Reflect.get(source, key) : undefined;
-
-/**
- * Hands a validated condition to the filter builder.
- *
- * The one assertion in this module: a condition reaches here from an untyped
- * split, and the builder validates every operand at runtime, rejecting a
- * malformed one with a {@link FilterError} naming its attribute
- * @param conditions - Conditions on one row's own attributes
- * @returns The conditions as the builder's input
- */
-const toFilterParams = (conditions: Record<string, unknown>): FilterParams =>
-  conditions as FilterParams;
-
-/**
- * Builds the attribute resolver a write condition on an entity's row compiles
- * with: the entity's own attributes, except `type` and the table keys, which a
- * write already fixes
- * @param Target - The entity whose row the condition is evaluated against
- * @returns The resolver, which throws a {@link FilterError} for any other key
- */
-const writeConditionAttributeResolver = (
-  Target: EntityClass<DynaRecord>
-): FilterAttributeResolver => {
-  const attributes = Metadata.getEntityAttributes(Target.name);
-  const tableMeta = Metadata.getEntityTable(Target.name);
-  const fixedKeys = new Set([
-    tableMeta.defaultAttributes.type.name,
-    tableMeta.partitionKeyAttribute.name,
-    tableMeta.sortKeyAttribute.name
-  ]);
-
-  return (attributeKey, filterKey) => {
-    if (fixedKeys.has(attributeKey)) {
-      throw new FilterError(
-        `Invalid write condition key "${filterKey}": "${attributeKey}" is fixed by the write itself, so a condition on ${Target.name} cannot name it`
-      );
-    }
-
-    if (!Object.hasOwn(attributes, attributeKey)) {
-      throw new FilterError(
-        `Invalid write condition key "${filterKey}": attribute "${attributeKey}" does not exist on ${Target.name}. ` +
-          `Valid attributes are: ${Object.keys(attributes)
-            .filter(name => !fixedKeys.has(name))
-            .join(", ")}`
-      );
-    }
-
-    return attributes[attributeKey];
-  };
-};
-
-/**
- * Compiles conditions on one entity's own row
- * @param Target - The entity whose row the conditions are evaluated against
- * @param conditions - The conditions
- * @param prefix - The value placeholder prefix of this fragment
- * @returns The compiled fragment, attaching only non-empty maps
- */
-const compileFragment = (
-  Target: EntityClass<DynaRecord>,
-  conditions: Record<string, unknown>,
-  prefix: string
-): ConditionFragment => {
-  const builder = new FilterExpressionBuilder({
-    capabilities: writeConditionCapabilities,
-    resolveAttribute: writeConditionAttributeResolver(Target),
-    valuePlaceholderPrefix: prefix
-  });
-  const params = toFilterParams(conditions);
-
-  const { expression, values } = builder.filterParams(params);
-  const names = builder.expressionAttributeNames([], params);
-  const attributeValues = builder.expressionAttributeValues(values);
-
-  return {
-    ConditionExpression: expression,
-    ...(Object.keys(names).length > 0 && { ExpressionAttributeNames: names }),
-    ...(Object.keys(attributeValues).length > 0 && {
-      ExpressionAttributeValues: attributeValues
-    })
-  };
-};
-
-/**
- * Describes where a condition on another entity's row sits in the caller's
- * condition, for an error message
- * @param guard - The guard the condition belongs to
- * @returns The location (EX: `"customer"`, `"orders" entry "o1"`, `"organizationId" target`)
- */
-const describeConditionLocation = (
-  guard: TargetWriteConditionGuard
-): string => {
-  if (guard.kind === "foreignKey") return `"${guard.name}" target`;
-  return guard.id === undefined
-    ? `"${guard.name}"`
-    : `"${guard.name}" entry "${guard.id}"`;
-};
-
-/**
- * Compiles a condition on a related entity's row. The guard requires the row
- * to exist whatever it says, so `null` as "not set" can never pass on a
- * missing row and an empty condition is a guard that the row exists
- * @param Target - The related entity
- * @param conditions - The condition on its row
- * @param guard - The guard the condition belongs to, which a rejection names
- * @param transactionBuilder - The transaction, for the placeholder prefix
- * @returns The compiled fragment
- * @throws {FilterError} When the filter builder rejects the condition: its error, prefixed with where the condition sits, which the builder never sees, and kept as the `cause`
- */
-const compileTargetFragment = (
-  Target: EntityClass<DynaRecord>,
-  conditions: Record<string, unknown>,
-  guard: TargetWriteConditionGuard,
-  transactionBuilder: TransactWriteBuilder
-): ConditionFragment => {
-  const prefix = transactionBuilder.nextPlaceholderPrefix();
-  const { alias: partitionKeyAlias } = Metadata.getEntityTable(
-    Target.name
-  ).partitionKeyAttribute;
-  const exists = `attribute_exists(${partitionKeyAlias})`;
-
-  if (Object.keys(conditions).length === 0) {
-    return { ConditionExpression: exists };
-  }
-
-  let fragment: ConditionFragment;
-  try {
-    fragment = compileFragment(Target, conditions, prefix);
-  } catch (error) {
-    if (!(error instanceof FilterError)) throw error;
-    throw new FilterError(
-      `Invalid write condition for ${describeConditionLocation(guard)}: ${error.message}`,
-      { cause: error }
-    );
-  }
-  return {
-    ...fragment,
-    ConditionExpression: `${exists} AND ${parenthesize(fragment.ConditionExpression)}`
-  };
-};
-
-/**
- * Returns a relationship or `target` condition, which must be an object
- * @param key - The condition key, for the error
- * @param value - The value under the key
- * @returns The condition
- */
-const targetConditionOf = (
-  key: string,
-  value: unknown
-): Record<string, unknown> => {
-  if (!isConditionObject(value)) {
-    throw new FilterError(
-      `Invalid write condition for "${key}": a guard on a related row takes a condition object on that row (an empty object requires only that it exists)`
-    );
-  }
-  return value;
-};
 
 /**
  * Returns the `target` condition of a foreign-key guard, which holds nothing
@@ -581,7 +419,29 @@ const compileRelationshipGuards = (
   value: unknown
 ): CompiledTargetGuard[] => {
   const { transactionBuilder } = props;
-  const target = relationship.target;
+
+  // OwnedBy relationships never reach here, so a polymorphic one is a BelongsTo
+  if (isPolymorphicRelationship(relationship)) {
+    const attrMeta = Metadata.getEntity(props.EntityClass.name).attributes[
+      relationship.foreignKey
+    ];
+    if (!isPolymorphicForeignKeyAttributeMetadata(attrMeta)) {
+      throw new Error(
+        `The polymorphic relationship '${key}' of ${props.EntityClass.name} has no polymorphic foreign key '${relationship.foreignKey}'`
+      );
+    }
+    return [
+      compilePolymorphicParentGuard(
+        props,
+        attrMeta,
+        { kind: "relationship", name: key },
+        key,
+        value
+      )
+    ];
+  }
+
+  const { target } = relationship;
 
   if (props.operation === "create" && !isBelongsToRelationship(relationship)) {
     throw new FilterError(
@@ -774,16 +634,19 @@ const assertSelfOnlyBranches = (
  *   fragment for its own row (not accepted on create)
  * - its relationships by property name: a BelongsTo or HasOne takes a
  *   condition on the related row, a HasMany or HasAndBelongsToMany takes
- *   `{ id, condition }` entries (only a BelongsTo on create)
+ *   `{ id, condition }` entries (only a BelongsTo on create). A polymorphic
+ *   BelongsTo takes a map from target type name to a condition on that
+ *   target's row
  * - a foreign key that backs no BelongsTo — the child side of a
  *   uni-directional HasMany, or a standalone foreign key — holding a `target`
- *   guard on the parent it references
+ *   guard on the parent it references, which is the same map by type when the
+ *   foreign key is polymorphic
  *
  * Each fragment compiles with its own placeholder prefix from the operation's
  * transaction.
  * @param props - The condition, the entity and the write it guards
  * @returns The compiled condition
- * @throws {FilterError} When the condition names an unknown or fixed key, a relationship inside `$or`, a key the operation does not accept, a target guard on a BelongsTo's foreign key, a value condition beside a target, an id twice, a guard the payload rules out, or a malformed shape
+ * @throws {FilterError} When the condition names an unknown or fixed key, a relationship inside `$or`, a key the operation does not accept, a target guard on a BelongsTo's foreign key, a value condition beside a target, an id twice, a guard the payload rules out, or a malformed shape; and for a polymorphic parent, an empty map, a type the foreign key does not reference, or no branch for the type the payload sets
  */
 export const compileWriteCondition = (
   props: CompileWriteConditionProps
@@ -814,6 +677,14 @@ export const compileWriteCondition = (
     if (relationship !== undefined && !isOwnedByRelationship(relationship)) {
       guards.push(
         ...compileRelationshipGuards(props, relationship, key, value)
+      );
+    } else if (
+      attribute !== undefined &&
+      isPolymorphicForeignKeyAttributeMetadata(attribute) &&
+      isTargetGuard(value)
+    ) {
+      guards.push(
+        compilePolymorphicForeignKeyGuard(props, entityMeta, attribute, value)
       );
     } else if (
       attribute !== undefined &&
@@ -860,7 +731,9 @@ export const compileWriteCondition = (
       operation !== "create" &&
       guards.some(
         guard =>
-          guard.kind === "parent" && guard.payloadForeignKey === undefined
+          (guard.kind === "parent" && guard.payloadForeignKey === undefined) ||
+          (guard.kind === "polymorphicParent" &&
+            guard.payloadParent === undefined)
       )
   };
 };
@@ -920,22 +793,80 @@ const resolveTargetGuard = (
 ): void => {
   const { EntityClass } = props.compiled;
   const { id } = props;
-  const consumerGuard = {
+  const consumerGuardWith = (condition: ConditionFragment): ConsumerGuard => ({
     entity: EntityClass.name,
     id,
     guard: guard.guard,
-    condition: guard.condition
-  };
-  const missing = (): void => {
+    condition
+  });
+  const missing = (reason?: string): void => {
+    const references =
+      guard.kind === "polymorphicParent"
+        ? guard.targets.map(target => target.name).join(" or ")
+        : guard.target.name;
     resolved.missing.push(
       new WriteConditionFailedError(
-        `Write condition failed on ${EntityClass.name} with ID '${id}': ${describeGuard(guard.guard)} references no ${guard.target.name}`,
+        `Write condition failed on ${EntityClass.name} with ID '${id}': ${describeGuard(guard.guard)} ${reason ?? `references no ${references}`}`,
         { entity: EntityClass.name, id, guards: [guard.guard] }
       )
     );
   };
 
   switch (guard.kind) {
+    case "polymorphicParent": {
+      const selfRow = existingEntityRow(EntityClass, id);
+      const stored = props.stored;
+      const storedId =
+        stored === undefined
+          ? undefined
+          : readAttribute(stored, guard.foreignKey);
+      const storedType =
+        stored === undefined
+          ? undefined
+          : readAttribute(stored, guard.typeField);
+      const { payloadParent } = guard;
+      const targetsPayload =
+        payloadParent !== undefined &&
+        (payloadParent.id !== storedId || payloadParent.type !== storedType);
+
+      if (!targetsPayload && stored === undefined) {
+        throw new Error(
+          `The write condition guard on ${describeGuard(guard.guard)} of ${EntityClass.name} targets its stored parent, but no stored row was given`
+        );
+      }
+
+      const parentId = targetsPayload ? payloadParent.id : storedId;
+      const parentType = targetsPayload ? payloadParent.type : storedType;
+      if (!isString(parentId) || !isString(parentType)) {
+        missing();
+        return;
+      }
+
+      // A payload type always has a branch, which compiling checked, so only
+      // a stored parent can be of a type the condition leaves out
+      const branch = guard.branches.get(parentType);
+      if (branch === undefined) {
+        missing(
+          `references ${parentType} with ID '${parentId}', which the condition has no branch for`
+        );
+        return;
+      }
+
+      // The stored pair the guard resolved through is pinned on the entity's
+      // own row by the operation itself (pinPolymorphicForeignKeys), so a
+      // concurrent move is reported as that pin, not as this guard
+      resolved.guards.push({
+        row: existingEntityRow(branch.target, parentId),
+        guard: {
+          ...consumerGuardWith(branch.condition),
+          ...(!targetsPayload && {
+            pinnedBy: { TableName: selfRow.TableName, Key: selfRow.Key }
+          })
+        }
+      });
+      return;
+    }
+
     case "parent": {
       const selfRow = existingEntityRow(EntityClass, id);
       const storedForeignKey =
@@ -977,7 +908,7 @@ const resolveTargetGuard = (
       resolved.guards.push({
         row: existingEntityRow(guard.target, targetId),
         guard: {
-          ...consumerGuard,
+          ...consumerGuardWith(guard.condition),
           ...(!targetsPayload && {
             pinnedBy: { TableName: selfRow.TableName, Key: selfRow.Key }
           })
@@ -988,6 +919,17 @@ const resolveTargetGuard = (
 
     case "hasOne":
     case "hasMany": {
+      // A polymorphic child names its parent by the foreign key and its type
+      // field together, so a parent of another type with the same id is not
+      // this one
+      const childAttributes = Metadata.getEntityAttributes(guard.target.name);
+      const childForeignKey = childAttributes[guard.foreignKey];
+      const typeField = isPolymorphicForeignKeyAttributeMetadata(
+        childForeignKey
+      )
+        ? childForeignKey.typeField
+        : undefined;
+
       const childId =
         guard.kind === "hasMany"
           ? guard.id
@@ -995,7 +937,9 @@ const resolveTargetGuard = (
               ?.filter(
                 entity =>
                   readAttribute(entity, "type") === guard.target.name &&
-                  readAttribute(entity, guard.foreignKey) === id
+                  readAttribute(entity, guard.foreignKey) === id &&
+                  (typeField === undefined ||
+                    readAttribute(entity, typeField) === EntityClass.name)
               )
               .map(entity => readAttribute(entity, "id"))
               .find(isString);
@@ -1015,15 +959,28 @@ const resolveTargetGuard = (
             ...entityRowKey(guard.target, childId),
             missingRowMessage: notAssociated
           };
-      const { alias } = Metadata.getEntityAttributes(guard.target.name)[
-        guard.foreignKey
-      ];
-
       resolved.pins.push({
         row: childRow,
-        pin: { attribute: alias, value: id, failureMessage: notAssociated }
+        pin: {
+          attribute: childForeignKey.alias,
+          value: id,
+          failureMessage: notAssociated
+        }
       });
-      resolved.guards.push({ row: childRow, guard: consumerGuard });
+      if (typeField !== undefined) {
+        resolved.pins.push({
+          row: childRow,
+          pin: {
+            attribute: childAttributes[typeField].alias,
+            value: EntityClass.name,
+            failureMessage: notAssociated
+          }
+        });
+      }
+      resolved.guards.push({
+        row: childRow,
+        guard: consumerGuardWith(guard.condition)
+      });
       return;
     }
 
@@ -1052,7 +1009,7 @@ const resolveTargetGuard = (
       resolved.guards.push({
         row: existingEntityRow(guard.target, guard.id),
         guard: {
-          ...consumerGuard,
+          ...consumerGuardWith(guard.condition),
           pinnedBy: { TableName: linkRow.TableName, Key: linkRow.Key }
         }
       });
@@ -1093,11 +1050,14 @@ const mergeResolved = (
  * targets the parent the payload sets when it changes the foreign key, and
  * otherwise the stored parent, pinning the stored foreign key on the entity's
  * own row so a concurrent change fails the write instead of checking the
- * wrong row. A HasOne child is found among the earlier read's link copies; a
- * HasOne or HasMany child's row is pinned to reference this entity, and a
- * HasAndBelongsToMany partner's link row must exist.
+ * wrong row. A polymorphic parent is resolved the same way from the foreign
+ * key and its type field together, and checked under the branch for its type;
+ * the operation pins the stored pair itself. A HasOne child is found among the
+ * earlier read's link copies; a HasOne or HasMany child's row is pinned to
+ * reference this entity, by its type field too when the child's foreign key
+ * is polymorphic, and a HasAndBelongsToMany partner's link row must exist.
  * @param props - The compiled condition and the operation's read state
- * @throws {TransactionWriteFailedError} Before anything is sent, when the stored state holds no target for a guard: a null or absent foreign key, or no HasOne child
+ * @throws {TransactionWriteFailedError} Before anything is sent, when the stored state holds no target for a guard: a null or absent foreign key, no HasOne child, or a stored polymorphic parent whose type the condition has no branch for
  */
 export const attachWriteCondition = (
   props: AttachWriteConditionProps

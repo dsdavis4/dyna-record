@@ -99,8 +99,8 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
 // The shared join tables declare bare foreign keys, which take no guards. This
 // one declares its keys with their target types, so its links can be guarded
 @Entity
-class Product extends MockTable {
-  declare readonly type: "Product";
+class SuppliedProduct extends MockTable {
+  declare readonly type: "SuppliedProduct";
 
   @StringAttribute({ alias: "Name" })
   public readonly name: string;
@@ -125,15 +125,15 @@ class Supplier extends MockTable {
   @EnumAttribute({ alias: "Status", values: ["active", "suspended"] })
   public readonly status: "active" | "suspended";
 
-  @HasAndBelongsToMany(() => Product, {
+  @HasAndBelongsToMany(() => SuppliedProduct, {
     targetKey: "suppliers",
     through: () => ({ joinTable: ProductSupplier, foreignKey: "supplierId" })
   })
-  public readonly products: Product[];
+  public readonly products: SuppliedProduct[];
 }
 
-class ProductSupplier extends JoinTable<Product, Supplier> {
-  public readonly productId: ForeignKey<Product>;
+class ProductSupplier extends JoinTable<SuppliedProduct, Supplier> {
+  public readonly productId: ForeignKey<SuppliedProduct>;
   public readonly supplierId: ForeignKey<Supplier>;
 }
 
@@ -1159,11 +1159,11 @@ describe("JoinTable", () => {
   });
 
   describe("write conditions", () => {
-    const product: MockTableEntityTableItem<Product> = {
-      PK: "Product#p1",
-      SK: "Product",
+    const product: MockTableEntityTableItem<SuppliedProduct> = {
+      PK: "SuppliedProduct#p1",
+      SK: "SuppliedProduct",
       Id: "p1",
-      Type: "Product",
+      Type: "SuppliedProduct",
       Name: "Mug",
       Price: 12,
       CreatedAt: "2024-02-27T03:19:52.667Z",
@@ -1196,7 +1196,7 @@ describe("JoinTable", () => {
             {
               Get: {
                 TableName: "mock-table",
-                Key: { PK: "Product#p1", SK: "Product" }
+                Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" }
               }
             }
           ]
@@ -1204,28 +1204,28 @@ describe("JoinTable", () => {
       ]
     ];
 
-    // The Supplier denormalized into the Product's partition
+    // The Supplier denormalized into the SuppliedProduct's partition
     const supplierLinkPut = {
       Put: {
         TableName: "mock-table",
         ConditionExpression: "attribute_not_exists(PK)",
-        Item: { ...supplier, PK: "Product#p1", SK: "Supplier#s1" }
+        Item: { ...supplier, PK: "SuppliedProduct#p1", SK: "Supplier#s1" }
       }
     };
 
-    // The Product denormalized into the Supplier's partition
+    // The SuppliedProduct denormalized into the Supplier's partition
     const productLinkPut = {
       Put: {
         TableName: "mock-table",
         ConditionExpression: "attribute_not_exists(PK)",
-        Item: { ...product, PK: "Supplier#s1", SK: "Product#p1" }
+        Item: { ...product, PK: "Supplier#s1", SK: "SuppliedProduct#p1" }
       }
     };
 
     const productCheck = {
       ConditionCheck: {
         TableName: "mock-table",
-        Key: { PK: "Product#p1", SK: "Product" },
+        Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
         ConditionExpression: "attribute_exists(PK)"
       }
     };
@@ -1241,7 +1241,7 @@ describe("JoinTable", () => {
     const productLinkDelete = {
       Delete: {
         TableName: "mock-table",
-        Key: { PK: "Product#p1", SK: "Supplier#s1" },
+        Key: { PK: "SuppliedProduct#p1", SK: "Supplier#s1" },
         ConditionExpression: "attribute_exists(PK)"
       }
     };
@@ -1249,7 +1249,7 @@ describe("JoinTable", () => {
     const supplierLinkDelete = {
       Delete: {
         TableName: "mock-table",
-        Key: { PK: "Supplier#s1", SK: "Product#p1" },
+        Key: { PK: "Supplier#s1", SK: "SuppliedProduct#p1" },
         ConditionExpression: "attribute_exists(PK)"
       }
     };
@@ -1451,7 +1451,7 @@ describe("JoinTable", () => {
 
           expect(e.errors).toEqual([
             new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Supplier with ID 's1' is already linked to Product with ID 'p1'"
+              "ConditionalCheckFailed: Supplier with ID 's1' is already linked to SuppliedProduct with ID 'p1'"
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -1511,7 +1511,7 @@ describe("JoinTable", () => {
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
-                    Key: { PK: "Product#p1", SK: "Product" },
+                    Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
                     ConditionExpression:
                       "attribute_exists(PK) AND (attribute_exists(PK) AND ((#Name = :wc1_Name1 OR #Name = :wc1_Name2) AND (#Price < :wc1_Price3)))",
                     ExpressionAttributeNames: {
@@ -1645,13 +1645,13 @@ describe("JoinTable", () => {
     });
 
     // DynamoDB's TransactGetItems returns one Responses entry per Get, in Get
-    // order (Supplier, then Product), with `{}` for an item that does not exist
+    // order (Supplier, then SuppliedProduct), with `{}` for an item that does not exist
     describe("a missing entity in DynamoDB's real pre-read response shape (R27)", () => {
       describe.each([
         [
           "the first entity is missing",
           [{ Item: supplier }, {}],
-          "Entities not found: (Product: p1)"
+          "Entities not found: (SuppliedProduct: p1)"
         ],
         [
           "the second entity is missing",
@@ -1661,7 +1661,7 @@ describe("JoinTable", () => {
         [
           "both entities are missing",
           [{}, {}],
-          "Entities not found: (Supplier: s1), (Product: p1)"
+          "Entities not found: (Supplier: s1), (SuppliedProduct: p1)"
         ]
       ])("when %s", (_missing, responses, message) => {
         describe.each([
@@ -1816,9 +1816,9 @@ describe("JoinTable", () => {
     // share an id string. Each partition must still receive a copy of the
     // other entity, never of itself
     describe("linking two entities of different types that share an id (R15)", () => {
-      const sharedProduct: MockTableEntityTableItem<Product> = {
+      const sharedProduct: MockTableEntityTableItem<SuppliedProduct> = {
         ...product,
-        PK: "Product#shared",
+        PK: "SuppliedProduct#shared",
         Id: "shared"
       };
 
@@ -1830,13 +1830,13 @@ describe("JoinTable", () => {
 
       const sharedKeys = { productId: "shared", supplierId: "shared" };
 
-      // The Supplier denormalized into the Product's partition
+      // The Supplier denormalized into the SuppliedProduct's partition
       const sharedSupplierLinkPut = {
         Put: {
           TableName: "mock-table",
           ConditionExpression: "attribute_not_exists(PK)",
           Item: {
-            PK: "Product#shared",
+            PK: "SuppliedProduct#shared",
             SK: "Supplier#shared",
             Id: "shared",
             Type: "Supplier",
@@ -1848,16 +1848,16 @@ describe("JoinTable", () => {
         }
       };
 
-      // The Product denormalized into the Supplier's partition
+      // The SuppliedProduct denormalized into the Supplier's partition
       const sharedProductLinkPut = {
         Put: {
           TableName: "mock-table",
           ConditionExpression: "attribute_not_exists(PK)",
           Item: {
             PK: "Supplier#shared",
-            SK: "Product#shared",
+            SK: "SuppliedProduct#shared",
             Id: "shared",
-            Type: "Product",
+            Type: "SuppliedProduct",
             Name: "Mug",
             Price: 12,
             CreatedAt: "2024-02-27T03:19:52.667Z",
@@ -1869,7 +1869,7 @@ describe("JoinTable", () => {
       const sharedProductCheck = {
         ConditionCheck: {
           TableName: "mock-table",
-          Key: { PK: "Product#shared", SK: "Product" },
+          Key: { PK: "SuppliedProduct#shared", SK: "SuppliedProduct" },
           ConditionExpression: "attribute_exists(PK)"
         }
       };
@@ -1899,7 +1899,7 @@ describe("JoinTable", () => {
               {
                 Get: {
                   TableName: "mock-table",
-                  Key: { PK: "Product#shared", SK: "Product" }
+                  Key: { PK: "SuppliedProduct#shared", SK: "SuppliedProduct" }
                 }
               }
             ]
@@ -2002,9 +2002,9 @@ describe("JoinTable", () => {
 
       describe.each([
         [
-          "the Product is missing",
+          "the SuppliedProduct is missing",
           [{ Item: sharedSupplier }, {}],
-          "Entities not found: (Product: shared)"
+          "Entities not found: (SuppliedProduct: shared)"
         ],
         [
           "the Supplier is missing",
@@ -2101,7 +2101,7 @@ describe("JoinTable", () => {
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
-                    Key: { PK: "Product#p1", SK: "Product" },
+                    Key: { PK: "SuppliedProduct#p1", SK: "SuppliedProduct" },
                     ConditionExpression:
                       "attribute_exists(PK) AND (attribute_exists(PK) AND (begins_with(#Name, :wc1_Name1)))",
                     ExpressionAttributeNames: { "#Name": "Name" },
@@ -2168,10 +2168,10 @@ describe("JoinTable", () => {
 
         expect(e.errors).toEqual([
           new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Supplier with ID 's1' is not linked to Product with ID 'p1'"
+            "ConditionalCheckFailed: Supplier with ID 's1' is not linked to SuppliedProduct with ID 'p1'"
           ),
           new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Product with ID 'p1' is not linked to Supplier with ID 's1'"
+            "ConditionalCheckFailed: SuppliedProduct with ID 'p1' is not linked to Supplier with ID 's1'"
           )
         ]);
       });
@@ -2281,7 +2281,7 @@ describe("JoinTable", () => {
         });
         const otherEntity = await failureOf(async () => {
           await ProductSupplier.create(keys, {
-            // @ts-expect-error: a plain JavaScript caller's Product attribute on the Supplier
+            // @ts-expect-error: a plain JavaScript caller's SuppliedProduct attribute on the Supplier
             condition: { supplierId: { target: { price: 12 } } }
           });
         });
@@ -2601,7 +2601,7 @@ describe("JoinTable", () => {
         it("takes target on each typed foreign key, against its own entity", async () => {
           await ProductSupplier.create(keys, {
             condition: {
-              // @ts-expect-no-error: a ForeignKey<Product> guards its Product
+              // @ts-expect-no-error: a ForeignKey<SuppliedProduct> guards its SuppliedProduct
               productId: { target: { price: { $lt: 20 } } },
               // @ts-expect-no-error: a ForeignKey<Supplier> guards its Supplier
               supplierId: { target: { status: "active" } }
@@ -2897,7 +2897,7 @@ describe("JoinTable", () => {
         it("refuses an attribute the referenced entity does not declare", async () => {
           await ProductSupplier.create(keys, {
             condition: {
-              // @ts-expect-error: status is a Supplier attribute, and productId references a Product
+              // @ts-expect-error: status is a Supplier attribute, and productId references a SuppliedProduct
               productId: { target: { status: "active" } }
             }
           }).catch(() => {
@@ -2917,7 +2917,7 @@ describe("JoinTable", () => {
             { accessoryId: "a1", compatibleAccessoryId: "a2" },
             {
               condition: {
-                // @ts-expect-error: price is a Product attribute, not an Accessory one
+                // @ts-expect-error: price is a SuppliedProduct attribute, not an Accessory one
                 accessoryId: { target: { price: 12 } }
               }
             }
@@ -4549,7 +4549,7 @@ describe("JoinTable", () => {
         it("takes target on each typed foreign key, against its own entity", async () => {
           await ProductSupplier.delete(keys, {
             condition: {
-              // @ts-expect-no-error: a ForeignKey<Product> guards its Product
+              // @ts-expect-no-error: a ForeignKey<SuppliedProduct> guards its SuppliedProduct
               productId: { target: { price: { $gte: 5 } } },
               // @ts-expect-no-error: a ForeignKey<Supplier> guards its Supplier
               supplierId: { target: { status: ["active", "suspended"] } }
@@ -4719,7 +4719,7 @@ describe("JoinTable", () => {
         it("refuses an attribute the referenced entity does not declare", async () => {
           await ProductSupplier.delete(keys, {
             condition: {
-              // @ts-expect-error: price is a Product attribute, and supplierId references a Supplier
+              // @ts-expect-error: price is a SuppliedProduct attribute, and supplierId references a Supplier
               supplierId: { target: { price: 12 } }
             }
           }).catch(() => {

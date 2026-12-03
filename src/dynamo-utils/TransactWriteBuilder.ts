@@ -68,18 +68,19 @@ export interface ConsumerGuard {
 }
 
 /**
- * A library equality pin on one row: the write only commits while the row's
- * attribute still holds the value the library resolved a guard through
- * (EX: the foreign key read before an update, or a child's foreign key
- * pointing at its parent)
+ * A library pin on one row: the write only commits while the row's attribute
+ * still holds the value the library read or resolved a guard through (EX: the
+ * foreign key read before an update, or a child's foreign key pointing at its
+ * parent), or, when no value is given, while the attribute is still absent
+ * (EX: a nullable foreign key that was unset when read)
  *
  * @property {string} attribute - The table attribute name, which must be a valid expression token
- * @property {string} value - The value the attribute must hold
- * @property {string} failureMessage - Reported when the row exists but the attribute no longer holds the value: a concurrent-change or not-related message
+ * @property {string} [value] - The value the attribute must hold. Omitted, the attribute must be absent
+ * @property {string} failureMessage - Reported when the row exists but the attribute no longer holds the value (or is no longer absent): a concurrent-change or not-related message
  */
 export interface LibraryPin {
   attribute: string;
-  value: string;
+  value?: string;
   failureMessage: string;
 }
 
@@ -353,20 +354,49 @@ class TransactionBuilder {
   }
 
   /**
-   * Merges a library equality pin onto its row, the same way as
+   * Merges a library pin onto its row, the same way as
    * {@link addGuard}. The pin is compiled here, so the expression and the
    * check run against a returned row on cancellation can never disagree.
+   *
+   * A pin the row already carries, on the same attribute with the same value
+   * or the same absence, is not added again: it checks nothing new, and the
+   * first pin's failure message reports the same failure. A pin on the same
+   * attribute with a different value is added, so the write fails, as no row
+   * could hold both.
    * @param row - The row the pin checks
    * @param pin - The pin
    * @throws When a placeholder would be rebound
    */
   public addPin(row: TransactConditionRow, pin: LibraryPin): void {
-    const valuePlaceholder = `:${this.nextPlaceholderPrefix()}${pin.attribute}`;
-    const index = this.mergeOntoRow(row, {
-      ConditionExpression: `#${pin.attribute} = ${valuePlaceholder}`,
-      ExpressionAttributeNames: { [`#${pin.attribute}`]: pin.attribute },
-      ExpressionAttributeValues: { [valuePlaceholder]: pin.value }
-    });
+    const queued = this.queuedOnRow(row);
+    const alreadyPinned =
+      queued !== undefined &&
+      this.#descriptors
+        .get(queued.index)
+        ?.pins.some(
+          existing =>
+            existing.attribute === pin.attribute && existing.value === pin.value
+        ) === true;
+    if (alreadyPinned) return;
+
+    const name = `#${pin.attribute}`;
+    let fragment: ConditionFragment;
+
+    if (pin.value === undefined) {
+      fragment = {
+        ConditionExpression: `attribute_not_exists(${name})`,
+        ExpressionAttributeNames: { [name]: pin.attribute }
+      };
+    } else {
+      const valuePlaceholder = `:${this.nextPlaceholderPrefix()}${pin.attribute}`;
+      fragment = {
+        ConditionExpression: `${name} = ${valuePlaceholder}`,
+        ExpressionAttributeNames: { [name]: pin.attribute },
+        ExpressionAttributeValues: { [valuePlaceholder]: pin.value }
+      };
+    }
+
+    const index = this.mergeOntoRow(row, fragment);
 
     this.descriptorAt(index).pins.push(pin);
   }

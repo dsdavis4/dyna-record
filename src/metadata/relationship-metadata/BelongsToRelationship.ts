@@ -1,5 +1,6 @@
 import type { ForeignKeyProperty } from "../../types.js";
 import RelationshipMetadata from "./RelationshipMetadata.js";
+import type { RelationshipMetadataOptions } from "./types.js";
 
 /**
  * Represents a "Belongs To" relationship metadata within the ORM system. These are bidirectional relationships to the parent.
@@ -14,7 +15,7 @@ class BelongsToRelationship extends RelationshipMetadata {
   type = "BelongsTo" as const;
   foreignKey: ForeignKeyProperty;
 
-  constructor(item: RelationshipMetadata) {
+  constructor(item: RelationshipMetadataOptions) {
     super();
     Object.assign(this, item);
   }

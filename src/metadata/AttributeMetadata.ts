@@ -19,6 +19,9 @@ import type { ObjectSchema } from "../decorators/attributes/types.js";
  * @property {Serializers | undefined} serializers - Optional serialization strategies for converting the attribute between its database representation and its entity representation. This is particularly useful for custom data types not natively supported by DynamoDB.
  * @property {ZodType} type - Zod validator to run on the attribute
  * @property {EntityClass | undefined} foreignKeyTarget - When present, identifies the entity referenced by a foreign key attribute, enabling referential integrity enforcement.
+ * @property {EntityClass[] | undefined} foreignKeyTargets - When present, the entities a polymorphic foreign key can reference.
+ * @property {string | undefined} typeField - When present, the attribute recording which target a polymorphic foreign key references.
+ * @property {string | undefined} typeFieldFor - When present, the polymorphic foreign key this attribute is the type field of.
  *
  * @param {AttributeMetadataOptions} options - Configuration options for the attribute metadata, including the attribute's name, optional alias, nullability, and serialization strategies.
  */
@@ -30,6 +33,9 @@ class AttributeMetadata {
   public readonly serializers?: Serializers;
   public readonly type: ZodType;
   public readonly foreignKeyTarget?: EntityClass<DynaRecord>;
+  public readonly foreignKeyTargets?: ReadonlyArray<EntityClass<DynaRecord>>;
+  public readonly typeField?: string;
+  public readonly typeFieldFor?: string;
   public readonly objectSchema?: ObjectSchema;
   public readonly partialType?: ZodType;
   public readonly enumValues?: readonly [string, ...string[]];
@@ -41,6 +47,9 @@ class AttributeMetadata {
     this.nullable = options.nullable ?? false;
     this.serializers = options.serializers;
     this.foreignKeyTarget = options.foreignKeyTarget;
+    this.foreignKeyTargets = options.foreignKeyTargets;
+    this.typeField = options.typeField;
+    this.typeFieldFor = options.typeFieldFor;
     this.objectSchema = options.objectSchema;
     this.enumValues = options.enumValues;
     if (options.nullable === true) {

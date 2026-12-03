@@ -1,4 +1,5 @@
 import { type RelationshipMetadata } from "../metadata/index.js";
+import { relationshipTargets } from "../metadata/utils.js";
 import { type OrFilter } from "./types.js";
 
 /**
@@ -13,7 +14,9 @@ export function includedRelationshipsFilter(
 ): OrFilter {
   const includedTypes = [
     parentClassName,
-    ...includedRelationships.map(rel => rel.target.name)
+    ...includedRelationships.flatMap(rel =>
+      relationshipTargets(rel).map(target => target.name)
+    )
   ];
 
   const filters: OrFilter["$or"] = [{ type: includedTypes }];

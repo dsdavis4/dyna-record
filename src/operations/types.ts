@@ -1,6 +1,7 @@
 import type DynaRecord from "../DynaRecord.js";
 import { type DefaultFields } from "../metadata/index.js";
 import type {
+  TypeFieldValue,
   ForeignKey,
   NullableForeignKey,
   Optional,
@@ -64,7 +65,13 @@ export type ForeignKeyToValue<T> = {
             ? U
             : T[K] extends Optional<{ readonly __searchFilterable: infer U }>
               ? Optional<U>
-              : T[K];
+              : T[K] extends Optional<{
+                    readonly __brand: { kind: "TypeField" };
+                  }>
+                ? undefined extends T[K]
+                  ? Optional<TypeFieldValue<T[K]>>
+                  : TypeFieldValue<T[K]>
+                : T[K];
 };
 
 /**
@@ -117,6 +124,92 @@ export type EntityDefinedAttributes<T extends DynaRecord> = Omit<
   | PartitionKeyAttribute<T>
   | SortKeyAttribute<T>
 >;
+
+/**
+ * The type field properties of `T`: those declared as {@link TypeField}.
+ */
+type TypeFieldKeys<T> = {
+  [K in keyof T]-?: NonNullable<T[K]> extends {
+    readonly __brand: { kind: "TypeField" };
+  }
+    ? K
+    : never;
+}[keyof T];
+
+/**
+ * The polymorphic foreign key that the type field `D` of `T` belongs to.
+ */
+type TypeFieldForeignKey<T, D extends keyof T> =
+  NonNullable<T[D]> extends {
+    readonly __brand: { kind: "TypeField"; foreignKey: infer FK };
+  }
+    ? FK & keyof T
+    : never;
+
+/**
+ * Every polymorphic foreign key of `T` and its type field.
+ */
+type PolymorphicPairKeys<T> = {
+  [D in TypeFieldKeys<T>]: D | TypeFieldForeignKey<T, D>;
+}[TypeFieldKeys<T>];
+
+/**
+ * Converts a union to the intersection of its members.
+ */
+type UnionToIntersection<U> = (
+  U extends unknown ? (arg: U) => void : never
+) extends (arg: infer I) => void
+  ? I
+  : never;
+
+/**
+ * How a create takes one polymorphic foreign key and its type field: both, or
+ * — when the foreign key is nullable — neither.
+ */
+type CreatePair<Base, P extends keyof Base> = undefined extends Base[P]
+  ? { [K in P]-?: NonNullable<Base[K]> } | { [K in P]?: undefined }
+  : { [K in P]-?: Base[K] };
+
+/**
+ * How an update takes one polymorphic foreign key and its type field: both
+ * set, both `null` when the foreign key is nullable, or neither.
+ */
+type UpdatePair<Base, P extends keyof Base> =
+  | { [K in P]-?: NonNullable<Base[K]> }
+  | (null extends Base[P] ? { [K in P]-?: null } : never)
+  | { [K in P]?: undefined };
+
+/**
+ * Rewrites an input type so that each polymorphic foreign key and its type
+ * field are passed together, never one without the other: a polymorphic
+ * parent is identified by the pair. Inputs for an entity with no polymorphic
+ * foreign key are returned unchanged.
+ *
+ * Each pair is boxed before the pairs are intersected, so the alternatives of
+ * two different pairs combine instead of collapsing into one another.
+ *
+ * @typeParam T - The entity being written.
+ * @typeParam Base - The input type before pairing.
+ * @typeParam Mode - Whether the input is a create's or an update's.
+ */
+export type WithPolymorphicPairs<
+  T extends DynaRecord,
+  Base,
+  Mode extends "create" | "update"
+> = [TypeFieldKeys<T>] extends [never]
+  ? Base
+  : Omit<Base, PolymorphicPairKeys<T>> &
+      (UnionToIntersection<
+        {
+          [D in TypeFieldKeys<T>]: {
+            pair: Mode extends "create"
+              ? CreatePair<Base, (D | TypeFieldForeignKey<T, D>) & keyof Base>
+              : UpdatePair<Base, (D | TypeFieldForeignKey<T, D>) & keyof Base>;
+          };
+        }[TypeFieldKeys<T>]
+      > extends { pair: infer Pairs }
+        ? Pairs
+        : never);
 
 /**
  * Types that terminate dot-path recursion. These are considered leaf types

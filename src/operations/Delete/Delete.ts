@@ -4,10 +4,12 @@ import {
   TransactionWriteFailedError
 } from "../../dynamo-utils/index.js";
 import { NotFoundError, NullConstraintViolationError } from "../../errors.js";
-import Metadata, { type BelongsToRelationship } from "../../metadata/index.js";
+import Metadata from "../../metadata/index.js";
 import {
   isRelationshipMetadataWithForeignKey,
   isBelongsToRelationship,
+  isOwnedByRelationship,
+  isPolymorphicRelationship,
   isHasAndBelongsToManyRelationship
 } from "../../metadata/utils.js";
 import type {
@@ -24,7 +26,8 @@ import {
   attachWriteCondition,
   buildBelongsToLinkKey,
   buildEntityRelationshipMetaObj,
-  compileWriteCondition
+  compileWriteCondition,
+  pinPolymorphicForeignKeys
 } from "../utils/index.js";
 import type { DeleteOperationOptions, DeleteOptions } from "./types.js";
 
@@ -62,7 +65,6 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
   readonly #partitionKeyField: string;
   readonly #sortKeyField: string;
   readonly #relationsLookup: RelationshipLookup;
-  readonly #belongsToRelationships: BelongsToRelationship[];
   readonly #validationErrors: Error[] = [];
 
   /**
@@ -88,7 +90,6 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       Object.values(this.entityMetadata.relationships)
     );
     this.#relationsLookup = relationsObj.relationsLookup;
-    this.#belongsToRelationships = relationsObj.belongsToRelationships;
   }
 
   /**
@@ -96,7 +97,8 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    *   - Deletes the given entity
    *   - Deletes each item in the entity's partition
    *   - For each item in the entity's partition which is a denormalized record it:
-   *     - Will nullify the associated relationship's ForeignKey attribute if the attribute is nullable
+   *     - Will nullify the associated relationship's ForeignKey attribute if the attribute is nullable, clearing a polymorphic foreign key's type field with it
+   *   - For a polymorphic foreign key, deletes the link in the partition of the parent its stored type field names, and pins the stored pair so a concurrent move fails the delete
    *   - When a write condition is given, deletes only if every part of it holds and the entity's own row still exists, in the same transaction
    * @param id
    * @param options - Optional operation options: a write condition
@@ -132,6 +134,13 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
     });
 
     this.buildDeleteOwnedByRelationships(preFetchRes.self);
+
+    // The links deleted above were chosen from the stored polymorphic pairs
+    pinPolymorphicForeignKeys(
+      this.EntityClass,
+      preFetchRes.self,
+      this.#transactionBuilder
+    );
 
     await Promise.all(
       preFetchRes.linkedEntitiesWithFkRef.map(async entity => {
@@ -319,7 +328,12 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
   private async buildNullifyForeignKeyTransaction(item: Entity): Promise<void> {
     const relMeta = this.#relationsLookup[item.type];
 
-    if (isRelationshipMetadataWithForeignKey(relMeta)) {
+    // The relationship to a linked child is this entity's HasOne or HasMany,
+    // whose target is the child itself, so it always has a single target
+    if (
+      isRelationshipMetadataWithForeignKey(relMeta) &&
+      !isPolymorphicRelationship(relMeta)
+    ) {
       const entityAttrs = Metadata.getEntityAttributes(relMeta.target.name);
 
       const attrMeta = Object.values(entityAttrs).find(
@@ -338,7 +352,14 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           this.#transactionBuilder
         );
 
-        await op.run(item.id, { [relMeta.foreignKey]: null });
+        // A polymorphic foreign key is cleared with its type field: the pair
+        // identifies the parent, so neither is ever left without the other
+        await op.run(item.id, {
+          [relMeta.foreignKey]: null,
+          ...(attrMeta?.typeField !== undefined && {
+            [attrMeta.typeField]: null
+          })
+        });
       }
     }
   }
@@ -352,25 +373,30 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
     entityId: string,
     item: Entity
   ): void {
-    this.#belongsToRelationships.forEach(relMeta => {
-      if (isKeyOfObject(item, relMeta.foreignKey)) {
-        const foreignKeyValue = item[relMeta.foreignKey] as string | undefined;
-        if (foreignKeyValue === undefined) return;
+    this.entityMetadata
+      .resolveBelongsToOrOwnedByRelationships(item)
+      .filter(relMeta => isBelongsToRelationship(relMeta))
+      .forEach(relMeta => {
+        if (isKeyOfObject(item, relMeta.foreignKey)) {
+          const foreignKeyValue = item[relMeta.foreignKey] as
+            | string
+            | undefined;
+          if (foreignKeyValue === undefined) return;
 
-        const belongsToLinksKeys = buildBelongsToLinkKey(
-          this.EntityClass,
-          entityId,
-          relMeta,
-          foreignKeyValue
-        );
+          const belongsToLinksKeys = buildBelongsToLinkKey(
+            this.EntityClass,
+            entityId,
+            relMeta,
+            foreignKeyValue
+          );
 
-        this.buildDeleteItemTransaction(belongsToLinksKeys, {
-          errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
-            belongsToLinksKeys
-          )}`
-        });
-      }
-    });
+          this.buildDeleteItemTransaction(belongsToLinksKeys, {
+            errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
+              belongsToLinksKeys
+            )}`
+          });
+        }
+      });
   }
 
   /**
@@ -399,24 +425,27 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param self - The entity being deleted
    */
   private buildDeleteOwnedByRelationships(self: Entity): void {
-    this.entityMetadata.ownedByRelationships.forEach(ownedByRelMeta => {
-      if (isKeyOfObject(self, ownedByRelMeta.foreignKey)) {
-        const fkValue = self[ownedByRelMeta.foreignKey];
+    this.entityMetadata
+      .resolveBelongsToOrOwnedByRelationships(self)
+      .filter(relMeta => isOwnedByRelationship(relMeta))
+      .forEach(ownedByRelMeta => {
+        if (isKeyOfObject(self, ownedByRelMeta.foreignKey)) {
+          const fkValue = self[ownedByRelMeta.foreignKey];
 
-        const keys = buildBelongsToLinkKey(
-          this.EntityClass,
-          self.id,
-          ownedByRelMeta,
-          fkValue
-        );
+          const keys = buildBelongsToLinkKey(
+            this.EntityClass,
+            self.id,
+            ownedByRelMeta,
+            fkValue
+          );
 
-        this.buildDeleteItemTransaction(keys, {
-          errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
-            keys
-          )}`
-        });
-      }
-    });
+          this.buildDeleteItemTransaction(keys, {
+            errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
+              keys
+            )}`
+          });
+        }
+      });
   }
 
   /**

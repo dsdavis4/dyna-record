@@ -22,9 +22,14 @@ import {
   DiscriminatedUnionEntity,
   ArrayOfUnionsEntity,
   Vendor,
+  Rebate,
   Discovery,
   Vehicle,
-  Car
+  Car,
+  Photo,
+  Poster,
+  Product,
+  Showroom
 } from "./mockModels.js";
 import {
   DynamoDBDocumentClient,
@@ -1399,7 +1404,7 @@ describe("FindById", () => {
     });
 
     it("will resolve multiple includes where one child shares parent ID via @IdAttribute", async () => {
-      expect.assertions(6);
+      expect.assertions(7);
 
       const vendorId = "58217330-f0c1-70d3-3395-0d8bd15ff95e";
 
@@ -1424,26 +1429,25 @@ describe("FindById", () => {
         UpdatedAt: "2023-09-16T04:26:31.148Z"
       };
 
-      const orders: Array<MockTableEntityTableItem<Order>> = [
+      const rebates: Array<MockTableEntityTableItem<Rebate>> = [
         {
           PK: `Vendor#${vendorId}`,
-          SK: "Order#order-1",
-          Id: "order-1",
-          Type: "Order",
-          CustomerId: vendorId,
-          PaymentMethodId: "pm-1",
-          OrderDate: "2023-10-01T00:00:00.000Z",
+          SK: "Rebate#rebate-1",
+          Id: "rebate-1",
+          Type: "Rebate",
+          VendorId: vendorId,
+          Amount: 25,
           CreatedAt: "2023-10-01T00:00:00.000Z",
           UpdatedAt: "2023-10-01T00:00:00.000Z"
         }
       ];
 
       mockQuery.mockResolvedValueOnce({
-        Items: [vendor, discovery, ...orders]
+        Items: [vendor, discovery, ...rebates]
       });
 
       const result = await Vendor.findById(vendorId, {
-        include: [{ association: "discovery" }, { association: "orders" }]
+        include: [{ association: "discovery" }, { association: "rebates" }]
       });
 
       expect(result).toBeInstanceOf(Vendor);
@@ -1451,7 +1455,8 @@ describe("FindById", () => {
       expect(result?.discovery).toBeDefined();
       expect(result?.discovery).toBeInstanceOf(Discovery);
       expect(result?.discovery?.details).toEqual("Discovery details");
-      expect(result?.orders).toHaveLength(1);
+      expect(result?.rebates).toHaveLength(1);
+      expect(result?.rebates[0]).toBeInstanceOf(Rebate);
     });
 
     it("will serialize object attributes on included related entities", async () => {
@@ -1533,7 +1538,295 @@ describe("FindById", () => {
     });
   });
 
+  describe("polymorphic foreign keys", () => {
+    const at = "2024-01-01T00:00:00.000Z";
+    const photoItem = (
+      keys: { PK: string; SK: string },
+      ownerId: string,
+      ownerType: string
+    ) => ({
+      ...keys,
+      id: "1",
+      type: "Photo",
+      OwnerId: ownerId,
+      OwnerType: ownerType,
+      Url: "a.png",
+      createdAt: at,
+      updatedAt: at
+    });
+    const photoEntity = (
+      keys: { pk: string; sk: string },
+      ownerId: string,
+      ownerType: string
+    ) => ({
+      ...keys,
+      id: "1",
+      type: "Photo",
+      ownerId,
+      ownerType,
+      url: "a.png",
+      createdAt: new Date(at),
+      updatedAt: new Date(at)
+    });
+    const includeQuery = (pk: string, types: string[]) => [
+      {
+        TableName: "gallery-table",
+        KeyConditionExpression: `#PK = :PK${types.length + 1}`,
+        FilterExpression: `(#type IN (${types.map((_, i) => `:type${i + 1}`).join(",")}))`,
+        ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+        ExpressionAttributeValues: {
+          [`:PK${types.length + 1}`]: pk,
+          ...Object.fromEntries(types.map((t, i) => [`:type${i + 1}`, t]))
+        },
+        ConsistentRead: false
+      }
+    ];
+
+    it("returns the foreign key and its type field", async () => {
+      expect.assertions(3);
+
+      mockGet.mockResolvedValueOnce({
+        Item: photoItem({ PK: "Photo#1", SK: "Photo" }, "s1", "Showroom")
+      });
+
+      const photo = await Photo.findById("1");
+
+      expect(photo).toBeInstanceOf(Photo);
+      expect(photo).toEqual(
+        photoEntity({ pk: "Photo#1", sk: "Photo" }, "s1", "Showroom")
+      );
+      expect(mockedGetCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            Key: { PK: "Photo#1", SK: "Photo" },
+            ConsistentRead: false
+          }
+        ]
+      ]);
+    });
+
+    it.each([
+      ["Showroom", "s1", { Name: "N" }, { name: "N" }, () => Showroom],
+      ["Product", "p1", { Title: "T" }, { title: "T" }, () => Product]
+    ] as const)(
+      "includes the parent its type names (%s) as that parent's class",
+      async (type, id, stored, attributes, ParentClass) => {
+        expect.assertions(3);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [
+            photoItem({ PK: "Photo#1", SK: "Photo" }, id, type),
+            {
+              PK: "Photo#1",
+              SK: type,
+              id,
+              type,
+              ...stored,
+              createdAt: at,
+              updatedAt: at
+            }
+          ]
+        });
+
+        const photo = await Photo.findById("1", {
+          include: [{ association: "owner" }]
+        });
+
+        expect(photo?.owner).toBeInstanceOf(ParentClass());
+        expect(photo).toEqual({
+          ...photoEntity({ pk: "Photo#1", sk: "Photo" }, id, type),
+          owner: {
+            pk: "Photo#1",
+            sk: type,
+            id,
+            type,
+            ...attributes,
+            createdAt: new Date(at),
+            updatedAt: new Date(at)
+          }
+        });
+        // Either target's copy may be in the partition, so both are asked for
+        expect(mockedQueryCommand.mock.calls).toEqual([
+          includeQuery("Photo#1", ["Photo", "Product", "Showroom"])
+        ]);
+      }
+    );
+
+    it("includes a HasOne parent's polymorphic child as for any child", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          photoItem({ PK: "Showroom#s1", SK: "Photo" }, "s1", "Showroom")
+        ]
+      });
+
+      const showroom = await Showroom.findById("s1", {
+        include: [{ association: "coverPhoto" }]
+      });
+
+      expect(showroom).toEqual({
+        pk: "Showroom#s1",
+        sk: "Showroom",
+        id: "s1",
+        type: "Showroom",
+        name: "N",
+        createdAt: new Date(at),
+        updatedAt: new Date(at),
+        coverPhoto: photoEntity(
+          { pk: "Showroom#s1", sk: "Photo" },
+          "s1",
+          "Showroom"
+        )
+      });
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        includeQuery("Showroom#s1", ["Showroom", "Photo"])
+      ]);
+    });
+
+    it("includes a HasMany parent's and a uniDirectional parent's polymorphic children as for any children", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Product#p1",
+            SK: "Product",
+            id: "p1",
+            type: "Product",
+            Title: "T",
+            createdAt: at,
+            updatedAt: at
+          },
+          photoItem({ PK: "Product#p1", SK: "Photo#1" }, "p1", "Product"),
+          {
+            PK: "Product#p1",
+            SK: "Swatch#9",
+            id: "9",
+            type: "Swatch",
+            SampleOfId: "p1",
+            SampleOfType: "Product",
+            Color: "c",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      const product = await Product.findById("p1", {
+        include: [{ association: "photos" }, { association: "swatches" }]
+      });
+
+      expect(product).toEqual({
+        pk: "Product#p1",
+        sk: "Product",
+        id: "p1",
+        type: "Product",
+        title: "T",
+        createdAt: new Date(at),
+        updatedAt: new Date(at),
+        photos: [
+          photoEntity({ pk: "Product#p1", sk: "Photo#1" }, "p1", "Product")
+        ],
+        swatches: [
+          {
+            pk: "Product#p1",
+            sk: "Swatch#9",
+            id: "9",
+            type: "Swatch",
+            sampleOfId: "p1",
+            sampleOfType: "Product",
+            color: "c",
+            createdAt: new Date(at),
+            updatedAt: new Date(at)
+          }
+        ]
+      });
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        includeQuery("Product#p1", ["Product", "Photo", "Swatch"])
+      ]);
+    });
+  });
+
   describe("types", () => {
+    describe("polymorphic foreign keys", () => {
+      it("types the type field as the targets' type names", async () => {
+        mockGet.mockResolvedValueOnce({});
+        const photo = await Photo.findById("1");
+
+        if (photo !== undefined) {
+          // @ts-expect-no-error: the type field reads as the target type names
+          const name: "Product" | "Showroom" = photo.ownerType;
+          // @ts-expect-error: the type field is never a non-target name
+          const other: "Order" = photo.ownerType;
+          Logger.log(name, other);
+        }
+      });
+
+      it("types an included polymorphic parent as the union of its targets, narrowed on its type", async () => {
+        mockQuery.mockResolvedValueOnce({ Items: [] });
+        const photo = await Photo.findById("1", {
+          include: [{ association: "owner" }]
+        });
+
+        if (photo !== undefined) {
+          const { owner } = photo;
+
+          if (photo.owner.type === "Showroom") {
+            // @ts-expect-no-error: narrowed to Showroom
+            Logger.log(photo.owner.name);
+            // @ts-expect-error: title is a Product attribute
+            Logger.log(photo.owner.title);
+          } else {
+            // @ts-expect-no-error: narrowed to Product
+            Logger.log(photo.owner.title);
+          }
+
+          // @ts-expect-error: relationships of the included parent are not included
+          Logger.log(owner.photos);
+          // @ts-expect-error: nor are a Showroom's
+          Logger.log(owner.coverPhoto);
+        }
+      });
+
+      it("types a nullable polymorphic parent as optional", async () => {
+        mockQuery.mockResolvedValueOnce({ Items: [] });
+        const poster = await Poster.findById("1", {
+          include: [{ association: "placement" }]
+        });
+
+        if (poster !== undefined) {
+          // @ts-expect-error: the parent may be absent
+          Logger.log(poster.placement.type);
+          // @ts-expect-no-error: the parent narrows once checked
+          Logger.log(poster.placement?.type);
+          // @ts-expect-no-error: the type field may be absent too
+          const name: "Product" | "Showroom" | undefined = poster.placementType;
+          Logger.log(name);
+        }
+      });
+
+      it("does not include the parent unless asked", async () => {
+        mockGet.mockResolvedValueOnce({});
+        const photo = await Photo.findById("1");
+
+        if (photo !== undefined) {
+          // @ts-expect-error: 'owner' was not included
+          Logger.log(photo.owner);
+        }
+      });
+    });
+
     describe("findById without includes", () => {
       beforeEach(() => {
         mockGet.mockResolvedValueOnce({});

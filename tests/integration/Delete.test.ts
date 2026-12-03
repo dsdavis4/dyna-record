@@ -19,7 +19,6 @@ import {
   Founder,
   Order,
   Customer,
-  PaymentMethod,
   MyClassWithAllAttributeTypes,
   Profile,
   Shipment,
@@ -31,7 +30,13 @@ import {
   Accessory,
   DiscriminatedUnionEntity,
   mockEmbeddingProvider,
-  mockEmbeddingProviderCalls
+  mockEmbeddingProviderCalls,
+  Photo,
+  Product,
+  Showroom,
+  Swatch,
+  Decal,
+  Poster
 } from "./mockModels.js";
 import {
   BelongsTo,
@@ -1756,6 +1761,981 @@ describe("Delete", () => {
     });
   });
 
+  describe("polymorphic foreign keys", () => {
+    const at = "2024-01-01T00:00:00.000Z";
+    const photoItem = (
+      ownerId: string,
+      ownerType: string,
+      keys = { PK: "Photo#1", SK: "Photo" }
+    ) => ({
+      ...keys,
+      id: "1",
+      type: "Photo",
+      OwnerId: ownerId,
+      OwnerType: ownerType,
+      Url: "a.png",
+      createdAt: at,
+      updatedAt: at
+    });
+    const posterItem = (keys: { PK: string; SK: string }) => ({
+      ...keys,
+      id: "9",
+      type: "Poster",
+      PlacementId: "s1",
+      PlacementType: "Showroom",
+      Caption: "c",
+      createdAt: at,
+      updatedAt: at
+    });
+
+    beforeEach(() => {
+      vi.setSystemTime(new Date("2023-10-16T03:31:35.918Z"));
+    });
+
+    afterEach(() => {
+      mockSend.mockReset();
+    });
+
+    it("deletes a child's HasOne link in the parent its type names, with the stored pair pinned", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          photoItem("s1", "Showroom"),
+          {
+            PK: "Photo#1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      await Photo.delete("1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Photo#1" },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "(#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType"
+                  },
+                  ExpressionAttributeValues: {
+                    ":wc1_OwnerId": "s1",
+                    ":wc2_OwnerType": "Showroom"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Photo" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Showroom" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("deletes a child's HasMany link in the parent its type names", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          photoItem("p1", "Product"),
+          {
+            PK: "Photo#1",
+            SK: "Product",
+            id: "p1",
+            type: "Product",
+            Title: "T",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      await Photo.delete("1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Photo#1" },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Photo" },
+                  ConditionExpression:
+                    "(#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                  ExpressionAttributeNames: {
+                    "#OwnerId": "OwnerId",
+                    "#OwnerType": "OwnerType"
+                  },
+                  ExpressionAttributeValues: {
+                    ":wc1_OwnerId": "p1",
+                    ":wc2_OwnerType": "Product"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Photo#1" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Photo#1", SK: "Product" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("deletes a foreign-key-only child's link in its uniDirectional parent", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Swatch#1",
+            SK: "Swatch",
+            id: "1",
+            type: "Swatch",
+            SampleOfId: "p1",
+            SampleOfType: "Product",
+            Color: "c",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      await Swatch.delete("1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Swatch#1" },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Swatch#1", SK: "Swatch" },
+                  ConditionExpression:
+                    "(#SampleOfId = :wc1_SampleOfId) AND (#SampleOfType = :wc2_SampleOfType)",
+                  ExpressionAttributeNames: {
+                    "#SampleOfId": "SampleOfId",
+                    "#SampleOfType": "SampleOfType"
+                  },
+                  ExpressionAttributeValues: {
+                    ":wc1_SampleOfId": "p1",
+                    ":wc2_SampleOfType": "Product"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Product#p1", SK: "Swatch#1" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("deletes only the child when no relationship covers its parent's type", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Decal#1",
+            SK: "Decal",
+            id: "1",
+            type: "Decal",
+            AppliedToId: "s1",
+            AppliedToType: "Showroom",
+            Pattern: "p",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      await Decal.delete("1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Decal#1" },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Decal#1", SK: "Decal" },
+                  ConditionExpression:
+                    "(#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType)",
+                  ExpressionAttributeNames: {
+                    "#AppliedToId": "AppliedToId",
+                    "#AppliedToType": "AppliedToType"
+                  },
+                  ExpressionAttributeValues: {
+                    ":wc1_AppliedToId": "s1",
+                    ":wc2_AppliedToType": "Showroom"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("clears a nullable polymorphic child's foreign key and type field together when its parent is deleted", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          posterItem({ PK: "Showroom#s1", SK: "Poster" })
+        ]
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [posterItem({ PK: "Poster#9", SK: "Poster" })]
+      });
+
+      await Showroom.delete("s1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Showroom#s1" },
+            ConsistentRead: true
+          }
+        ],
+        [
+          {
+            TableName: "gallery-table",
+            FilterExpression: "#type IN (:type1)",
+            KeyConditionExpression: "#PK = :PK2",
+            ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+            ExpressionAttributeValues: {
+              ":PK2": "Poster#9",
+              ":type1": "Poster"
+            },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                }
+              },
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#9", SK: "Poster" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#PlacementId = :wc1_PlacementId) AND (#PlacementType = :wc2_PlacementType)",
+                  ExpressionAttributeValues: {
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_PlacementId": "s1",
+                    ":wc2_PlacementType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#updatedAt": "updatedAt",
+                    "#PlacementId": "PlacementId",
+                    "#PlacementType": "PlacementType"
+                  },
+                  UpdateExpression:
+                    "SET #updatedAt = :updatedAt REMOVE #PlacementId, #PlacementType",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#9", SK: "Showroom" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Poster" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("refuses to delete a parent whose polymorphic child's foreign key is required", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Product#p1",
+            SK: "Product",
+            id: "p1",
+            type: "Product",
+            Title: "T",
+            createdAt: at,
+            updatedAt: at
+          },
+          photoItem("p1", "Product", { PK: "Product#p1", SK: "Photo#1" })
+        ]
+      });
+
+      const e = await Product.delete("p1").catch((error: unknown) => error);
+
+      expect(e).toBeInstanceOf(TransactionWriteFailedError);
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new NullConstraintViolationError(
+          "Cannot set Photo with id: '1' attribute 'ownerId' to null"
+        )
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+    });
+
+    it("clears a nullable foreign-key-only child's foreign key and type field together when its uniDirectional parent is deleted", async () => {
+      expect.assertions(3);
+
+      const coupon = (keys: { PK: string; SK: string }) => ({
+        ...keys,
+        id: "c1",
+        type: "Coupon",
+        RedeemableAtId: "s1",
+        RedeemableAtType: "Showroom",
+        Code: "SPRING",
+        createdAt: at,
+        updatedAt: at
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          // The uniDirectional link in the parent's partition
+          coupon({ PK: "Showroom#s1", SK: "Coupon#c1" })
+        ]
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [coupon({ PK: "Coupon#c1", SK: "Coupon" })]
+      });
+
+      await Showroom.delete("s1");
+
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "QueryCommand" }],
+        [{ name: "TransactWriteCommand" }]
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "gallery-table",
+            KeyConditionExpression: "#PK = :PK1",
+            ExpressionAttributeNames: { "#PK": "PK" },
+            ExpressionAttributeValues: { ":PK1": "Showroom#s1" },
+            ConsistentRead: true
+          }
+        ],
+        [
+          {
+            TableName: "gallery-table",
+            FilterExpression: "#type IN (:type1)",
+            KeyConditionExpression: "#PK = :PK2",
+            ExpressionAttributeNames: { "#PK": "PK", "#type": "type" },
+            ExpressionAttributeValues: {
+              ":PK2": "Coupon#c1",
+              ":type1": "Coupon"
+            },
+            ConsistentRead: true
+          }
+        ]
+      ]);
+      // The Coupon keeps no copy of its parent, so its own row is the only
+      // thing in its partition to change
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" }
+                }
+              },
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Coupon#c1", SK: "Coupon" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#RedeemableAtId = :wc1_RedeemableAtId) AND (#RedeemableAtType = :wc2_RedeemableAtType)",
+                  ExpressionAttributeValues: {
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_RedeemableAtId": "s1",
+                    ":wc2_RedeemableAtType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#updatedAt": "updatedAt",
+                    "#RedeemableAtId": "RedeemableAtId",
+                    "#RedeemableAtType": "RedeemableAtType"
+                  },
+                  UpdateExpression:
+                    "SET #updatedAt = :updatedAt REMOVE #RedeemableAtId, #RedeemableAtType",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Coupon#c1" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("refuses to delete a uniDirectional parent whose foreign-key-only child's foreign key is required", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Product#p1",
+            SK: "Product",
+            id: "p1",
+            type: "Product",
+            Title: "T",
+            createdAt: at,
+            updatedAt: at
+          },
+          {
+            PK: "Product#p1",
+            SK: "Swatch#9",
+            id: "9",
+            type: "Swatch",
+            SampleOfId: "p1",
+            SampleOfType: "Product",
+            Color: "c",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+
+      const e = await Product.delete("p1").catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new NullConstraintViolationError(
+          "Cannot set Swatch with id: '9' attribute 'sampleOfId' to null"
+        )
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+    });
+
+    describe("a nullable child with no parent", () => {
+      const parentlessPoster = {
+        PK: "Poster#9",
+        SK: "Poster",
+        id: "9",
+        type: "Poster",
+        Caption: "c",
+        createdAt: at,
+        updatedAt: at
+      };
+
+      it("deletes only the child, pinning its foreign key and type field as absent", async () => {
+        expect.assertions(2);
+
+        mockQuery.mockResolvedValueOnce({ Items: [parentlessPoster] });
+
+        await Poster.delete("9");
+
+        expect(mockSend.mock.calls).toEqual([
+          [{ name: "QueryCommand" }],
+          [{ name: "TransactWriteCommand" }]
+        ]);
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Poster#9", SK: "Poster" },
+                    ConditionExpression:
+                      "(attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType))",
+                    ExpressionAttributeNames: {
+                      "#PlacementId": "PlacementId",
+                      "#PlacementType": "PlacementType"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("fails as a concurrent change when the child was given a parent before the delete", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({ Items: [parentlessPoster] });
+        mockSend.mockImplementation((command: { name: string }) => {
+          if (command.name === "TransactWriteCommand") {
+            throw new TransactionCanceledException({
+              message: "MockMessage",
+              CancellationReasons: [
+                {
+                  Code: "ConditionalCheckFailed",
+                  Item: {
+                    PK: { S: "Poster#9" },
+                    SK: { S: "Poster" },
+                    PlacementId: { S: "s1" },
+                    PlacementType: { S: "Showroom" }
+                  }
+                }
+              ],
+              $metadata: {}
+            });
+          }
+        });
+
+        const e = await Poster.delete("9").catch((error: unknown) => error);
+
+        // The placement it was given has a link this delete would orphan
+        expect((e as TransactionWriteFailedError).errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Poster with ID '9' was given a parent through its foreign key 'placementId' by a concurrent write"
+          )
+        ]);
+      });
+    });
+
+    describe("write conditions", () => {
+      const showroomCopy = {
+        PK: "Photo#1",
+        SK: "Showroom",
+        id: "s1",
+        type: "Showroom",
+        Name: "N",
+        createdAt: at,
+        updatedAt: at
+      };
+
+      it("checks only the branch for the stored parent's type", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [photoItem("s1", "Showroom"), showroomCopy]
+        });
+
+        await Photo.delete("1", {
+          condition: {
+            owner: { Showroom: { name: "N" }, Product: { title: "T" } }
+          }
+        });
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Photo" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#OwnerId = :wc3_OwnerId) AND (#OwnerType = :wc4_OwnerType)",
+                    ExpressionAttributeNames: {
+                      "#OwnerId": "OwnerId",
+                      "#OwnerType": "OwnerType"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc3_OwnerId": "s1",
+                      ":wc4_OwnerType": "Showroom"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Photo" }
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Showroom" }
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Showroom" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: { "#Name": "Name" },
+                    ExpressionAttributeValues: { ":wc1_Name1": "N" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("pins a HasMany child's type field beside its foreign key", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [
+            {
+              PK: "Product#x",
+              SK: "Product",
+              id: "x",
+              type: "Product",
+              Title: "T",
+              createdAt: at,
+              updatedAt: at
+            }
+          ]
+        });
+
+        await Product.delete("x", {
+          condition: { photos: [{ id: "1", condition: {} }] }
+        });
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Product#x", SK: "Product" },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Photo#1", SK: "Photo" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId) AND (#OwnerType = :wc3_OwnerType) AND (attribute_exists(PK))",
+                    ExpressionAttributeNames: {
+                      "#OwnerId": "OwnerId",
+                      "#OwnerType": "OwnerType"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc2_OwnerId": "x",
+                      ":wc3_OwnerType": "Product"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("fails when the named child belongs to a parent of another type with the same id", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [
+            {
+              PK: "Product#x",
+              SK: "Product",
+              id: "x",
+              type: "Product",
+              Title: "T",
+              createdAt: at,
+              updatedAt: at
+            }
+          ]
+        });
+        mockSend.mockImplementation((command: { name: string }) => {
+          if (command.name === "TransactWriteCommand") {
+            throw new TransactionCanceledException({
+              message: "MockMessage",
+              CancellationReasons: [
+                { Code: "None" },
+                {
+                  Code: "ConditionalCheckFailed",
+                  Item: {
+                    PK: { S: "Photo#1" },
+                    SK: { S: "Photo" },
+                    OwnerId: { S: "x" },
+                    OwnerType: { S: "Showroom" }
+                  }
+                }
+              ],
+              $metadata: {}
+            });
+          }
+        });
+
+        const e = await Product.delete("x", {
+          condition: { photos: [{ id: "1", condition: {} }] }
+        }).catch((error: unknown) => error);
+
+        expect((e as TransactionWriteFailedError).errors).toEqual([
+          new ConditionalCheckFailedError(
+            "ConditionalCheckFailed: Photo with ID '1' is not associated with Product with ID 'x' through 'photos'"
+          )
+        ]);
+      });
+
+      it("pins a HasOne child's type field, once, beside the pins its own clear adds", async () => {
+        expect.assertions(1);
+
+        mockQuery.mockResolvedValueOnce({
+          Items: [
+            {
+              PK: "Showroom#s1",
+              SK: "Showroom",
+              id: "s1",
+              type: "Showroom",
+              Name: "N",
+              createdAt: at,
+              updatedAt: at
+            },
+            posterItem({ PK: "Showroom#s1", SK: "Poster" })
+          ]
+        });
+        mockQuery.mockResolvedValueOnce({
+          Items: [posterItem({ PK: "Poster#9", SK: "Poster" })]
+        });
+
+        await Showroom.delete("s1", {
+          condition: { featuredPoster: { caption: "c" } }
+        });
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Showroom" },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                {
+                  Update: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Poster#9", SK: "Poster" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#PlacementId = :wc2_PlacementId) AND (#PlacementType = :wc3_PlacementType) AND (attribute_exists(PK) AND (#Caption = :wc1_Caption1))",
+                    ExpressionAttributeValues: {
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc2_PlacementId": "s1",
+                      ":wc3_PlacementType": "Showroom",
+                      ":wc1_Caption1": "c"
+                    },
+                    ExpressionAttributeNames: {
+                      "#updatedAt": "updatedAt",
+                      "#PlacementId": "PlacementId",
+                      "#PlacementType": "PlacementType",
+                      "#Caption": "Caption"
+                    },
+                    UpdateExpression:
+                      "SET #updatedAt = :updatedAt REMOVE #PlacementId, #PlacementType",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Poster#9", SK: "Showroom" }
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "gallery-table",
+                    Key: { PK: "Showroom#s1", SK: "Poster" }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+    });
+
+    it("fails as a concurrent change when the child moved between the read and the delete", async () => {
+      expect.assertions(1);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          photoItem("s1", "Showroom"),
+          {
+            PK: "Photo#1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          }
+        ]
+      });
+      mockSend.mockImplementation((command: { name: string }) => {
+        if (command.name === "TransactWriteCommand") {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Photo#1" },
+                  SK: { S: "Photo" },
+                  OwnerId: { S: "p1" },
+                  OwnerType: { S: "Product" }
+                }
+              },
+              { Code: "None" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        }
+      });
+
+      const e = await Photo.delete("1").catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Photo with ID '1' no longer references Showroom with ID 's1': its foreign key 'ownerId' was changed by a concurrent write"
+        )
+      ]);
+    });
+  });
+
   describe("types", () => {
     it("accepts a string as id", async () => {
       mockQuery.mockResolvedValueOnce({
@@ -1769,6 +2749,51 @@ describe("Delete", () => {
     });
 
     describe("write conditions", () => {
+      it("guards a polymorphic parent with one condition per target type", async () => {
+        // @ts-expect-no-error: a branch per target, each typed against its target
+        await Photo.delete("1", {
+          condition: {
+            owner: { Showroom: { name: "N" }, Product: { title: "T" } }
+          }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        await Photo.delete("1", {
+          condition: {
+            owner: {
+              // @ts-expect-error: name is a Showroom attribute, not a Product one
+              Product: { name: "N" }
+            }
+          }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        await Photo.delete("1", {
+          condition: {
+            // @ts-expect-error: a polymorphic parent takes a map by type, not one condition
+            owner: { title: "T" }
+          }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: the map inside target on a foreign-key-only parent
+        await Swatch.delete("1", {
+          condition: { sampleOfId: { target: { Showroom: {} } } }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: a parent's guard on its polymorphic child is a condition on the child
+        await Product.delete("x", {
+          condition: { photos: [{ id: "1", condition: { url: "a.png" } }] }
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
       it("accepts every attribute kind with each operator it allows", async () => {
         await MyClassWithAllAttributeTypes.delete("123", {
           // @ts-expect-no-error: each attribute takes the operators its kind supports
@@ -2259,7 +3284,7 @@ describe("Delete", () => {
       it("misclassifies a typed foreign key beside a HasOne to the same entity", async () => {
         // Known limit: the types tell a BelongsTo from a HasOne only by whether
         // a typed foreign key to the same entity exists. Here one does, so
-        // paymentMethod reads as a BelongsTo backed by backupPaymentMethodId
+        // terminal reads as a BelongsTo backed by backupTerminalId
         // and the key's target guard is refused. The condition compiler reads
         // the relationship metadata and throws a FilterError for the shapes
         // the types get wrong
@@ -2270,19 +3295,30 @@ describe("Delete", () => {
           @StringAttribute({ alias: "Name" })
           public readonly name: string;
 
-          @ForeignKeyAttribute(() => PaymentMethod, {
-            alias: "BackupPaymentMethodId"
+          @ForeignKeyAttribute(() => KioskTerminal, {
+            alias: "BackupTerminalId"
           })
-          public readonly backupPaymentMethodId: ForeignKey<PaymentMethod>;
+          public readonly backupTerminalId: ForeignKey<KioskTerminal>;
 
-          @HasOne(() => PaymentMethod, { foreignKey: "customerId" })
-          public readonly paymentMethod?: PaymentMethod;
+          @HasOne(() => KioskTerminal, { foreignKey: "kioskId" })
+          public readonly terminal?: KioskTerminal;
+        }
+
+        @Entity
+        class KioskTerminal extends MockTable {
+          declare readonly type: "KioskTerminal";
+
+          @StringAttribute({ alias: "Label" })
+          public readonly label: string;
+
+          @ForeignKeyAttribute(() => Kiosk, { alias: "KioskId" })
+          public readonly kioskId: ForeignKey<Kiosk>;
         }
 
         await Kiosk.delete("123", {
           condition: {
             // @ts-expect-error: known limit — read as backing a BelongsTo; the compiler decides at run time
-            backupPaymentMethodId: { target: { lastFour: "1234" } }
+            backupTerminalId: { target: { label: "Front" } }
           }
         }).catch(() => {
           Logger.log("Testing types");

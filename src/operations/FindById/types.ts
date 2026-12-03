@@ -52,6 +52,16 @@ type IncludedKeys<
 > = Inc[number]["association"];
 
 /**
+ * An included entity's attributes, kept separate per member when the
+ * relationship's entity is a union, as a polymorphic BelongsTo's is, so the
+ * result narrows on its `type`. A single `Omit` over the union would keep only
+ * the attributes every member shares.
+ */
+type IncludedEntity<E> = E extends DynaRecord
+  ? EntityAttributesInstance<E>
+  : never;
+
+/**
  * Given an entity type T and a set of keys, produce the output type that augments the
  * entity attributes with included associations.
  */
@@ -60,11 +70,11 @@ type EntityKeysWithIncludedAssociations<
   P extends keyof T
 > = {
   [K in P]: T[K] extends DynaRecord
-    ? EntityAttributesInstance<T[K]>
+    ? IncludedEntity<T[K]>
     : T[K] extends DynaRecord[]
-      ? Array<EntityAttributesInstance<T[K][number]>>
+      ? Array<IncludedEntity<T[K][number]>>
       : T[K] extends DynaRecord | undefined
-        ? EntityAttributesInstance<Exclude<T[K], undefined>> | undefined
+        ? IncludedEntity<Exclude<T[K], undefined>> | undefined
         : T[K];
 };
 

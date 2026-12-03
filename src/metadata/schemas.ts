@@ -23,9 +23,12 @@ const simpleAttributeShape = <K extends string>(kind: K) =>
  * Emits a discriminated union keyed on `kind`. Every attribute carries
  * `{ name, alias, nullable, kind }`; some kinds carry an additional payload:
  *
- * - `kind: "enum"` → `values: readonly [string, ...string[]]`
+ * - `kind: "enum"` → `values: readonly [string, ...string[]]`, plus
+ *   `typeFieldFor: string` when the enum is a polymorphic foreign key's type field
  * - `kind: "object"` → `schema: ObjectSchema` (the user-authored schema)
- * - `kind: "foreignKey"` → `foreignKeyTarget: string` (target entity class name)
+ * - `kind: "foreignKey"` → `foreignKeyTarget: string` (target entity class name),
+ *   or for a polymorphic foreign key `foreignKeyTargets: string[]` and
+ *   `typeField: string`
  *
  * Non-serializable internals (Zod types, serializers, partial types) are dropped.
  */
@@ -38,11 +41,13 @@ const AttributeMetadataTransform = z.discriminatedUnion("kind", [
     .object({
       ...baseAttributeShape,
       kind: z.literal("enum"),
-      enumValues: z.array(z.string()).nonempty()
+      enumValues: z.array(z.string()).nonempty(),
+      typeFieldFor: z.string().optional()
     })
-    .transform(({ enumValues, ...rest }) => ({
+    .transform(({ enumValues, typeFieldFor, ...rest }) => ({
       ...rest,
-      values: enumValues
+      values: enumValues,
+      ...(typeFieldFor !== undefined && { typeFieldFor })
     })),
   z
     .object({
@@ -58,12 +63,25 @@ const AttributeMetadataTransform = z.discriminatedUnion("kind", [
     .object({
       ...baseAttributeShape,
       kind: z.literal("foreignKey"),
-      foreignKeyTarget: z.custom<EntityClass<DynaRecord>>()
+      foreignKeyTarget: z.custom<EntityClass<DynaRecord>>().optional(),
+      foreignKeyTargets: z
+        .array(z.custom<EntityClass<DynaRecord>>())
+        .readonly()
+        .optional(),
+      typeField: z.string().optional()
     })
-    .transform(({ foreignKeyTarget, ...rest }) => ({
-      ...rest,
-      foreignKeyTarget: foreignKeyTarget.name
-    }))
+    .transform(
+      ({ foreignKeyTarget, foreignKeyTargets, typeField, ...rest }) => ({
+        ...rest,
+        ...(foreignKeyTarget !== undefined && {
+          foreignKeyTarget: foreignKeyTarget.name
+        }),
+        ...(foreignKeyTargets !== undefined && {
+          foreignKeyTargets: foreignKeyTargets.map(target => target.name)
+        }),
+        ...(typeField !== undefined && { typeField })
+      })
+    )
 ]);
 
 /**
@@ -73,6 +91,7 @@ const AttributeMetadataTransform = z.discriminatedUnion("kind", [
  * @property {string} type - The type of the relationship (e.g., "HasMany", "BelongsTo", "HasOne", "HasAndBelongsToMany", "OwnedBy")
  * @property {string} propertyName - The property name on the source entity that holds the relationship
  * @property {EntityClass<DynaRecord>} [target] - Optional target entity class reference that will be converted to its name string
+ * @property {EntityClass<DynaRecord>[]} [targets] - The targets of a polymorphic relationship, converted to their name strings
  * @property {string} [foreignKey] - Optional foreign key property name
  * @property {string} [joinTableName] - Optional join table name for many-to-many relationships
  * @property {boolean} [uniDirectional] - Optional flag indicating if the relationship is unidirectional
@@ -84,6 +103,7 @@ const RelationshipMetadataTransform = z
     type: z.string(),
     propertyName: z.string(),
     target: z.custom<EntityClass<DynaRecord>>().optional(),
+    targets: z.array(z.custom<EntityClass<DynaRecord>>()).readonly().optional(),
     foreignKey: z.string().optional(),
     joinTableName: z.string().optional(),
     uniDirectional: z.boolean().optional()
@@ -92,6 +112,9 @@ const RelationshipMetadataTransform = z
     type: rel.type,
     propertyName: rel.propertyName,
     ...(rel.target != null && { target: rel.target.name }),
+    ...(rel.targets != null && {
+      targets: rel.targets.map(target => target.name)
+    }),
     ...(rel.foreignKey != null && { foreignKey: rel.foreignKey }),
     ...(rel.joinTableName != null && { joinTableName: rel.joinTableName }),
     ...(rel.uniDirectional !== undefined && {

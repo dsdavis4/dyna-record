@@ -1,7 +1,7 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type { ForeignEntityAttribute } from "../../decorators/types.js";
 import type { FilterTypes } from "../../filter-utils/index.js";
-import type { ExtractForeignKeyTarget } from "../../types.js";
+import type { ExtractForeignKeyTarget, IsUnion } from "../../types.js";
 import type {
   AssertDynaRecord,
   EntityFilterRecord,
@@ -201,6 +201,91 @@ export type TargetCondition<T extends DynaRecord> = SelfCondition<T> & {
 };
 
 /**
+ * The branches of a {@link PolymorphicTargetCondition}: each target's `type`
+ * name, mapped to a condition on that target's row.
+ *
+ * @typeParam U - The union of the entities a polymorphic foreign key references.
+ */
+type PolymorphicTargetBranches<U extends DynaRecord> = {
+  [M in U as M["type"]]?: TargetCondition<M>;
+};
+
+/**
+ * A guard on the row a polymorphic foreign key references, as a map from each
+ * target's `type` name to a condition on that target's row.
+ *
+ * Which parent a row references is known only when the write runs, so a
+ * condition is given per type: the branch for the parent's actual type is
+ * checked against that parent's row. A type left out of the map is never
+ * allowed through:
+ * - when the write itself sets a parent of that type, the guard is a
+ *   `FilterError` before anything is sent;
+ * - when the stored parent is of that type, the write fails with a
+ *   `WriteConditionFailedError` inside `TransactionWriteFailedError`, also
+ *   before anything is sent.
+ *
+ * At least one branch is required, and each branch is typed against its own
+ * target, so a field one target declares cannot be written under another.
+ * An empty branch (`{}`) requires only that the parent exists.
+ *
+ * It is the value of a polymorphic BelongsTo key in a {@link WriteCondition}
+ * or {@link CreateCondition}, and of `target` on a polymorphic foreign key with
+ * no BelongsTo.
+ *
+ * @typeParam U - The union of the entities a polymorphic foreign key references.
+ *
+ * @example
+ * ```typescript
+ * // Photo declares ownerId: ForeignKey<Product | Showroom> with its type field
+ * // ownerType, and a BelongsTo owner: Product | Showroom
+ *
+ * // Re-caption a Photo only while its owner is an open Showroom or a listed
+ * // Product. Any other parent type fails the update
+ * await Photo.update(
+ *   "photo-1",
+ *   { caption: "Spring display" },
+ *   {
+ *     condition: {
+ *       owner: {
+ *         Showroom: { status: "open" },
+ *         Product: { status: "listed" }
+ *       }
+ *     }
+ *   }
+ * );
+ * ```
+ */
+export type PolymorphicTargetCondition<U extends DynaRecord> = {
+  [N in U["type"]]: PolymorphicTargetBranches<U> & {
+    [P in N]-?: NonNullable<
+      PolymorphicTargetBranches<U>[P & keyof PolymorphicTargetBranches<U>]
+    >;
+  };
+}[U["type"]];
+
+/**
+ * The condition a guard on a related row takes: a
+ * {@link PolymorphicTargetCondition} when the row may be one of several
+ * entities, otherwise a {@link TargetCondition}.
+ *
+ * @typeParam T - The related entity, or the union a polymorphic foreign key references.
+ *
+ * @example
+ * ```typescript
+ * // A single target: a condition on its row
+ * const store: TargetConditionFor<Store> = { status: "open" };
+ *
+ * // Several targets: a condition per type
+ * const owner: TargetConditionFor<Listing | Store> = {
+ *   Store: { status: "open" },
+ *   Listing: { status: "published" }
+ * };
+ * ```
+ */
+export type TargetConditionFor<T extends DynaRecord> =
+  IsUnion<T> extends true ? PolymorphicTargetCondition<T> : TargetCondition<T>;
+
+/**
  * A guard on one entity of a HasMany or HasAndBelongsToMany relationship.
  *
  * A many-valued relationship has many possible targets, so the guard names one
@@ -271,8 +356,11 @@ export interface RelatedEntityCondition<T extends DynaRecord> {
  * ```
  */
 export interface ForeignKeyTargetGuard<T extends DynaRecord> {
-  /** The condition the referenced row must meet. */
-  target: TargetCondition<T>;
+  /**
+   * The condition the referenced row must meet: per target type, in a
+   * {@link PolymorphicTargetCondition}, when the foreign key is polymorphic.
+   */
+  target: TargetConditionFor<T>;
 }
 
 /**
@@ -375,7 +463,8 @@ type ForeignKeyGuardForKey<T extends DynaRecord, K> =
  * The relationship keys of a write condition, by relationship property name.
  *
  * A BelongsTo or HasOne has one target, which the library resolves, so it takes
- * a {@link TargetCondition}. A HasMany or HasAndBelongsToMany has many, so it
+ * a {@link TargetCondition}, or a {@link PolymorphicTargetCondition} keyed by
+ * type when the BelongsTo is polymorphic. A HasMany or HasAndBelongsToMany has many, so it
  * takes {@link RelatedEntityCondition} entries naming each one by id.
  *
  * @typeParam T - The entity declaring the relationships.
@@ -385,7 +474,7 @@ type RelationshipConditions<T extends DynaRecord> = {
     T[K]
   > extends readonly (infer R)[]
     ? Array<RelatedEntityCondition<AssertDynaRecord<R>>>
-    : TargetCondition<AssertDynaRecord<NonNullable<T[K]>>>;
+    : TargetConditionFor<AssertDynaRecord<NonNullable<T[K]>>>;
 };
 
 /**
@@ -508,7 +597,7 @@ type CreateConditionKeys<T extends DynaRecord> = {
     T,
     NonNullable<T[K]>
   > extends true
-    ? TargetCondition<AssertDynaRecord<NonNullable<T[K]>>>
+    ? TargetConditionFor<AssertDynaRecord<NonNullable<T[K]>>>
     : CreateRelationshipConditionError;
 } & {
   [K in ForeignKeyKeys<T>]?: ForeignKeyGuard<T, K>;

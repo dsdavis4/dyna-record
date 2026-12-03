@@ -4,6 +4,8 @@ import type {
   EntityMetadata,
   JoinTableMetadata,
   OwnedByRelationship,
+  PolymorphicBelongsToRelationship,
+  PolymorphicOwnedByRelationship,
   RelationshipMetadata,
   TableMetadata
 } from "./index.js";
@@ -156,6 +158,22 @@ export interface AttributeMetadataOptions {
    */
   foreignKeyTarget?: EntityClass<DynaRecord>;
   /**
+   * When the attribute is a polymorphic foreign key, the entity classes it can
+   * reference. Exactly one of `foreignKeyTarget` and `foreignKeyTargets` is set
+   * on a foreign key.
+   */
+  foreignKeyTargets?: ReadonlyArray<EntityClass<DynaRecord>>;
+  /**
+   * When the attribute is a polymorphic foreign key, the name of the attribute
+   * that records which target it references.
+   */
+  typeField?: string;
+  /**
+   * When the attribute is the type field of a polymorphic foreign key, that
+   * foreign key's name.
+   */
+  typeFieldFor?: string;
+  /**
    * When the attribute is an ObjectAttribute, stores the original ObjectSchema
    * for use in partial update operations (document path expressions).
    */
@@ -168,9 +186,39 @@ export interface AttributeMetadataOptions {
 }
 
 /**
+ * A type field as {@link TypeFieldAttribute} declares it, before metadata
+ * initialization pairs it with its polymorphic foreign key.
+ */
+export interface TypeFieldDeclaration {
+  /**
+   * The type field's property name
+   */
+  attributeName: string;
+  /**
+   * The polymorphic foreign key it records the target of
+   */
+  foreignKey: string;
+  /**
+   * The type field's table attribute name, when it differs from the property
+   */
+  alias?: string;
+}
+
+/**
  * A relationship that is either BelongsTo (bi-directional to parent) or OwnedBy (uni directional to parent)
  */
 export type BelongsToOrOwnedByRelationship =
+  | BelongsToRelationship
+  | OwnedByRelationship
+  | PolymorphicBelongsToRelationship
+  | PolymorphicOwnedByRelationship;
+
+/**
+ * A BelongsTo or OwnedBy relationship with a single target: one declared
+ * against one entity, or a polymorphic one resolved for a row (see
+ * `resolveRelationshipTarget`).
+ */
+export type SingleTargetBelongsToOrOwnedBy =
   | BelongsToRelationship
   | OwnedByRelationship;
 
@@ -180,4 +228,30 @@ export type BelongsToOrOwnedByRelationship =
  */
 export interface ForeignKeyAttributeMetadata extends AttributeMetadata {
   foreignKeyTarget: NonNullable<AttributeMetadata["foreignKeyTarget"]>;
+}
+
+/**
+ * A parent a row references through a polymorphic foreign key: the entity
+ * its type field names and the id its foreign key holds.
+ */
+export interface PolymorphicParentReference {
+  /**
+   * The parent's entity, named by the type field
+   */
+  target: EntityClass<DynaRecord>;
+  /**
+   * The parent's id, the foreign key's value
+   */
+  id: string;
+}
+
+/**
+ * Attribute metadata for a polymorphic foreign key, where
+ * {@link AttributeMetadata.foreignKeyTargets} and
+ * {@link AttributeMetadata.typeField} are guaranteed.
+ */
+export interface PolymorphicForeignKeyAttributeMetadata
+  extends AttributeMetadata {
+  foreignKeyTargets: NonNullable<AttributeMetadata["foreignKeyTargets"]>;
+  typeField: NonNullable<AttributeMetadata["typeField"]>;
 }

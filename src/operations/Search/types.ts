@@ -5,6 +5,7 @@ import type {
 } from "../../filter-utils/index.js";
 import type { EntityAttributesInstance } from "../types.js";
 import type { AssertDynaRecord } from "../Query/types.js";
+import type { IsUnion } from "../../types.js";
 
 /**
  * The query input of a vector search: either text, embedded through the
@@ -101,15 +102,6 @@ export type SearchableAttributeKeys<E extends DynaRecord> = {
     ? K
     : never;
 }[keyof E & string];
-
-/**
- * Resolves whether a type is a union of more than one member.
- */
-type IsUnion<T, U = T> = T extends unknown
-  ? [U] extends [T]
-    ? false
-    : true
-  : false;
 
 /**
  * Resolves `true` when an entity declares more than one `Searchable`-branded

@@ -5,6 +5,7 @@ import {
   PartitionKeyAttribute,
   SortKeyAttribute,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   HasMany,
   BelongsTo,
   HasOne,
@@ -30,6 +31,7 @@ import type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
+  TypeField,
   Optional
 } from "../../src/types.js";
 
@@ -494,7 +496,7 @@ class Teacher extends OtherTable {
   @HasMany(() => Course, { foreignKey: "teacherId" })
   public readonly courses: Course[];
 
-  @HasOne(() => Profile, { foreignKey: "userId" })
+  @HasOne(() => Profile, { foreignKey: "teacherId" })
   public readonly profile: Profile;
 }
 
@@ -587,6 +589,9 @@ class Profile extends OtherTable {
 
   @ForeignKeyAttribute(() => Student)
   public readonly userId: ForeignKey<Student>;
+
+  @ForeignKeyAttribute(() => Teacher, { nullable: true })
+  public readonly teacherId?: NullableForeignKey<Teacher>;
 
   @StringAttribute({ nullable: true })
   public readonly alternateEmail?: string;
@@ -970,8 +975,22 @@ class Vendor extends MockTable {
   @HasOne(() => Discovery, { foreignKey: "vendorId" })
   public readonly discovery?: Discovery;
 
-  @HasMany(() => Order, { foreignKey: "customerId" })
-  public readonly orders: Order[];
+  @HasMany(() => Rebate, { foreignKey: "vendorId" })
+  public readonly rebates: Rebate[];
+}
+
+@Entity
+class Rebate extends MockTable {
+  declare readonly type: "Rebate";
+
+  @NumberAttribute({ alias: "Amount" })
+  public readonly amount: number;
+
+  @ForeignKeyAttribute(() => Vendor, { alias: "VendorId" })
+  public readonly vendorId: ForeignKey<Vendor>;
+
+  @BelongsTo(() => Vendor, { foreignKey: "vendorId" })
+  public readonly vendor: Vendor;
 }
 
 @Entity
@@ -1177,6 +1196,200 @@ export const { storeSearchIndex, globalSearchIndex } =
     }
   });
 
+// Polymorphic relationships: a Photo belongs to exactly one of a Product or a
+// Showroom through one foreign key and its type field. The two parents relate
+// to it differently — a Showroom has one cover photo, a Product has many
+@Table({ name: "gallery-table", delimiter: "#" })
+abstract class GalleryTable extends DynaRecord {
+  @PartitionKeyAttribute({ alias: "PK" })
+  public readonly pk: PartitionKey;
+
+  @SortKeyAttribute({ alias: "SK" })
+  public readonly sk: SortKey;
+}
+
+@Entity
+class Showroom extends GalleryTable {
+  declare readonly type: "Showroom";
+
+  @StringAttribute({ alias: "Name" })
+  public readonly name: string;
+
+  @HasOne(() => Photo, { foreignKey: "ownerId" })
+  public readonly coverPhoto?: Photo;
+
+  @HasMany(() => Swatch, { foreignKey: "sampleOfId", uniDirectional: true })
+  public readonly swatches: Swatch[];
+
+  @HasOne(() => Poster, { foreignKey: "placementId" })
+  public readonly featuredPoster?: Poster;
+
+  @HasMany(() => Coupon, { foreignKey: "redeemableAtId", uniDirectional: true })
+  public readonly coupons: Coupon[];
+}
+
+@Entity
+class Product extends GalleryTable {
+  declare readonly type: "Product";
+
+  @StringAttribute({ alias: "Title" })
+  public readonly title: string;
+
+  @HasMany(() => Photo, { foreignKey: "ownerId" })
+  public readonly photos: Photo[];
+
+  @HasMany(() => Swatch, { foreignKey: "sampleOfId", uniDirectional: true })
+  public readonly swatches: Swatch[];
+
+  @HasMany(() => Decal, { foreignKey: "appliedToId", uniDirectional: true })
+  public readonly decals: Decal[];
+
+  @HasMany(() => Poster, { foreignKey: "placementId" })
+  public readonly posters: Poster[];
+
+  @HasMany(() => Coupon, { foreignKey: "redeemableAtId", uniDirectional: true })
+  public readonly coupons: Coupon[];
+}
+
+@Entity
+class Photo extends GalleryTable {
+  declare readonly type: "Photo";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "OwnerId"
+  })
+  public readonly ownerId: ForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Product | Showroom, "ownerId">;
+
+  @BelongsTo(() => [Product, Showroom], { foreignKey: "ownerId" })
+  public readonly owner: Product | Showroom;
+
+  @StringAttribute({ alias: "Url" })
+  public readonly url: string;
+}
+
+// A Poster may be placed with a Product or a Showroom, or with neither
+@Entity
+class Poster extends GalleryTable {
+  declare readonly type: "Poster";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "PlacementId",
+    nullable: true
+  })
+  public readonly placementId?: NullableForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({ foreignKey: "placementId", alias: "PlacementType" })
+  public readonly placementType?: TypeField<Product | Showroom, "placementId">;
+
+  @BelongsTo(() => [Product, Showroom], { foreignKey: "placementId" })
+  public readonly placement?: Product | Showroom;
+
+  @StringAttribute({ alias: "Caption" })
+  public readonly caption: string;
+}
+
+// A Swatch samples a Product or a Showroom through a foreign key alone; both
+// parents keep their swatches as a uni-directional HasMany
+@Entity
+class Swatch extends GalleryTable {
+  declare readonly type: "Swatch";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "SampleOfId"
+  })
+  public readonly sampleOfId: ForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({ foreignKey: "sampleOfId", alias: "SampleOfType" })
+  public readonly sampleOfType: TypeField<Product | Showroom, "sampleOfId">;
+
+  @StringAttribute({ alias: "Color" })
+  public readonly color: string;
+}
+
+// A Coupon may be redeemable at a Product or a Showroom, through a nullable
+// foreign key alone; both parents keep their coupons as a uni-directional
+// HasMany
+@Entity
+class Coupon extends GalleryTable {
+  declare readonly type: "Coupon";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "RedeemableAtId",
+    nullable: true
+  })
+  public readonly redeemableAtId?: NullableForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({
+    foreignKey: "redeemableAtId",
+    alias: "RedeemableAtType"
+  })
+  public readonly redeemableAtType?: TypeField<
+    Product | Showroom,
+    "redeemableAtId"
+  >;
+
+  @StringAttribute({ alias: "Code" })
+  public readonly code: string;
+}
+
+// An Annotation references a Product or a Showroom through a foreign key
+// alone, and neither parent declares a relationship to it
+@Entity
+class Annotation extends GalleryTable {
+  declare readonly type: "Annotation";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "SubjectId"
+  })
+  public readonly subjectId: ForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({ foreignKey: "subjectId", alias: "SubjectType" })
+  public readonly subjectType: TypeField<Product | Showroom, "subjectId">;
+
+  @StringAttribute({ alias: "Body" })
+  public readonly body: string;
+}
+
+// A Decal is applied to a Product or a Showroom through a foreign key alone;
+// only Product keeps its decals, so a Showroom-typed Decal has no link
+@Entity
+class Decal extends GalleryTable {
+  declare readonly type: "Decal";
+
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "AppliedToId"
+  })
+  public readonly appliedToId: ForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({ foreignKey: "appliedToId", alias: "AppliedToType" })
+  public readonly appliedToType: TypeField<Product | Showroom, "appliedToId">;
+
+  @StringAttribute({ alias: "Pattern" })
+  public readonly pattern: string;
+}
+
+// A Thumbnail takes its owner's id as its own, through @IdAttribute on the
+// polymorphic foreign key
+@Entity
+class Thumbnail extends GalleryTable {
+  declare readonly type: "Thumbnail";
+
+  @IdAttribute
+  @ForeignKeyAttribute(() => [Product, Showroom], {
+    alias: "OwnerId"
+  })
+  public readonly ownerId: ForeignKey<Product | Showroom>;
+
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Product | Showroom, "ownerId">;
+
+  @StringAttribute({ alias: "Url" })
+  public readonly url: string;
+}
+
 export {
   // MockTable exports
   MockTable,
@@ -1217,6 +1430,7 @@ export {
   ArrayOfUnionsEntity,
   DiscriminatedUnionEntity,
   Vendor,
+  Rebate,
   Discovery,
   Vehicle,
   Car,
@@ -1235,5 +1449,16 @@ export {
   Store,
   Listing,
   Review,
-  Article
+  Article,
+  // GalleryTable exports
+  GalleryTable,
+  Showroom,
+  Product,
+  Photo,
+  Poster,
+  Swatch,
+  Coupon,
+  Annotation,
+  Decal,
+  Thumbnail
 };

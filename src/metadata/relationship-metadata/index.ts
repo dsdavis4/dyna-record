@@ -3,6 +3,8 @@ import HasAndBelongsToManyRelationship from "./HasAndBelongsToManyRelationship.j
 import HasManyRelationship from "./HasManyRelationship.js";
 import HasOneRelationship from "./HasOneRelationship.js";
 import OwnedByRelationship from "./OwnedByRelationship.js";
+import PolymorphicBelongsToRelationship from "./PolymorphicBelongsToRelationship.js";
+import PolymorphicOwnedByRelationship from "./PolymorphicOwnedByRelationship.js";
 
 export * from "./types.js";
 
@@ -11,5 +13,7 @@ export {
   HasAndBelongsToManyRelationship,
   HasManyRelationship,
   HasOneRelationship,
-  OwnedByRelationship
+  OwnedByRelationship,
+  PolymorphicBelongsToRelationship,
+  PolymorphicOwnedByRelationship
 };

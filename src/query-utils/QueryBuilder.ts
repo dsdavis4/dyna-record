@@ -12,6 +12,7 @@ import {
 import type { QueryCommandProps } from "./types.js";
 import { consistentReadVal } from "../operations/utils/index.js";
 import { FilterError } from "../errors.js";
+import { relationshipTargets } from "../metadata/utils.js";
 import { isObjectValuedScalar } from "../filter-utils/storedForm.js";
 
 /**
@@ -42,7 +43,11 @@ class QueryBuilder {
 
     const relationshipsAttributesMeta = Object.values(
       entityMetadata.relationships
-    ).map(relMeta => Metadata.getEntityAttributes(relMeta.target.name));
+    ).flatMap(relMeta =>
+      relationshipTargets(relMeta).map(target =>
+        Metadata.getEntityAttributes(target.name)
+      )
+    );
 
     const entityAttrMeta = Metadata.getEntityAttributes(props.entityClassName);
     const allAttrMeta = [...relationshipsAttributesMeta, entityAttrMeta];

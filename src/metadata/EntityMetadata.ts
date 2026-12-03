@@ -7,12 +7,18 @@ import type {
   RelationshipMetadataStorage,
   RelationshipMetadata,
   OwnedByRelationship,
+  PolymorphicBelongsToRelationship,
+  PolymorphicOwnedByRelationship,
   BelongsToOrOwnedByRelationship,
-  ForeignKeyAttributeMetadata
+  ForeignKeyAttributeMetadata,
+  PolymorphicForeignKeyAttributeMetadata,
+  PolymorphicParentReference,
+  SingleTargetBelongsToOrOwnedBy
 } from "./index.js";
 import type DynaRecord from "../DynaRecord.js";
 import { ValidationError } from "../errors.js";
-import { type EntityDefinedAttributes } from "../operations/index.js";
+import { isString } from "../utils.js";
+import type { EntityAttributeValues } from "../types.js";
 import Metadata from "./index.js";
 import {
   isBelongsToRelationship,
@@ -21,7 +27,9 @@ import {
   isHasOneRelationship,
   isOwnedByRelationship,
   isRelationshipMetadataWithForeignKey,
-  isForeignKeyAttributeMetadata
+  isForeignKeyAttributeMetadata,
+  isPolymorphicForeignKeyAttributeMetadata,
+  resolveRelationshipTarget
 } from "./utils.js";
 
 type EntityClass = new (...args: unknown[]) => DynaRecord;
@@ -79,12 +87,12 @@ class EntityMetadata {
   /**
    * Zod schema for runtime validation on entity attributes. Validates all attributes (used on Create)
    */
-  #schema?: ZodType;
+  #schema?: ZodType<EntityAttributeValues>;
 
   /**
    * Zod schema for runtime validation on entity attributes. Validates partial attributes (used on Update)
    */
-  #schemaPartial?: ZodType;
+  #schemaPartial?: ZodType<EntityAttributeValues>;
 
   /**
    * Object containing zod attributes. Built programmatically via decorators and used to create schemas
@@ -127,8 +135,8 @@ class EntityMetadata {
    * @param attributes
    */
   public parseRawEntityDefinedAttributes(
-    attributes: EntityDefinedAttributes<DynaRecord>
-  ): EntityDefinedAttributes<DynaRecord> {
+    attributes: EntityAttributeValues
+  ): EntityAttributeValues {
     if (this.#schema === undefined) {
       const tableMeta = Metadata.getTable(this.tableClassName);
       const omitKeys = this.filterReservedKeys(
@@ -139,9 +147,7 @@ class EntityMetadata {
     }
 
     try {
-      return this.#schema.parse(
-        attributes
-      ) as EntityDefinedAttributes<DynaRecord>;
+      return this.#schema.parse(attributes);
     } catch (error) {
       throw this.buildValidationError(error);
     }
@@ -155,8 +161,8 @@ class EntityMetadata {
    * @param attributes
    */
   public parseRawEntityDefinedAttributesPartial(
-    attributes: Partial<EntityDefinedAttributes<DynaRecord>>
-  ): Partial<EntityDefinedAttributes<DynaRecord>> {
+    attributes: EntityAttributeValues
+  ): EntityAttributeValues {
     if (this.#schemaPartial === undefined) {
       const tableMeta = Metadata.getTable(this.tableClassName);
       const omitKeys = this.filterReservedKeys(
@@ -180,9 +186,7 @@ class EntityMetadata {
     }
 
     try {
-      return this.#schemaPartial.parse(attributes) as Partial<
-        EntityDefinedAttributes<DynaRecord>
-      >;
+      return this.#schemaPartial.parse(attributes);
     } catch (error) {
       throw this.buildValidationError(error);
     }
@@ -225,7 +229,9 @@ class EntityMetadata {
   /**
    * Returns the BelongsToRelationship  (bidirectional to parent) metadata for the entity
    */
-  public get belongsToRelationships(): BelongsToRelationship[] {
+  public get belongsToRelationships(): Array<
+    BelongsToRelationship | PolymorphicBelongsToRelationship
+  > {
     return Object.values(this.relationships).filter(rel =>
       isBelongsToRelationship(rel)
     );
@@ -234,7 +240,9 @@ class EntityMetadata {
   /**
    * Returns the OwnedByRelationship (unidirectional to parent) relationship metadata for an entity
    */
-  public get ownedByRelationships(): OwnedByRelationship[] {
+  public get ownedByRelationships(): Array<
+    OwnedByRelationship | PolymorphicOwnedByRelationship
+  > {
     return Object.values(this.relationships).filter(relMeta =>
       isOwnedByRelationship(relMeta)
     );
@@ -281,6 +289,139 @@ class EntityMetadata {
     return this.foreignKeyAttributes.filter(
       attr => !associatedForeignKeys.has(attr.name)
     );
+  }
+
+  /**
+   * Returns the entity's polymorphic foreign keys, each with its targets and
+   * type field.
+   */
+  public get polymorphicForeignKeyAttributes(): PolymorphicForeignKeyAttributeMetadata[] {
+    return Object.values(this.attributes).filter(
+      isPolymorphicForeignKeyAttributeMetadata
+    );
+  }
+
+  /**
+   * Returns the BelongsTo and OwnedBy relationships a row maintains, each
+   * resolved to the single target the row references. A polymorphic
+   * relationship resolves from the row's type field; one the row's type does
+   * not cover, or a row with no type, contributes nothing.
+   *
+   * @param row - The row's attributes, keyed by attribute name.
+   * @returns The row's relationships, each with one target.
+   */
+  public resolveBelongsToOrOwnedByRelationships(
+    row: object
+  ): SingleTargetBelongsToOrOwnedBy[] {
+    return this.belongsToOrOwnedByRelationships.reduce<
+      SingleTargetBelongsToOrOwnedBy[]
+    >((acc, rel) => {
+      const resolved = resolveRelationshipTarget(
+        rel,
+        this.typeFieldValue(rel.foreignKey, row)
+      );
+      if (resolved !== undefined) acc.push(resolved);
+      return acc;
+    }, []);
+  }
+
+  /**
+   * Returns the parents a row references through polymorphic foreign keys
+   * whose target, for this row, no BelongsTo or OwnedBy relationship covers.
+   *
+   * A covered parent's existence is checked along with its link. An uncovered
+   * one gets no link, so a write checks its existence on its own, as it does
+   * for a standalone foreign key. A foreign key that is unset, or whose type
+   * field names no target, references no parent here.
+   *
+   * @param row - The attributes being written, keyed by attribute name.
+   * @returns Each uncovered parent's entity and id.
+   */
+  public unlinkedPolymorphicParents(row: object): PolymorphicParentReference[] {
+    const linkedForeignKeys = new Set<string>(
+      this.resolveBelongsToOrOwnedByRelationships(row).map(
+        relMeta => relMeta.foreignKey
+      )
+    );
+
+    return this.polymorphicForeignKeyAttributes.reduce<
+      PolymorphicParentReference[]
+    >((acc, attrMeta) => {
+      if (linkedForeignKeys.has(attrMeta.name)) return acc;
+
+      const id = this.attributeValue(row, attrMeta.name);
+      const typeValue = this.typeFieldValue(attrMeta.name, row);
+      const target = attrMeta.foreignKeyTargets.find(
+        cls => cls.name === typeValue
+      );
+      if (isString(id) && target !== undefined) acc.push({ target, id });
+      return acc;
+    }, []);
+  }
+
+  /**
+   * Returns the value a row stores in the type field of a foreign key, or
+   * `undefined` when the foreign key is not polymorphic.
+   *
+   * @param foreignKey - The foreign key's attribute name.
+   * @param row - The row's attributes, keyed by attribute name.
+   */
+  public typeFieldValue(foreignKey: string, row: object): unknown {
+    if (!(foreignKey in this.attributes)) return undefined;
+    const { typeField } = this.attributes[foreignKey];
+    if (typeField === undefined) return undefined;
+    return this.attributeValue(row, typeField);
+  }
+
+  /**
+   * Returns the value a row holds for an attribute, by attribute name.
+   *
+   * @param row - The row's attributes, keyed by attribute name.
+   * @param attribute - The attribute's name.
+   */
+  public attributeValue(row: object, attribute: string): unknown {
+    return Reflect.get(row, attribute);
+  }
+
+  /**
+   * Throws when a write sets one of a polymorphic foreign key and its type
+   * field without the other. The pair identifies the parent, so both are set,
+   * both are cleared, or neither is written.
+   *
+   * A create has no pair to clear: an entity created with no parent leaves
+   * both out. A `null` pair there would be stored as `NULL` rather than
+   * absent, which the pin on every later update and delete reads as a parent
+   * being set, so it is rejected as the create's input type already rejects it.
+   *
+   * @param attributes - The attributes being written, keyed by attribute name.
+   * @param operation - The write, which decides whether the pair may be cleared.
+   * @throws {ValidationError} When a polymorphic foreign key and its type field are not written together, or a create passes `null` for them.
+   */
+  public assertPolymorphicPairs(
+    attributes: object,
+    operation: "create" | "update"
+  ): void {
+    for (const { name, typeField } of this.polymorphicForeignKeyAttributes) {
+      const key = this.attributeValue(attributes, name);
+      const type = this.attributeValue(attributes, typeField);
+      const hasKey = key !== undefined;
+      const hasType = type !== undefined;
+      const keySet = hasKey && key !== null;
+      const typeSet = hasType && type !== null;
+      const entityName = this.EntityClass.name;
+
+      if (hasKey !== hasType || keySet !== typeSet) {
+        throw new ValidationError(
+          `${entityName}.${name} and ${entityName}.${typeField} identify the parent together: set both, clear both, or leave both out`
+        );
+      }
+
+      if (operation === "create" && hasKey && !keySet) {
+        throw new ValidationError(
+          `${entityName}.${name} and ${entityName}.${typeField} cannot be null on create: leave both out to create the entity with no parent`
+        );
+      }
+    }
   }
 }
 
