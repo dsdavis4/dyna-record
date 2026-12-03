@@ -329,6 +329,7 @@ A few things to keep in mind:
 
 - If an entity class does not extend a class decorated with `@Table` anywhere in its hierarchy, the `@Entity` decorator throws at class definition time.
 - Extending a **concrete** entity (e.g. `class Pickup extends Truck`) is supported at runtime, but TypeScript will not allow the subclass to narrow the inherited `type` literal (`"Pickup"` is not assignable to `"Truck"`). Prefer abstract base classes for shared attributes.
+- A subclass of a concrete entity inherits its relationships. One the base entity declares through a foreign key that references the base, such as a `Garage`'s HasMany of Trucks through `Truck.garageId`, is always empty on the subclass: the foreign key only ever references a `Garage`. A subclass of a concrete child inherits its BelongsTo, so the parent must also declare a HasOne or HasMany to the subclass (see [Relationships](#relationships)).
 - There is no polymorphic querying: entities are stored and queried by their exact class name. Querying `Car` will never return `Motorcycle` records, even though they share a base class.
 - A base class couples its subclasses to one table, since it must extend a specific table class. To share a shape across entities in different tables, use a TypeScript interface instead (each entity must still declare its own decorated attributes).
 
@@ -345,6 +346,7 @@ Use the attribute decorators below to define attributes on a model. The decorato
   - [@EnumAttribute](https://docs.dyna-record.com/functions/EnumAttribute.html)
   - [@IdAttribute](https://docs.dyna-record.com/functions/IdAttribute.html)
   - [@ObjectAttribute](https://docs.dyna-record.com/functions/ObjectAttribute.html)
+  - [@TypeFieldAttribute](https://docs.dyna-record.com/functions/TypeFieldAttribute.html), the type field of a [polymorphic foreign key](#polymorphic-relationships)
 
 - The [alias](https://docs.dyna-record.com/interfaces/AttributeOptions.html#alias) option allows you to specify the attribute name as it appears in the DynamoDB table, different from your class property name.
 - Set nullable attributes as optional for optimal type safety
@@ -543,7 +545,8 @@ import {
   ForeignKeyAttribute,
   ForeignKey,
   NullableForeignKey,
-  BelongsTo
+  BelongsTo,
+  HasMany
 } from "dyna-record";
 
 @Entity
@@ -566,6 +569,10 @@ class Course extends MyTable {
 
   @BelongsTo(() => Teacher, { foreignKey: "teacherId" })
   public readonly teacher?: Teacher; // Set as optional because its linked through NullableForeignKey
+
+  // A BelongsTo's parent declares the relationship back
+  @HasMany(() => Assignment, { foreignKey: "courseId" })
+  public readonly assignments: Assignment[];
 }
 ```
 
@@ -579,7 +586,11 @@ A relationship can be defined as nullable or non-nullable. Non-nullable relation
 - Relationship decorators ([@HasOne](#hasone), [@HasMany](#hasmany), [@BelongsTo](https://docs.dyna-record.com/functions/BelongsTo.html), [@HasAndBelongsToMany](#hasandbelongstomany)) define how entities relate to each other.
 - A child can belong to a parent of one of several types through a single foreign key. See [Polymorphic relationships](#polymorphic-relationships).
 
-A parent's `@HasOne` or `@HasMany` names, as its `foreignKey`, a foreign key on the child that references that parent: `ForeignKey<Teacher>` for a Teacher's courses, or a polymorphic foreign key that lists Teacher among its targets. A foreign key that references another entity is a compile error, because dyna-record writes links only for the entity a foreign key references, so the relationship would always be empty. A bare `ForeignKey`, which names no target, is accepted. Where the types are bypassed, metadata initialization logs a warning for such a relationship (visible with [debug logging](#debug-logging) on), or throws for a polymorphic foreign key.
+A parent's `@HasOne` or `@HasMany` names, as its `foreignKey`, a foreign key on the child that references that parent: `ForeignKey<Teacher>` for a Teacher's courses, or a polymorphic foreign key that lists Teacher among its targets. A foreign key that references another entity is a compile error, because dyna-record writes links only for the entity a foreign key references, so the relationship would always be empty. A bare `ForeignKey`, which names no target, is accepted. Where the types are bypassed, metadata initialization throws an error naming the relationship and the entity its foreign key references, for a single-target or a polymorphic foreign key alike.
+
+A `@BelongsTo` needs the reverse: its parent must declare a `@HasOne` or `@HasMany` back to the child through the same foreign key, because that relationship shapes the link the BelongsTo writes into the parent's partition. A relationship back through another foreign key is a different relationship and does not count. Metadata initialization throws when the parent declares neither, naming both entities, and when the parent's relationship back is a `uniDirectional` HasMany, since both would write the same link. To reference a parent without a relationship, declare the [foreign key](#foreign-keys) alone, with no BelongsTo: its existence is still checked on every write.
+
+An entity keeps at most one relationship to each entity type. Each relationship stores records of its related type in the entity's partition, a copy of the parent for a BelongsTo and links for the others, and the partition tells them apart only by type. Two relationships to the same type, such as a BelongsTo to a Region and a HasMany of Regions, would read and delete each other's records, and a BelongsTo and a HasOne to the same type would write the same key. Metadata initialization throws when an entity declares two, naming both. Two exceptions keep this from being stricter than it needs to be: the two sides of a self-referential HasAndBelongsToMany share one join table and so one set of links, and the child side of a `uniDirectional` HasMany keeps nothing in the child's partition. A self-referential BelongsTo is not supported, because its parent copy would share the entity's own key.
 
 #### HasOne
 
@@ -753,9 +764,9 @@ Neither link record is written or deleted unless every guard holds. A guard also
 
 ### Polymorphic relationships
 
-[Docs](https://docs.dyna-record.com/functions/ForeignKeyAttribute.html)
+Docs: [@ForeignKeyAttribute](https://docs.dyna-record.com/functions/ForeignKeyAttribute.html), [@TypeFieldAttribute](https://docs.dyna-record.com/functions/TypeFieldAttribute.html)
 
-Some entities belong to one parent at a time, but the parent can be one of several entity types. An Image might be a Store's logo or one of a Listing's photos. Instead of a foreign key per parent type and code that keeps all but one of them empty, declare a single polymorphic foreign key that lists every type it can reference. A second property, its **type field**, records which type the current parent is.
+Some entities belong to one parent at a time, but the parent can be one of several entity types. An Image might be a Store's logo or one of a Listing's photos. Instead of a foreign key per parent type and code that keeps all but one of them empty, declare a single polymorphic foreign key that lists every type it can reference. A second property, its **type field**, records which type the current parent is. Rails and Laravel call it the `_type` column of a polymorphic association.
 
 The parents can relate to the child differently: here a Store has one Image and a Listing has many.
 
@@ -765,11 +776,12 @@ import {
   StringAttribute,
   EnumAttribute,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   BelongsTo,
   HasOne,
   HasMany,
   type ForeignKey,
-  type EntityType
+  type TypeField
 } from "dyna-record";
 
 @Entity
@@ -807,16 +819,13 @@ class Image extends MyTable {
   @StringAttribute({ alias: "Url" })
   public readonly url: string;
 
-  // The foreign key lists every type it can reference, and names its type field
-  @ForeignKeyAttribute(() => [Listing, Store], {
-    alias: "OwnerId",
-    discriminator: "ownerType",
-    discriminatorAlias: "OwnerType"
-  })
+  // The foreign key lists every type it can reference
+  @ForeignKeyAttribute(() => [Listing, Store], { alias: "OwnerId" })
   public readonly ownerId: ForeignKey<Listing | Store>;
 
-  // The type field: "Listing" | "Store", declared, never decorated
-  declare readonly ownerType: EntityType<Listing | Store, "ownerId">;
+  // The type field: "Listing" | "Store", stored as OwnerType
+  @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
+  public readonly ownerType: TypeField<Listing | Store, "ownerId">;
 
   // Optional: the parent itself, typed as the union of the targets
   @BelongsTo(() => [Listing, Store], { foreignKey: "ownerId" })
@@ -825,7 +834,9 @@ class Image extends MyTable {
 ```
 
 - The foreign key is declared as `ForeignKey` (or `NullableForeignKey`) of exactly the classes the decorator lists. Listing a class the declaration leaves out, or the reverse, is a compile error.
-- The type field is declared with `declare readonly` as `EntityType<Targets, "foreignKey">` and named by `discriminator`. dyna-record stores it under its property name, or under `discriminatorAlias` when given. Its values are the targets' `type` names.
+- The type field is declared as `TypeField<Targets, "foreignKey">` and decorated with `@TypeFieldAttribute({ foreignKey })`, naming the same foreign key. Its values are the targets' `type` names. It is stored under its property name, or under `alias` when given.
+- The type field takes its nullability from the foreign key: it is optional exactly when the foreign key is nullable, and it has no `nullable` option.
+- Each of these is a compile error: a polymorphic foreign key with no type field, a type field whose `foreignKey` differs from the one its type names or is not a foreign key to the same targets, and a type field whose optionality differs from the foreign key's.
 - The BelongsTo is optional. When present, it lists the same classes as the foreign key, and its property is typed as their union.
 
 #### Writing the pair
@@ -898,10 +909,11 @@ class Tag extends MyTable {
   @StringAttribute({ alias: "Label" })
   public readonly label: string;
 
-  @ForeignKeyAttribute(() => [Listing, Store], { discriminator: "taggedType" })
+  @ForeignKeyAttribute(() => [Listing, Store])
   public readonly taggedId: ForeignKey<Listing | Store>;
 
-  declare readonly taggedType: EntityType<Listing | Store, "taggedId">;
+  @TypeFieldAttribute({ foreignKey: "taggedId" })
+  public readonly taggedType: TypeField<Listing | Store, "taggedId">;
 }
 
 // On Store and on Listing:
@@ -924,12 +936,12 @@ class Banner extends MyTable {
   public readonly caption: string;
 
   @ForeignKeyAttribute(() => [Listing, Store], {
-    nullable: true,
-    discriminator: "placementType"
+    nullable: true
   })
   public readonly placementId?: NullableForeignKey<Listing | Store>;
 
-  declare readonly placementType?: EntityType<Listing | Store, "placementId">;
+  @TypeFieldAttribute({ foreignKey: "placementId" })
+  public readonly placementType?: TypeField<Listing | Store, "placementId">;
 
   @BelongsTo(() => [Listing, Store], { foreignKey: "placementId" })
   public readonly placement?: Listing | Store;
@@ -974,13 +986,27 @@ A type the map leaves out never passes. When the write sets that type, the condi
 
 The types reject most mistakes. These are also checked when the metadata first loads, so they are caught even where the types are bypassed. Each is an error naming the entity and property, thrown from every operation, on every table, until it is fixed:
 
-- A foreign key listing several classes names no type field, or names one that is already another attribute or a relationship, or lists its own entity.
+- A foreign key listing several classes has no type field, or has two, or lists its own entity. A property typed `TypeField` without the decorator does not count, and the types cannot see the difference.
+- A type field's `foreignKey` is not a polymorphic foreign key of the same entity, or its property is also another attribute, a default field or a relationship.
 - A BelongsTo lists different classes from its foreign key, or one class for a polymorphic foreign key.
+- A BelongsTo lists a class that declares no HasOne or HasMany back through the foreign key. The parent's link takes its shape from that relationship, so without one every write to that parent would fail.
+- An entity relates to one of the targets through another relationship as well, which would store records its partition cannot tell apart. See [Relationships](#relationships).
 - A parent declares a HasOne or a two-way HasMany through the foreign key while the child declares no BelongsTo through it, so nothing would write the parent's links. Use a `uniDirectional` HasMany instead.
 - A parent declares a `uniDirectional` HasMany through the foreign key while the child declares a BelongsTo through it.
 - A parent's HasOne or HasMany names a polymorphic foreign key that does not list that parent.
 
 A polymorphic foreign key cannot scope a vector index (`scopedBy`): one scope value could name parents of different types.
+
+#### Adopting a polymorphic foreign key over existing data
+
+Rows written before a foreign key became polymorphic hold the foreign key but no type field. dyna-record resolves a polymorphic parent from the pair, so these rows need the type field before they are written again:
+
+- **Reads work.** An included parent comes back from the copy in the child's partition, and the type field reads as `undefined`.
+- **Deleting such a row leaves the parent's link behind**, because the parent it would clean up is resolved from the missing type field.
+- **Moving such a row through `update` skips removing the old parent's link** for the same reason, and a guard on its stored parent fails as having no parent.
+- **Backfilling through `update` does not work.** Setting the type field with the same foreign key counts as a move, and the transaction fails because the parent's link already exists.
+
+Backfill with a direct write instead, before the rows are updated or deleted through dyna-record. Set the type field, under its table attribute name, on every item that holds the child's attributes: the child's own row, and its link in the parent's partition. For a HasOne parent, that link's sort key is the child's type (EX: `Image`); for a HasMany or `uniDirectional` HasMany parent, it is the child's type and id (EX: `Image#<id>`).
 
 #### Ids shared across types
 
