@@ -35,13 +35,11 @@ import {
   pinPolymorphicForeignKeys
 } from "../utils/index.js";
 import OperationBase from "../OperationBase.js";
-import type {
-  UpdatedAttributes,
-  UpdateOptions,
-  UpdateOperationOptions
-} from "./types.js";
+import type { UpdatedAttributes, UpdateOperationOptions } from "./types.js";
+import { planPolymorphicMove } from "./polymorphicMovePlan.js";
 import type {
   DynamoTableItem,
+  EntityAttributeValues,
   EntityClass,
   Optional,
   WithRequired
@@ -80,9 +78,34 @@ interface BelongsToRelMetaAndKey {
 }
 
 /**
- * Lookup item to look up a belongs to entity by id
+ * The new parents a write sets, read before it, keyed by
+ * {@link newParentKey}: their type and id together, because an id is unique
+ * only within its type
  */
 type BelongsToEntityLookup = Record<string, Entity>;
+
+/**
+ * What the read before an update returns: the entity's own partition, and
+ * each new parent read from its own row
+ */
+interface FetchedBeforeUpdate {
+  /**
+   * The entity's own row and the copies of its "has" relationships
+   */
+  partitionEntities: Entity[];
+  /**
+   * The parents the update sets, read from their own rows
+   */
+  newParents: Entity[];
+}
+
+/**
+ * The {@link BelongsToEntityLookup} key of a parent
+ * @param type - The parent's entity type name
+ * @param id - The parent's id
+ * @returns The key
+ */
+const newParentKey = (type: string, id: string): string => `${type}#${id}`;
 
 /**
  * Lookup item to lookup a HasAndBelongsToManyRelationship by entity type
@@ -195,7 +218,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    */
   public async run(
     id: string,
-    attributes: UpdateOptions<DynaRecord>,
+    attributes: EntityAttributeValues,
     options?: UpdateOperationOptions<T>
   ): Promise<UpdatedAttributes<T>> {
     const referentialIntegrityCheck =
@@ -205,7 +228,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     const entityMeta = Metadata.getEntity(this.EntityClass.name);
     const entityAttrs =
       entityMeta.parseRawEntityDefinedAttributesPartial(attributes);
-    entityMeta.assertPolymorphicPairs(entityAttrs);
+    entityMeta.assertPolymorphicPairs(entityAttrs, "update");
 
     // Validated and compiled before any read or embedding call, so an invalid
     // condition costs nothing
@@ -244,12 +267,8 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       const belongsToRelMetaBeingUpdated =
         this.getBelongsToRelMetaAndKeyForUpdatedKeys(entityAttrs);
 
-      const entities = await this.preFetch(id, belongsToRelMetaBeingUpdated);
-      preFetch = this.preProcessFetchedData(
-        id,
-        entities,
-        belongsToRelMetaBeingUpdated
-      );
+      const fetched = await this.preFetch(id, belongsToRelMetaBeingUpdated);
+      preFetch = this.preProcessFetchedData(id, fetched);
 
       // The prefetched entity supplies the stored searchable value so an
       // update carrying an unchanged value skips the embedding call
@@ -325,7 +344,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @returns
    */
   private getBelongsToRelMetaAndKeyForUpdatedKeys(
-    attributes: UpdateOptions<DynaRecord>
+    attributes: EntityAttributeValues
   ): BelongsToRelMetaAndKey[] {
     return this.entityMetadata.belongsToRelationships.reduce<
       BelongsToRelMetaAndKey[]
@@ -403,29 +422,10 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
   ): void {
     if (!referentialIntegrityCheck) return;
 
-    for (const attrMeta of this.entityMetadata
-      .polymorphicForeignKeyAttributes) {
-      const foreignKey = this.entityMetadata.attributeValue(
-        attributes,
-        attrMeta.name
-      );
-      if (!isString(foreignKey)) continue;
-
-      const typeValue = this.entityMetadata.typeFieldValue(
-        attrMeta.name,
-        attributes
-      );
-      const isLinked = this.entityMetadata.belongsToOrOwnedByRelationships.some(
-        rel =>
-          rel.foreignKey === attrMeta.name &&
-          resolveRelationshipTarget(rel, typeValue) !== undefined
-      );
-      const target = attrMeta.foreignKeyTargets.find(
-        cls => cls.name === typeValue
-      );
-      if (isLinked || target === undefined) continue;
-
-      this.buildEntityExistsCondition(target, foreignKey);
+    for (const { target, id } of this.entityMetadata.unlinkedPolymorphicParents(
+      attributes
+    )) {
+      this.buildEntityExistsCondition(target, id);
     }
   }
 
@@ -448,7 +448,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
   private async preFetch(
     id: string,
     belongsToRelFkAndMetas: BelongsToRelMetaAndKey[]
-  ): Promise<Entity[]> {
+  ): Promise<FetchedBeforeUpdate> {
     const hasRelMetas = this.entityMetadata.hasRelationships.filter(
       rel => !isHasManyRelationship(rel) || rel.uniDirectional !== true
     );
@@ -496,7 +496,10 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       return acc;
     }, []);
 
-    return [...selfAndLinkedEntities, ...foreignEntities];
+    return {
+      partitionEntities: selfAndLinkedEntities,
+      newParents: foreignEntities
+    };
   }
 
   /**
@@ -514,30 +517,32 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * commits the canonical row alone. The denormalized copies are left behind
    * the canonical row permanently, with no error raised.
    *
+   * New parents are kept apart from the partition for the same reason, and
+   * looked up by type and id: two parents of different types can share an
+   * id, and so can a parent and a copy in this entity's partition.
+   *
    * @param id
-   * @param entities
-   * @param belongsToRelFkAndMetas
+   * @param fetched - The entity's partition and the new parents, as read
    * @returns
    */
   private preProcessFetchedData(
     id: string,
-    entities: Entity[],
-    belongsToRelFkAndMetas: BelongsToRelMetaAndKey[]
+    fetched: FetchedBeforeUpdate
   ): PreFetchData {
     let entityPreUpdate: Entity | undefined;
     const relatedEntities: Entity[] = [];
     const newBelongsToEntityLookup: BelongsToEntityLookup = {};
 
-    entities.forEach(entity => {
+    fetched.partitionEntities.forEach(entity => {
       if (id === entity.id && entity.type === this.EntityClass.name) {
         entityPreUpdate = entity;
-      } else if (
-        belongsToRelFkAndMetas.some(obj => obj.foreignKeyVal === entity.id)
-      ) {
-        newBelongsToEntityLookup[entity.id] = entity;
       } else {
         relatedEntities.push(entity);
       }
+    });
+
+    fetched.newParents.forEach(entity => {
+      newBelongsToEntityLookup[newParentKey(entity.type, entity.id)] = entity;
     });
 
     if (entityPreUpdate === undefined) {
@@ -566,7 +571,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @private
    */
   private buildUpdateMetadata(
-    attributes: UpdateOptions<DynaRecord>
+    attributes: EntityAttributeValues
   ): UpdateMetadata<T> {
     const updatedAttrs: UpdatedAttributes<T> = {
       ...attributes,
@@ -686,7 +691,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @private
    */
   private async applySearchableWrite(
-    attributes: UpdateOptions<DynaRecord>,
+    attributes: EntityAttributeValues,
     canonicalUpdate: CanonicalUpdateItem,
     entityPreUpdate: Optional<Entity>,
     forceEmbed: boolean
@@ -956,25 +961,13 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
   /**
    * Builds the transactions for one polymorphic BelongsTo or OwnedBy
-   * relationship. The parent is identified by the foreign key and its type
-   * field together: the old parent resolves from the stored pair, the new one
-   * from the pair after the update.
-   *
-   * - Unchanged pair: the copy in the parent's partition takes the update.
-   * - Same type, another id: the in-place foreign key change single-target
-   *   relationships use. Removing and re-adding would put two operations on
-   *   the copy in this entity's partition, which DynamoDB refuses.
-   * - Another type, or added or cleared: the old parent's link and copy are
-   *   removed and the new parent's are written, since their keys differ.
-   *
-   * A type the relationship does not cover has no link, so it adds or removes
-   * nothing here.
+   * relationship, from the plan {@link planPolymorphicMove} decides.
    *
    * @param rel - The polymorphic relationship.
    * @param entityPreUpdate - The entity as read before the update.
    * @param updatedEntity - The entity after the update.
    * @param updateExpression - The update applied to the entity's copies.
-   * @param newBelongsToEntityLookup - New parents read before the update, by id.
+   * @param newBelongsToEntityLookup - New parents read before the update, by type and id.
    * @param referentialIntegrityCheck - Whether to check that a new parent exists.
    * @private
    */
@@ -986,69 +979,52 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     newBelongsToEntityLookup: BelongsToEntityLookup,
     referentialIntegrityCheck: boolean
   ): void {
-    const entityId = entityPreUpdate.id;
-    const oldForeignKey = extractForeignKeyFromEntity(rel, entityPreUpdate);
-    const newForeignKey = extractForeignKeyFromEntity(rel, updatedEntity);
-    const oldType = this.entityMetadata.typeFieldValue(
-      rel.foreignKey,
-      entityPreUpdate
-    );
-    const newType = this.entityMetadata.typeFieldValue(
-      rel.foreignKey,
+    const plan = planPolymorphicMove(
+      this.entityMetadata,
+      rel,
+      entityPreUpdate,
       updatedEntity
     );
+    if (plan === undefined) return;
 
-    const oldRel = isString(oldForeignKey)
-      ? resolveRelationshipTarget(rel, oldType)
-      : undefined;
-    const newRel = isString(newForeignKey)
-      ? resolveRelationshipTarget(rel, newType)
-      : undefined;
-
-    if (oldForeignKey === newForeignKey && oldType === newType) {
-      if (newRel !== undefined && isString(newForeignKey)) {
+    switch (plan.kind) {
+      case "updateLink":
         this.buildUpdateBelongsToLinkedRecords(
-          entityId,
-          newRel,
-          newForeignKey,
+          entityPreUpdate.id,
+          plan.parent.rel,
+          plan.parent.foreignKey,
           updateExpression
         );
-      }
-      return;
-    }
-
-    if (
-      oldRel !== undefined &&
-      newRel !== undefined &&
-      oldType === newType &&
-      isString(oldForeignKey) &&
-      isString(newForeignKey)
-    ) {
-      this.updateForeignKeyTransactions(
-        updatedEntity,
-        newRel,
-        newForeignKey,
-        oldForeignKey,
-        newBelongsToEntityLookup,
-        referentialIntegrityCheck
-      );
-      return;
-    }
-
-    if (oldRel !== undefined && isString(oldForeignKey)) {
-      this.removeForeignKeysTransactions(entityId, oldRel, oldForeignKey);
-    }
-
-    if (newRel !== undefined && isString(newForeignKey)) {
-      this.buildPutBelongsToLinkedRecords(
-        updatedEntity,
-        newRel,
-        newForeignKey,
-        newBelongsToEntityLookup,
-        "attribute_not_exists",
-        `${this.EntityClass.name} already has an associated ${newRel.target.name}`,
-        referentialIntegrityCheck
-      );
+        return;
+      case "changeForeignKey":
+        this.updateForeignKeyTransactions(
+          updatedEntity,
+          plan.rel,
+          plan.newForeignKey,
+          plan.oldForeignKey,
+          newBelongsToEntityLookup,
+          referentialIntegrityCheck
+        );
+        return;
+      case "move":
+        if (plan.remove !== undefined) {
+          this.removeForeignKeysTransactions(
+            entityPreUpdate.id,
+            plan.remove.rel,
+            plan.remove.foreignKey
+          );
+        }
+        if (plan.add !== undefined) {
+          this.buildPutBelongsToLinkedRecords(
+            updatedEntity,
+            plan.add.rel,
+            plan.add.foreignKey,
+            newBelongsToEntityLookup,
+            "attribute_not_exists",
+            `${this.EntityClass.name} already has an associated ${plan.add.rel.target.name}`,
+            referentialIntegrityCheck
+          );
+        }
     }
   }
 
@@ -1203,13 +1179,14 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     persistToSelfCondition: "attribute_not_exists" | "attribute_exists",
     persistToSelfConditionErrMessage?: string
   ): void {
-    if (!(foreignKey in newBelongsToEntityLookup)) {
+    const lookupKey = newParentKey(relMeta.target.name, foreignKey);
+    if (!(lookupKey in newBelongsToEntityLookup)) {
       throw new NotFoundError(
         `${relMeta.target.name} does not exist: ${foreignKey}`
       );
     }
 
-    const linkedEntity = newBelongsToEntityLookup[foreignKey];
+    const linkedEntity = newBelongsToEntityLookup[lookupKey];
 
     const key = {
       [this.partitionKeyAlias]: this.EntityClass.partitionKeyValue(

@@ -212,6 +212,21 @@ export interface ForeignKeyAttributeMetadata extends AttributeMetadata {
 }
 
 /**
+ * A parent a row references through a polymorphic foreign key: the entity
+ * its type field names and the id its foreign key holds.
+ */
+export interface PolymorphicParentReference {
+  /**
+   * The parent's entity, named by the type field
+   */
+  target: EntityClass<DynaRecord>;
+  /**
+   * The parent's id, the foreign key's value
+   */
+  id: string;
+}
+
+/**
  * Attribute metadata for a polymorphic foreign key, where
  * {@link AttributeMetadata.foreignKeyTargets} and
  * {@link AttributeMetadata.typeField} are guaranteed.

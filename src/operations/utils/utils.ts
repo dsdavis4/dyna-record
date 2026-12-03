@@ -7,7 +7,6 @@ import Metadata from "../../metadata/index.js";
 import {
   doesEntityBelongToRelAsHasMany,
   doesEntityBelongToRelAsHasOne,
-  isBelongsToRelationship,
   isRelationshipMetadataWithForeignKey,
   relationshipTargets
 } from "../../metadata/utils.js";
@@ -24,7 +23,6 @@ import { type EntityAttributesOnly } from "../types.js";
  * Creates an object including
  *  - relationsLookup: Object to look up RelationshipMetadata by Entity name. A
  *    polymorphic relationship is found under each of its targets' names.
- *  - belongsToRelationships: An array of BelongsTo relationships
  * @param includedRelationships
  * @returns
  */
@@ -33,17 +31,13 @@ export const buildEntityRelationshipMetaObj = (
 ): RelationshipMetaObj => {
   return Object.values(relationships).reduce<RelationshipMetaObj>(
     (acc, rel) => {
-      if (isBelongsToRelationship(rel)) {
-        acc.belongsToRelationships.push(rel);
-      }
-
       relationshipTargets(rel).forEach(target => {
         acc.relationsLookup[target.name] = rel;
       });
 
       return acc;
     },
-    { relationsLookup: {}, belongsToRelationships: [] }
+    { relationsLookup: {} }
   );
 };
 

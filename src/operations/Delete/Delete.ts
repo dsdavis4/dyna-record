@@ -373,8 +373,6 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
     entityId: string,
     item: Entity
   ): void {
-    // A polymorphic relationship resolves to the parent the stored type field
-    // names, so only that parent's link is deleted
     this.entityMetadata
       .resolveBelongsToOrOwnedByRelationships(item)
       .filter(relMeta => isBelongsToRelationship(relMeta))

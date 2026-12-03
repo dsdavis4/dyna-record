@@ -1,8 +1,4 @@
-import type {
-  BelongsToRelationship,
-  PolymorphicBelongsToRelationship,
-  RelationshipMetadata
-} from "./metadata/index.js";
+import type { RelationshipMetadata } from "./metadata/index.js";
 import type { NativeScalarAttributeValue } from "@aws-sdk/util-dynamodb";
 import type DynaRecord from "./DynaRecord.js";
 
@@ -158,6 +154,20 @@ export type IsUnion<T, U = T> = T extends unknown
     ? false
     : true
   : false;
+
+/**
+ * An entity's attributes where the library handles every entity alike, keyed
+ * by attribute name.
+ *
+ * The operations are typed per entity at their public surface. Inside, one
+ * code path serves every entity, so it reads attributes by name. Typing those
+ * paths against the base `DynaRecord` would not do: the base declares none of
+ * an entity's own attributes, so a type built from it has no keys at all.
+ *
+ * Internal: exported for the operations in `src`, never from the package entry
+ * point.
+ */
+export type EntityAttributeValues = Record<string, unknown>;
 
 /**
  * Represents a foreign key property on an entity within a DynaRecord model
@@ -417,9 +427,6 @@ export type RelationshipLookup = Record<string, RelationshipMetadata>;
  */
 export interface RelationshipMetaObj {
   relationsLookup: RelationshipLookup;
-  belongsToRelationships: Array<
-    BelongsToRelationship | PolymorphicBelongsToRelationship
-  >;
 }
 
 /**

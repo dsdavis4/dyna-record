@@ -1,12 +1,17 @@
 import type DynaRecord from "../../DynaRecord.js";
 import { generateId } from "../../id.js";
-import type { DynamoTableItem, EntityClass } from "../../types.js";
+import type {
+  DynamoTableItem,
+  EntityAttributeValues,
+  EntityClass
+} from "../../types.js";
 import {
   type ConditionCheck,
   TransactGetBuilder,
   TransactWriteBuilder
 } from "../../dynamo-utils/index.js";
 import { entityToTableItem, isString, tableItemToEntity } from "../../utils.js";
+import { ValidationError } from "../../errors.js";
 import OperationBase from "../OperationBase.js";
 import {
   extractForeignKeyFromEntity,
@@ -16,13 +21,13 @@ import {
 } from "../utils/index.js";
 import type { CreateOptions, CreateOperationOptions } from "./types.js";
 import {
-  type EntityDefinedAttributes,
   type EntityAttributeDefaultFields,
   type EntityAttributesOnly
 } from "../types.js";
 import { isBelongsToRelationship } from "../../metadata/utils.js";
-import type { SingleTargetBelongsToOrOwnedBy } from "../../metadata/index.js";
-import Metadata from "../../metadata/index.js";
+import Metadata, {
+  type SingleTargetBelongsToOrOwnedBy
+} from "../../metadata/index.js";
 import {
   reservedVectorAttributePrefix,
   stripVectorAttributes
@@ -78,7 +83,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @returns A promise that resolves to the newly created entity with all attributes, including automatically set fields.
    * @throws If the entity already exists, a uniqueness violation error is raised.
    * @throws If a required foreign key does not correspond to an existing entity, an error is raised (unless referentialIntegrityCheck is false). A polymorphic foreign key's parent is checked under the type its type field names.
-   * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not set together, or the type field names an entity the foreign key does not reference.
+   * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not set together, are passed as `null` (leave both out for no parent), or the type field names an entity the foreign key does not reference.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
    */
   public async run(
@@ -90,7 +95,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
 
     const entityAttrs =
       this.entityMetadata.parseRawEntityDefinedAttributes(attributes);
-    this.entityMetadata.assertPolymorphicPairs(entityAttrs);
+    this.entityMetadata.assertPolymorphicPairs(entityAttrs, "create");
 
     // Validated and compiled before the parent read and any embedding call, so
     // an invalid condition costs nothing
@@ -118,9 +123,14 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     void searchableWrite?.vectorPromise.catch(() => undefined);
 
     this.buildPutItemTransaction(tableItem, entityData.id);
+
+    const parentRelationships =
+      this.entityMetadata.resolveBelongsToOrOwnedByRelationships(entityData);
+
     this.buildBelongsToTransactions(
       entityData,
       tableItem,
+      parentRelationships,
       referentialIntegrityCheck
     );
     this.buildStandaloneForeignKeyConditionChecks(
@@ -133,7 +143,10 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     );
 
     // Attempt to fetch all belongs-to entities to properly create reverse denormalization links
-    const belongsToTableItems = await this.getBelongsToTableItems(entityData);
+    const belongsToTableItems = await this.getBelongsToTableItems(
+      entityData,
+      parentRelationships
+    );
 
     // If there are any belongs-to relationships, add the inverse link records into the new entity's partition
     if (belongsToTableItems.length > 0) {
@@ -181,12 +194,12 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @private
    */
   private startSearchableEmbed(
-    entityAttrs: EntityDefinedAttributes<DynaRecord>
+    entityAttrs: EntityAttributeValues
   ): Optional<{ vectorAttribute: string; vectorPromise: Promise<number[]> }> {
     const searchableMeta = this.entityMetadata.searchableAttribute;
     if (searchableMeta === undefined) return undefined;
 
-    const value = entityAttrs[searchableMeta.name as keyof typeof entityAttrs];
+    const value = entityAttrs[searchableMeta.name];
     if (!isString(value) || value === "") return undefined;
 
     // Metadata initialization guarantees every searchable entity has
@@ -219,14 +232,14 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @private
    */
   private buildReservedAttributes(
-    entityAttrs: EntityDefinedAttributes<DynaRecord>
+    entityAttrs: EntityAttributeValues
   ): EntityAttributesOnly<DynaRecord> {
     const { idField } = this.entityMetadata;
 
     const id =
       idField === undefined
         ? generateId()
-        : entityAttrs[idField as keyof typeof entityAttrs];
+        : this.customIdOf(entityAttrs, idField);
 
     const createdAt = new Date();
 
@@ -284,26 +297,28 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    *
    * @param entityData - The complete set of entity attributes for the new entity.
    * @param tableItem - The main entity's DynamoDB table item.
+   * @param parentRelationships - The entity's BelongsTo and OwnedBy relationships, resolved for the new row.
    * @param referentialIntegrityCheck - Whether to perform referential integrity checks.
    * @private
    */
   private buildBelongsToTransactions(
     entityData: EntityAttributesOnly<DynaRecord>,
     tableItem: DynamoTableItem,
+    parentRelationships: SingleTargetBelongsToOrOwnedBy[],
     referentialIntegrityCheck: boolean
   ): void {
     const tableName = this.tableMetadata.name;
 
-    const relMetadata =
-      this.entityMetadata.resolveBelongsToOrOwnedByRelationships(entityData);
-
-    for (const relMeta of relMetadata) {
+    for (const relMeta of parentRelationships) {
       const foreignKey = extractForeignKeyFromEntity(relMeta, entityData);
 
       if (foreignKey != null) {
         // Ensure referenced entity exists before linking
         if (referentialIntegrityCheck) {
-          this.buildRelationshipExistsConditionTransaction(relMeta, foreignKey);
+          this.buildRelationshipExistsConditionTransaction(
+            relMeta.target,
+            foreignKey
+          );
         }
 
         const key = buildBelongsToLinkKey(
@@ -383,38 +398,36 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
   ): void {
     if (!referentialIntegrityCheck) return;
 
-    const linkedForeignKeys = new Set<string>(
-      this.entityMetadata
-        .resolveBelongsToOrOwnedByRelationships(entityData)
-        .map(relMeta => relMeta.foreignKey)
-    );
+    for (const { target, id } of this.entityMetadata.unlinkedPolymorphicParents(
+      entityData
+    )) {
+      this.buildRelationshipExistsConditionTransaction(target, id);
+    }
+  }
 
-    for (const attrMeta of this.entityMetadata
-      .polymorphicForeignKeyAttributes) {
-      if (linkedForeignKeys.has(attrMeta.name)) continue;
-
-      const foreignKey = entityData[attrMeta.name as keyof typeof entityData];
-      const typeValue = this.entityMetadata.typeFieldValue(
-        attrMeta.name,
-        entityData
-      );
-      const target = attrMeta.foreignKeyTargets.find(
-        cls => cls.name === typeValue
-      );
-      if (!isString(foreignKey) || target === undefined) continue;
-
-      this.#transactionBuilder.addConditionCheck(
-        {
-          TableName: this.tableMetadata.name,
-          Key: {
-            [this.partitionKeyAlias]: target.partitionKeyValue(foreignKey),
-            [this.sortKeyAlias]: target.name
-          },
-          ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-        },
-        `${target.name} with ID '${foreignKey}' does not exist`
+  /**
+   * Returns the id an `@IdAttribute` supplies for the new entity.
+   *
+   * `@IdAttribute` accepts only string attributes, and the schema has already
+   * validated this one, so a non-string can only arrive by bypassing both.
+   *
+   * @param entityAttrs - The validated attributes being created.
+   * @param idField - The attribute marked `@IdAttribute`.
+   * @returns The id.
+   * @throws {ValidationError} When the attribute does not hold a string.
+   * @private
+   */
+  private customIdOf(
+    entityAttrs: EntityAttributeValues,
+    idField: string
+  ): string {
+    const id = entityAttrs[idField];
+    if (!isString(id)) {
+      throw new ValidationError(
+        `${this.EntityClass.name}.${idField} is the entity's id and must be a string`
       );
     }
+    return id;
   }
 
   /**
@@ -426,19 +439,21 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * - If no relationships or no foreign keys are present, returns an empty array.
    *
    * @param entityData - The attributes of the entity being created.
+   * @param parentRelationships - The entity's BelongsTo and OwnedBy relationships, resolved for the new row.
    * @returns A promise that resolves to an array of related DynamoDB items.
    * @private
    */
   private async getBelongsToTableItems(
-    entityData: EntityAttributesOnly<DynaRecord>
+    entityData: EntityAttributesOnly<DynaRecord>,
+    parentRelationships: SingleTargetBelongsToOrOwnedBy[]
   ): Promise<DynamoTableItem[]> {
     const { name: tableName } = this.tableMetadata;
     const transactionBuilder = new TransactGetBuilder(
       this.tableMetadata.dynamo
     );
-    const belongsToRelMetas = this.entityMetadata
-      .resolveBelongsToOrOwnedByRelationships(entityData)
-      .filter(relMeta => isBelongsToRelationship(relMeta));
+    const belongsToRelMetas = parentRelationships.filter(relMeta =>
+      isBelongsToRelationship(relMeta)
+    );
 
     belongsToRelMetas.forEach(relMeta => {
       const fk = extractForeignKeyFromEntity(relMeta, entityData);
@@ -465,28 +480,28 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
   }
 
   /**
-   * Adds a condition check transaction to ensure that the entity referenced by a "BelongsTo" foreign key exists.
+   * Adds a condition check transaction to ensure that the entity a foreign key references exists.
    *
    * **What it does:**
    * - Checks the existence of the related entity before creating the link item.
    * - If the related entity does not exist, the transaction will fail, preventing creation of dangling references.
    *
-   * @param rel - The "BelongsTo" relationship metadata.
+   * @param target - The entity the foreign key references.
    * @param relationshipId - The foreign key value referencing the related entity.
    * @private
    */
   private buildRelationshipExistsConditionTransaction(
-    rel: SingleTargetBelongsToOrOwnedBy,
+    target: EntityClass<DynaRecord>,
     relationshipId: string
   ): void {
     const { name: tableName } = this.tableMetadata;
-    const errMsg = `${rel.target.name} with ID '${relationshipId}' does not exist`;
+    const errMsg = `${target.name} with ID '${relationshipId}' does not exist`;
 
     const conditionCheck: ConditionCheck = {
       TableName: tableName,
       Key: {
-        [this.partitionKeyAlias]: rel.target.partitionKeyValue(relationshipId),
-        [this.sortKeyAlias]: rel.target.name
+        [this.partitionKeyAlias]: target.partitionKeyValue(relationshipId),
+        [this.sortKeyAlias]: target.name
       },
       ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
     };

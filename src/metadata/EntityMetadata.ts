@@ -12,11 +12,13 @@ import type {
   BelongsToOrOwnedByRelationship,
   ForeignKeyAttributeMetadata,
   PolymorphicForeignKeyAttributeMetadata,
+  PolymorphicParentReference,
   SingleTargetBelongsToOrOwnedBy
 } from "./index.js";
 import type DynaRecord from "../DynaRecord.js";
 import { ValidationError } from "../errors.js";
-import { type EntityDefinedAttributes } from "../operations/index.js";
+import { isString } from "../utils.js";
+import type { EntityAttributeValues } from "../types.js";
 import Metadata from "./index.js";
 import {
   isBelongsToRelationship,
@@ -85,12 +87,12 @@ class EntityMetadata {
   /**
    * Zod schema for runtime validation on entity attributes. Validates all attributes (used on Create)
    */
-  #schema?: ZodType;
+  #schema?: ZodType<EntityAttributeValues>;
 
   /**
    * Zod schema for runtime validation on entity attributes. Validates partial attributes (used on Update)
    */
-  #schemaPartial?: ZodType;
+  #schemaPartial?: ZodType<EntityAttributeValues>;
 
   /**
    * Object containing zod attributes. Built programmatically via decorators and used to create schemas
@@ -133,8 +135,8 @@ class EntityMetadata {
    * @param attributes
    */
   public parseRawEntityDefinedAttributes(
-    attributes: EntityDefinedAttributes<DynaRecord>
-  ): EntityDefinedAttributes<DynaRecord> {
+    attributes: EntityAttributeValues
+  ): EntityAttributeValues {
     if (this.#schema === undefined) {
       const tableMeta = Metadata.getTable(this.tableClassName);
       const omitKeys = this.filterReservedKeys(
@@ -145,9 +147,7 @@ class EntityMetadata {
     }
 
     try {
-      return this.#schema.parse(
-        attributes
-      ) as EntityDefinedAttributes<DynaRecord>;
+      return this.#schema.parse(attributes);
     } catch (error) {
       throw this.buildValidationError(error);
     }
@@ -161,8 +161,8 @@ class EntityMetadata {
    * @param attributes
    */
   public parseRawEntityDefinedAttributesPartial(
-    attributes: Partial<EntityDefinedAttributes<DynaRecord>>
-  ): Partial<EntityDefinedAttributes<DynaRecord>> {
+    attributes: EntityAttributeValues
+  ): EntityAttributeValues {
     if (this.#schemaPartial === undefined) {
       const tableMeta = Metadata.getTable(this.tableClassName);
       const omitKeys = this.filterReservedKeys(
@@ -186,9 +186,7 @@ class EntityMetadata {
     }
 
     try {
-      return this.#schemaPartial.parse(attributes) as Partial<
-        EntityDefinedAttributes<DynaRecord>
-      >;
+      return this.#schemaPartial.parse(attributes);
     } catch (error) {
       throw this.buildValidationError(error);
     }
@@ -328,6 +326,40 @@ class EntityMetadata {
   }
 
   /**
+   * Returns the parents a row references through polymorphic foreign keys
+   * whose target, for this row, no BelongsTo or OwnedBy relationship covers.
+   *
+   * A covered parent's existence is checked along with its link. An uncovered
+   * one gets no link, so a write checks its existence on its own, as it does
+   * for a standalone foreign key. A foreign key that is unset, or whose type
+   * field names no target, references no parent here.
+   *
+   * @param row - The attributes being written, keyed by attribute name.
+   * @returns Each uncovered parent's entity and id.
+   */
+  public unlinkedPolymorphicParents(row: object): PolymorphicParentReference[] {
+    const linkedForeignKeys = new Set<string>(
+      this.resolveBelongsToOrOwnedByRelationships(row).map(
+        relMeta => relMeta.foreignKey
+      )
+    );
+
+    return this.polymorphicForeignKeyAttributes.reduce<
+      PolymorphicParentReference[]
+    >((acc, attrMeta) => {
+      if (linkedForeignKeys.has(attrMeta.name)) return acc;
+
+      const id = this.attributeValue(row, attrMeta.name);
+      const typeValue = this.typeFieldValue(attrMeta.name, row);
+      const target = attrMeta.foreignKeyTargets.find(
+        cls => cls.name === typeValue
+      );
+      if (isString(id) && target !== undefined) acc.push({ target, id });
+      return acc;
+    }, []);
+  }
+
+  /**
    * Returns the value a row stores in the type field of a foreign key, or
    * `undefined` when the foreign key is not polymorphic.
    *
@@ -348,9 +380,7 @@ class EntityMetadata {
    * @param attribute - The attribute's name.
    */
   public attributeValue(row: object, attribute: string): unknown {
-    // Rows reach here as entity-shaped objects whose keys are only known by
-    // name at run time; this is the one place they are read by that name
-    return (row as Record<string, unknown>)[attribute];
+    return Reflect.get(row, attribute);
   }
 
   /**
@@ -358,10 +388,19 @@ class EntityMetadata {
    * field without the other. The pair identifies the parent, so both are set,
    * both are cleared, or neither is written.
    *
+   * A create has no pair to clear: an entity created with no parent leaves
+   * both out. A `null` pair there would be stored as `NULL` rather than
+   * absent, which the pin on every later update and delete reads as a parent
+   * being set, so it is rejected as the create's input type already rejects it.
+   *
    * @param attributes - The attributes being written, keyed by attribute name.
-   * @throws {ValidationError} When a polymorphic foreign key and its type field are not written together.
+   * @param operation - The write, which decides whether the pair may be cleared.
+   * @throws {ValidationError} When a polymorphic foreign key and its type field are not written together, or a create passes `null` for them.
    */
-  public assertPolymorphicPairs(attributes: object): void {
+  public assertPolymorphicPairs(
+    attributes: object,
+    operation: "create" | "update"
+  ): void {
     for (const { name, typeField } of this.polymorphicForeignKeyAttributes) {
       const key = this.attributeValue(attributes, name);
       const type = this.attributeValue(attributes, typeField);
@@ -369,11 +408,17 @@ class EntityMetadata {
       const hasType = type !== undefined;
       const keySet = hasKey && key !== null;
       const typeSet = hasType && type !== null;
+      const entityName = this.EntityClass.name;
 
       if (hasKey !== hasType || keySet !== typeSet) {
-        const entityName = this.EntityClass.name;
         throw new ValidationError(
           `${entityName}.${name} and ${entityName}.${typeField} identify the parent together: set both, clear both, or leave both out`
+        );
+      }
+
+      if (operation === "create" && hasKey && !keySet) {
+        throw new ValidationError(
+          `${entityName}.${name} and ${entityName}.${typeField} cannot be null on create: leave both out to create the entity with no parent`
         );
       }
     }
