@@ -17,6 +17,8 @@
 
   Two existing messages change. A delete without a write condition, of an entity with relationships, whose row another writer deleted between the read and the commit, used to report success (a polymorphic entity with a parent failed with `… does not exist` instead). It now fails with `Order with ID 'order-1' was deleted by a concurrent write after it was read`. And when a pin and a write condition's guard both fail on the same row, the concurrent change is reported, not a `WriteConditionFailedError`, because the guard was evaluated against a row that changed under it.
 
+- **A parent delete builds the same transaction on every run.** It re-reads the children whose foreign keys it clears concurrently, and queued each clear as its re-read returned, so the order of the child clears, the order of `TransactionWriteFailedError.errors`, and the condition placeholders varied with network timing. The clears now queue in the order the delete read the children; the re-reads still run concurrently.
+
 ## 3.6.0 - 2026-12-02
 
 ### Added

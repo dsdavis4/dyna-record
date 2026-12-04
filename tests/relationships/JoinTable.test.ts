@@ -1595,6 +1595,7 @@ describe("JoinTable", () => {
             { Code: "None" },
             {
               Code: "ConditionalCheckFailed",
+              Message: "The conditional request failed",
               Item: {
                 PK: { S: "Supplier#s1" },
                 SK: { S: "Supplier" },
@@ -1624,8 +1625,10 @@ describe("JoinTable", () => {
           expect(e.errors[0].guards).toEqual([
             { kind: "foreignKey", name: "supplierId" }
           ]);
+          // DynamoDB's own message stays; only the returned row is removed
           expect(e.cause.CancellationReasons[1]).toEqual({
-            Code: "ConditionalCheckFailed"
+            Code: "ConditionalCheckFailed",
+            Message: "The conditional request failed"
           });
           // Both link rows were in the one cancelled transaction
           expect(mockTransactWriteCommand.mock.calls).toEqual([

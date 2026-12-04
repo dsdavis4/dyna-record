@@ -171,9 +171,18 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       ownRow
     );
 
+    // The children are re-read concurrently, but each clear queues its items
+    // only after the one before it, in the order the delete read them, so the
+    // transaction is the same on every run
+    let previousClear: Promise<void> = Promise.resolve();
     await Promise.all(
       preFetchRes.linkedEntitiesWithFkRef.map(async entity => {
-        await this.buildNullifyForeignKeyTransaction(entity);
+        const clear = this.buildNullifyForeignKeyTransaction(
+          entity,
+          previousClear
+        );
+        previousClear = clear.catch(() => undefined);
+        await clear;
       })
     );
 
@@ -424,8 +433,12 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * If the item being deleted has a foreign key reference, nullify the associated relationship's ForeignKey attribute
    * If the ForeignKey is non nullable than it throws a NullConstraintViolationError
    * @param item
+   * @param buildAfter - Resolves when the clear before this one has queued its items
    */
-  private async buildNullifyForeignKeyTransaction(item: Entity): Promise<void> {
+  private async buildNullifyForeignKeyTransaction(
+    item: Entity,
+    buildAfter: Promise<void>
+  ): Promise<void> {
     const relMeta = this.#relationsLookup[item.type];
 
     // The relationship to a linked child is this entity's HasOne or HasMany,
@@ -449,7 +462,8 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       } else {
         const op = new UpdateDryRun<typeof item>(
           relMeta.target,
-          this.#transactionBuilder
+          this.#transactionBuilder,
+          buildAfter
         );
 
         // A polymorphic foreign key is cleared with its type field: the pair

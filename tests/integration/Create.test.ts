@@ -10791,6 +10791,7 @@ describe("Create with write conditions", () => {
             { Code: "None" },
             {
               Code: "ConditionalCheckFailed",
+              Message: "The conditional request failed",
               Item: {
                 PK: { S: "Customer#c1" },
                 SK: { S: "Customer" },
@@ -10823,8 +10824,10 @@ describe("Create with write conditions", () => {
           expect(e.errors[0].guards).toEqual([
             { kind: "relationship", name: "customer" }
           ]);
+          // DynamoDB's own message stays; only the returned row is removed
           expect(e.cause.CancellationReasons[1]).toEqual({
-            Code: "ConditionalCheckFailed"
+            Code: "ConditionalCheckFailed",
+            Message: "The conditional request failed"
           });
           expect(mockTransactWriteCommand.mock.calls).toEqual([
             [{ TransactItems: sentItems }]

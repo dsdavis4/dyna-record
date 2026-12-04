@@ -761,47 +761,51 @@ describe("Delete", () => {
       }
     });
 
-    it("will throw an error if it fails to delete denormalized records in its own partition", async () => {
+    it("will throw an error naming each child it could not clear, when the children were deleted after it read them", async () => {
       expect.assertions(7);
-
       mockSend
         .mockReturnValueOnce(undefined) // Query
         .mockReturnValueOnce(undefined) // Query
         .mockReturnValueOnce(undefined) // Query
-        // TransactWrite
+        // TransactWrite: the Pet's and the Home's clears require their rows
+        // to exist, so DynamoDB fails them, returning no row, when another
+        // writer deleted both children after the delete read them
         .mockImplementationOnce(() => {
           mockTransact();
           throw new TransactionCanceledException({
             message: "MockMessage",
             CancellationReasons: [
               { Code: "None" },
+              {
+                Code: "ConditionalCheckFailed",
+                Message: "The conditional request failed"
+              },
+              {
+                Code: "ConditionalCheckFailed",
+                Message: "The conditional request failed"
+              },
               { Code: "None" },
               { Code: "None" },
               { Code: "None" },
-              { Code: "ConditionalCheckFailed" },
               { Code: "None" },
-              { Code: "None" },
-              { Code: "ConditionalCheckFailed" }
+              { Code: "None" }
             ],
             $metadata: {}
           });
         });
 
-      try {
-        await Person.delete("123");
-      } catch (e: any) {
-        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
-        expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#123","SK":"Pet#001"}'
-          ),
-          new ConditionalCheckFailedError(
-            'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#123","SK":"Home"}'
-          )
-        ]);
+      const e = await Person.delete("123").catch((error: unknown) => error);
 
-        dbOperationAssertions();
-      }
+      expect(e).toBeInstanceOf(TransactionWriteFailedError);
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Pet with ID '001' does not exist"
+        ),
+        new ConditionalCheckFailedError(
+          "ConditionalCheckFailed: Home with ID '002' does not exist"
+        )
+      ]);
+      dbOperationAssertions();
     });
   });
 
@@ -6749,6 +6753,40 @@ describe("Delete with write conditions", () => {
             addressHomeLink
           ]
         });
+    });
+
+    it("queues each child clear in the order it read the children, whichever re-read returns first", async () => {
+      expect.assertions(2);
+
+      const pet = { ...petPersonLink, PK: "Pet#001", SK: "Pet" };
+      const home = { ...homePersonLink, PK: "Home#002", SK: "Home" };
+
+      await Person.delete("123");
+      const inOrder = mockTransactWriteCommand.mock.calls;
+
+      vi.clearAllMocks();
+      mockQuery.mockReset();
+      mockQuery
+        .mockResolvedValueOnce({
+          Items: [person, petPersonLink, homePersonLink]
+        })
+        // The Pet's re-read returns only after the Home's
+        .mockImplementationOnce(
+          async () =>
+            await new Promise(resolve =>
+              setTimeout(() => {
+                resolve({ Items: [pet] });
+              }, 20)
+            )
+        )
+        .mockResolvedValueOnce({ Items: [home, addressHomeLink] });
+
+      const deleted = Person.delete("123");
+      await vi.advanceTimersByTimeAsync(20);
+      await deleted;
+
+      expect(mockedQueryCommand.mock.calls).toEqual(queries);
+      expect(mockTransactWriteCommand.mock.calls).toEqual(inOrder);
     });
 
     it("fails as a concurrent change when a child it clears moved to another parent after it was read", async () => {

@@ -304,6 +304,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
       const fetched = await this.preFetch(id, belongsToRelMetaBeingUpdated);
       preFetch = this.preProcessFetchedData(id, fetched);
+      await this.readyToBuild();
 
       // The prefetched entity supplies the stored searchable value so an
       // update carrying an unchanged value skips the embedding call
@@ -381,6 +382,17 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
   protected async commitTransaction(): Promise<void> {
     await this.transactionBuilder.executeTransaction();
+  }
+
+  /**
+   * Resolves when the update may queue the items it builds from its read.
+   * Overridden by {@link UpdateDryRun}: the child clears of a parent delete
+   * read concurrently but must queue in a fixed order, so the transaction,
+   * the order of its errors and its placeholders are the same on every run
+   * @returns Immediately for ordinary updates
+   */
+  protected async readyToBuild(): Promise<void> {
+    // An ordinary update builds as soon as its read returns
   }
 
   /**
