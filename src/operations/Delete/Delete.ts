@@ -1,7 +1,8 @@
 import type DynaRecord from "../../DynaRecord.js";
 import {
   TransactWriteBuilder,
-  TransactionWriteFailedError
+  TransactionWriteFailedError,
+  type TransactConditionRow
 } from "../../dynamo-utils/index.js";
 import { NotFoundError, NullConstraintViolationError } from "../../errors.js";
 import Metadata from "../../metadata/index.js";
@@ -19,7 +20,7 @@ import type {
 } from "../../types.js";
 import { isKeyOfObject } from "../../utils.js";
 import OperationBase from "../OperationBase.js";
-import type { QueryResults, QueryResult } from "../Query/index.js";
+import { Query, type QueryResults, type QueryResult } from "../Query/index.js";
 import { UpdateDryRun } from "../Update/index.js";
 import {
   type CompiledWriteCondition,
@@ -27,7 +28,11 @@ import {
   buildBelongsToLinkKey,
   buildEntityRelationshipMetaObj,
   compileWriteCondition,
-  pinPolymorphicForeignKeys
+  concurrentlyDeletedRow,
+  existingEntityRow,
+  pinParentReference,
+  pinPolymorphicForeignKeys,
+  pinUpdatedAt
 } from "../utils/index.js";
 import type { DeleteOperationOptions, DeleteOptions } from "./types.js";
 
@@ -47,6 +52,20 @@ interface PreFetchResult {
    * This indicates it needs to have a foreign key nullified
    */
   linkedEntitiesWithFkRef: QueryResults<DynaRecord>;
+  /**
+   * The entity's own row as stored when read
+   */
+  storedSelf?: DynamoTableItem;
+}
+
+/**
+ * A child whose foreign key the delete clears, by the foreign key that
+ * references the entity being deleted
+ */
+interface ClearedChild {
+  Child: EntityClass<DynaRecord>;
+  id: string;
+  foreignKey: string;
 }
 
 /**
@@ -66,6 +85,12 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
   readonly #sortKeyField: string;
   readonly #relationsLookup: RelationshipLookup;
   readonly #validationErrors: Error[] = [];
+
+  /**
+   * The children whose foreign key the delete clears, each pinned to still
+   * reference the entity once its clear is queued
+   */
+  readonly #clearedChildren: ClearedChild[] = [];
 
   /**
    * The caller's compiled write condition, when the delete carries one. A
@@ -103,6 +128,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param id
    * @param options - Optional operation options: a write condition
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
+   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when the entity's own row (for an entity with relationships) changed or was deleted between the read and the write, or a child whose foreign key it clears no longer references it.
    */
   public async run(
     id: string,
@@ -135,16 +161,28 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
 
     this.buildDeleteOwnedByRelationships(preFetchRes.self);
 
+    const ownRow = this.ownRow(id);
+
     // The links deleted above were chosen from the stored polymorphic pairs
     pinPolymorphicForeignKeys(
       this.EntityClass,
       preFetchRes.self,
-      this.#transactionBuilder
+      this.#transactionBuilder,
+      ownRow
     );
 
+    // The children are re-read concurrently, but each clear queues its items
+    // only after the one before it, in the order the delete read them, so the
+    // transaction is the same on every run
+    let previousClear: Promise<void> = Promise.resolve();
     await Promise.all(
       preFetchRes.linkedEntitiesWithFkRef.map(async entity => {
-        await this.buildNullifyForeignKeyTransaction(entity);
+        const clear = this.buildNullifyForeignKeyTransaction(
+          entity,
+          previousClear
+        );
+        previousClear = clear.catch(() => undefined);
+        await clear;
       })
     );
 
@@ -171,7 +209,50 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       });
     }
 
+    this.pinReadRows(id, preFetchRes.storedSelf, ownRow);
+
     await this.#transactionBuilder.executeTransaction();
+  }
+
+  /**
+   * Pins the rows the delete was built from, once every library item is
+   * queued and after the write condition's pins, so those keep reporting
+   * their own failures first:
+   * - the entity's own row, to the `updatedAt` it was read with: the links
+   *   and copies the delete removes were chosen from its read of the
+   *   partition. An entity with no relationships removes nothing it read, and
+   *   is not pinned. A link another write adds to the partition after the
+   *   read touches no pinned row, so it is not detected
+   * - each child whose foreign key it clears, to still reference the entity.
+   *   Each pin merges onto the clear the awaited dry runs queued on the
+   *   child's row; added before, it would put a check on the row that the
+   *   clear could not be queued onto
+   * @param id - The id of the entity being deleted
+   * @param storedSelf - The entity's own row as stored when read
+   * @param ownRow - The entity's own row, as its pins report it when missing
+   * @private
+   */
+  private pinReadRows(
+    id: string,
+    storedSelf: DynamoTableItem,
+    ownRow: TransactConditionRow
+  ): void {
+    if (this.pinsOwnRow()) {
+      pinUpdatedAt(this.EntityClass, id, storedSelf, this.#transactionBuilder, {
+        row: ownRow
+      });
+    }
+
+    for (const { Child, id: childId, foreignKey } of this.#clearedChildren) {
+      pinParentReference(
+        Child,
+        childId,
+        foreignKey,
+        this.EntityClass,
+        id,
+        this.#transactionBuilder
+      );
+    }
   }
 
   /**
@@ -180,14 +261,15 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @returns - The item and its associated links denormalized
    */
   private async preFetch(id: string): Promise<Required<PreFetchResult>> {
-    const items = await this.EntityClass.query<DynaRecord>(id, {
-      consistentRead: true
-    });
+    const rows = await new Query<DynaRecord>(
+      this.EntityClass
+    ).runWithStoredItems(id, { consistentRead: true });
 
-    const prefetchResult = items.reduce<PreFetchResult>(
-      (acc, item) => {
+    const prefetchResult = rows.reduce<PreFetchResult>(
+      (acc, { entity: item, item: storedItem }) => {
         if (this.isOwnRow(item)) {
           acc.self = item;
+          acc.storedSelf = storedItem;
         } else if (item.id === id && item instanceof this.EntityClass) {
           // The entity's link copy as its own one-way HasMany parent. It is
           // deleted with the entity's other owned-by links, and its foreign
@@ -204,14 +286,18 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       { linkedEntities: [], linkedEntitiesWithFkRef: [] }
     );
 
-    if (prefetchResult.self === undefined) {
+    if (
+      prefetchResult.self === undefined ||
+      prefetchResult.storedSelf === undefined
+    ) {
       throw new NotFoundError(`Item does not exist: ${id}`);
     }
 
     return {
       self: prefetchResult.self,
       linkedEntities: prefetchResult.linkedEntities,
-      linkedEntitiesWithFkRef: prefetchResult.linkedEntitiesWithFkRef
+      linkedEntitiesWithFkRef: prefetchResult.linkedEntitiesWithFkRef,
+      storedSelf: prefetchResult.storedSelf
     };
   }
 
@@ -247,14 +333,15 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param self
    */
   private buildDeleteSelfTransactions(self: Entity): void {
-    // A delete carrying a write condition deletes the row only if it still
-    // exists, so a row deleted after the earlier read is reported as not-found
-    // rather than as a failed condition
+    // A guarded or pinned delete deletes the row only if it still exists, so a
+    // row deleted after the earlier read is reported (as not found, or as a
+    // concurrent delete) rather than reported as deleted. A pin that the row
+    // still has no updatedAt would hold on a missing row by itself
     this.buildDeleteEntityTransaction(
       self,
-      this.guardsAnything()
+      this.guardsAnything() || this.pinsOwnRow()
         ? {
-            errorMessage: `${this.EntityClass.name} with ID '${self.id}' does not exist`,
+            errorMessage: this.ownRow(self.id).missingRowMessage,
             conditionExpression: `attribute_exists(${this.partitionKeyAlias})`
           }
         : {
@@ -262,6 +349,28 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           }
     );
     this.buildDeleteAssociatedBelongsTransaction(self.id, self);
+  }
+
+  /**
+   * Whether the delete pins the entity's own row: it does when the entity
+   * has relationships, because what it removes is then chosen from its read
+   * @returns Whether the own row is pinned
+   */
+  private pinsOwnRow(): boolean {
+    return this.entityMetadata.allRelationships.length > 0;
+  }
+
+  /**
+   * The entity's own row, as its pins report it when it is missing at commit.
+   * A guarded delete keeps reporting a missing row as not found; otherwise a
+   * row deleted since the read is reported as a concurrent delete
+   * @param id - The entity's id
+   * @returns The row
+   */
+  private ownRow(id: string): TransactConditionRow {
+    return this.guardsAnything()
+      ? existingEntityRow(this.EntityClass, id)
+      : concurrentlyDeletedRow(this.EntityClass, id);
   }
 
   /**
@@ -324,8 +433,12 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * If the item being deleted has a foreign key reference, nullify the associated relationship's ForeignKey attribute
    * If the ForeignKey is non nullable than it throws a NullConstraintViolationError
    * @param item
+   * @param buildAfter - Resolves when the clear before this one has queued its items
    */
-  private async buildNullifyForeignKeyTransaction(item: Entity): Promise<void> {
+  private async buildNullifyForeignKeyTransaction(
+    item: Entity,
+    buildAfter: Promise<void>
+  ): Promise<void> {
     const relMeta = this.#relationsLookup[item.type];
 
     // The relationship to a linked child is this entity's HasOne or HasMany,
@@ -349,7 +462,8 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       } else {
         const op = new UpdateDryRun<typeof item>(
           relMeta.target,
-          this.#transactionBuilder
+          this.#transactionBuilder,
+          buildAfter
         );
 
         // A polymorphic foreign key is cleared with its type field: the pair
@@ -359,6 +473,11 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           ...(attrMeta?.typeField !== undefined && {
             [attrMeta.typeField]: null
           })
+        });
+        this.#clearedChildren.push({
+          Child: relMeta.target,
+          id: item.id,
+          foreignKey: relMeta.foreignKey
         });
       }
     }

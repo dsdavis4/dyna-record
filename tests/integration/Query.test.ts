@@ -32,6 +32,7 @@ import {
   type MockTableEntityTableItem
 } from "./utils.js";
 import {
+  Query,
   type QueryResults,
   type EntityAttributesInstance,
   type TypedFilterParams,
@@ -164,6 +165,80 @@ class NestedListsEntity extends MockTable {
 describe("Query", () => {
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("an entity partition with its stored items", () => {
+    const customerItem = {
+      PK: "Customer#123",
+      SK: "Customer",
+      Id: "123",
+      Type: "Customer",
+      Name: "Some Customer",
+      Address: "11 Some St",
+      CreatedAt: "2021-09-15T04:26:31.148Z",
+      // Written outside the library, in a form a Date would not turn back into
+      UpdatedAt: "2022-09-15"
+    };
+    const orderItem = {
+      PK: "Customer#123",
+      SK: "Order#001",
+      Id: "001",
+      Type: "Order",
+      CustomerId: "123",
+      PaymentMethodId: "987",
+      OrderDate: "2022-10-17T09:31:15.148Z",
+      CreatedAt: "2021-10-15T09:31:15.148Z",
+      UpdatedAt: "2022-10-16T09:31:15.148Z"
+    };
+
+    it("sends the query an entity id query sends and returns each entity with the item as stored", async () => {
+      expect.assertions(4);
+
+      mockQuery.mockResolvedValue({ Items: [customerItem, orderItem] });
+
+      await Customer.query("123", {
+        consistentRead: true,
+        filter: { type: ["Customer", "Order"] }
+      });
+      const results = await new Query(Customer).runWithStoredItems("123", {
+        consistentRead: true,
+        filter: { type: ["Customer", "Order"] }
+      });
+
+      const [publicQuery, storedItemsQuery] = mockedQueryCommand.mock.calls;
+      expect(storedItemsQuery).toEqual(publicQuery);
+      expect(results).toEqual([
+        {
+          entity: {
+            pk: "Customer#123",
+            sk: "Customer",
+            id: "123",
+            type: "Customer",
+            name: "Some Customer",
+            address: "11 Some St",
+            createdAt: new Date("2021-09-15T04:26:31.148Z"),
+            updatedAt: new Date("2022-09-15")
+          },
+          item: customerItem
+        },
+        {
+          entity: {
+            pk: "Customer#123",
+            sk: "Order#001",
+            id: "001",
+            type: "Order",
+            customerId: "123",
+            paymentMethodId: "987",
+            orderDate: new Date("2022-10-17T09:31:15.148Z"),
+            createdAt: new Date("2021-10-15T09:31:15.148Z"),
+            updatedAt: new Date("2022-10-16T09:31:15.148Z")
+          },
+          item: orderItem
+        }
+      ]);
+      expect(results[0].entity).toBeInstanceOf(Customer);
+      expect(results[1].entity).toBeInstanceOf(Order);
+    });
   });
 
   describe("polymorphic foreign keys", () => {

@@ -13,7 +13,8 @@ import Metadata, {
 import type { AssertDynaRecord } from "../operations/Query/index.js";
 import {
   attachJoinTableCondition,
-  compileJoinTableCondition
+  compileJoinTableCondition,
+  pinUpdatedAt
 } from "../operations/utils/index.js";
 import type { ForeignKeyTargetGuardFor } from "../operations/WriteCondition/index.js";
 import type {
@@ -196,7 +197,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition on the entities being linked, checked in the same transaction as the link. See {@link JoinTableCreateOptions}
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid.
    * @throws {@link NotFoundError} Before anything is written, when either entity does not exist. The message names each missing entity, such as `Entities not found: (Store: store-9)`.
-   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entities already being linked.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entities already being linked, or either entity being changed by a concurrent write after the create read it. A concurrent change is safe to retry: the retry reads again.
    *
    * @example
    * ```typescript
@@ -246,17 +247,20 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
           });
 
     const lookupTableItem = await JoinTable.preFetch(transactionProps);
+    const { entities, ids } = transactionProps;
+    const parentEntityRecord =
+      lookupTableItem[
+        entities.parentEntity.partitionKeyValue(ids.linkedEntityId)
+      ];
+    const linkedEntityRecord =
+      lookupTableItem[entities.linkedEntity.partitionKeyValue(ids.parentId)];
 
     JoinTable.denormalizeLinkRecord(
       transactionBuilder,
       keys,
       rel1,
       rel2,
-      lookupTableItem[
-        transactionProps.entities.parentEntity.partitionKeyValue(
-          transactionProps.ids.linkedEntityId
-        )
-      ],
+      parentEntityRecord,
       referentialIntegrityCheck
     );
     JoinTable.denormalizeLinkRecord(
@@ -264,12 +268,28 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       keys,
       rel2,
       rel1,
-      lookupTableItem[
-        transactionProps.entities.linkedEntity.partitionKeyValue(
-          transactionProps.ids.parentId
-        )
-      ],
+      linkedEntityRecord,
       referentialIntegrityCheck
+    );
+
+    // Each entity's row was copied into the other's partition, so a change to
+    // either before the commit must fail the link rather than leave a stale
+    // copy. Without the referential integrity check an entity is never
+    // required to exist, so its pin also holds when it was deleted
+    const pinOptions = { allowMissingRow: !referentialIntegrityCheck };
+    pinUpdatedAt(
+      entities.parentEntity,
+      ids.linkedEntityId,
+      parentEntityRecord,
+      transactionBuilder,
+      pinOptions
+    );
+    pinUpdatedAt(
+      entities.linkedEntity,
+      ids.parentId,
+      linkedEntityRecord,
+      transactionBuilder,
+      pinOptions
     );
 
     // Guards merge only once every library item is queued: each lands on its

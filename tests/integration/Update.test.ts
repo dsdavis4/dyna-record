@@ -59,6 +59,7 @@ import {
   Home
 } from "./mockModels.js";
 import {
+  type AttributeValue,
   TransactionCanceledException,
   type CancellationReason
 } from "@aws-sdk/client-dynamodb";
@@ -2866,11 +2867,14 @@ describe("Update", () => {
                 Update: {
                   TableName: "mock-table",
                   Key: { PK: "Order#o1", SK: "Order" },
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   ExpressionAttributeValues: {
                     ":CustomerId": "x",
                     ":PaymentMethodId": "x",
-                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_UpdatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#CustomerId": "CustomerId",
@@ -2891,7 +2895,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "mock-table",
                   Key: { PK: "Customer#x", SK: "Customer" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_UpdatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -2937,7 +2947,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "mock-table",
                   Key: { PK: "PaymentMethod#x", SK: "PaymentMethod" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc3_UpdatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -3049,10 +3065,13 @@ describe("Update", () => {
                 Update: {
                   TableName: "mock-table",
                   Key: { PK: "Home#h1", SK: "Home" },
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   ExpressionAttributeValues: {
                     ":PersonId": "x",
-                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_UpdatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#PersonId": "PersonId",
@@ -3089,7 +3108,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "mock-table",
                   Key: { PK: "Person#x", SK: "Person" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_UpdatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -3336,7 +3361,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Email = :Email, #CustomerId = :CustomerId, #UpdatedAt = :UpdatedAt",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#CustomerId": "CustomerId",
                           "#Email": "Email",
@@ -3345,7 +3372,8 @@ describe("Update", () => {
                         ExpressionAttributeValues: {
                           ":CustomerId": "456",
                           ":Email": "new-email@example.com",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -3353,10 +3381,16 @@ describe("Update", () => {
                     {
                       ConditionCheck: {
                         TableName: "mock-table",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         Key: {
                           PK: "Customer#456",
                           SK: "Customer"
+                        },
+                        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                        ExpressionAttributeValues: {
+                          ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -4020,7 +4054,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Email = :Email, #CustomerId = :CustomerId, #UpdatedAt = :UpdatedAt",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#CustomerId": "CustomerId",
                           "#Email": "Email",
@@ -4029,7 +4065,8 @@ describe("Update", () => {
                         ExpressionAttributeValues: {
                           ":CustomerId": "456",
                           ":Email": "new-email@example.com",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -4047,10 +4084,16 @@ describe("Update", () => {
                     {
                       ConditionCheck: {
                         TableName: "mock-table",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         Key: {
                           PK: "Customer#456",
                           SK: "Customer"
+                        },
+                        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                        ExpressionAttributeValues: {
+                          ":wc2_UpdatedAt": "2023-04-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -4495,7 +4538,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Email = :Email, #UpdatedAt = :UpdatedAt REMOVE #CustomerId",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#CustomerId": "CustomerId",
                           "#Email": "Email",
@@ -4503,7 +4548,8 @@ describe("Update", () => {
                         },
                         ExpressionAttributeValues: {
                           ":Email": "new-email@example.com",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -4837,7 +4883,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Name = :Name, #OwnerId = :OwnerId, #UpdatedAt = :UpdatedAt",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#Name": "Name",
                           "#OwnerId": "OwnerId",
@@ -4846,7 +4894,8 @@ describe("Update", () => {
                         ExpressionAttributeValues: {
                           ":Name": "Fido",
                           ":OwnerId": "456",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -4854,10 +4903,16 @@ describe("Update", () => {
                     {
                       ConditionCheck: {
                         TableName: "mock-table",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         Key: {
                           PK: "Person#456",
                           SK: "Person"
+                        },
+                        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                        ExpressionAttributeValues: {
+                          ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -5507,7 +5562,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Name = :Name, #OwnerId = :OwnerId, #UpdatedAt = :UpdatedAt",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#Name": "Name",
                           "#OwnerId": "OwnerId",
@@ -5516,7 +5573,8 @@ describe("Update", () => {
                         ExpressionAttributeValues: {
                           ":Name": "Fido",
                           ":OwnerId": "456",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -5534,10 +5592,16 @@ describe("Update", () => {
                     {
                       ConditionCheck: {
                         TableName: "mock-table",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         Key: {
                           PK: "Person#456",
                           SK: "Person"
+                        },
+                        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                        ExpressionAttributeValues: {
+                          ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -5977,7 +6041,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Name = :Name, #UpdatedAt = :UpdatedAt REMOVE #OwnerId",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#Name": "Name",
                           "#OwnerId": "OwnerId",
@@ -5985,7 +6051,8 @@ describe("Update", () => {
                         },
                         ExpressionAttributeValues: {
                           ":Name": "New Name",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -6299,7 +6366,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Name = :Name, #OrganizationId = :OrganizationId, #UpdatedAt = :UpdatedAt",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#Name": "Name",
                           "#OrganizationId": "OrganizationId",
@@ -6308,7 +6377,8 @@ describe("Update", () => {
                         ExpressionAttributeValues: {
                           ":Name": "Testing",
                           ":OrganizationId": "456",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -6860,7 +6930,9 @@ describe("Update", () => {
                         },
                         UpdateExpression:
                           "SET #Name = :Name, #OrganizationId = :OrganizationId, #UpdatedAt = :UpdatedAt",
-                        ConditionExpression: "attribute_exists(PK)",
+                        ConditionExpression:
+                          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                         ExpressionAttributeNames: {
                           "#Name": "Name",
                           "#OrganizationId": "OrganizationId",
@@ -6869,7 +6941,8 @@ describe("Update", () => {
                         ExpressionAttributeValues: {
                           ":Name": "Testing",
                           ":OrganizationId": "456",
-                          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                          ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                         }
                       }
                     },
@@ -7239,7 +7312,9 @@ describe("Update", () => {
                       },
                       UpdateExpression:
                         "SET #Name = :Name, #UpdatedAt = :UpdatedAt REMOVE #OrganizationId",
-                      ConditionExpression: "attribute_exists(PK)",
+                      ConditionExpression:
+                        "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                       ExpressionAttributeNames: {
                         "#Name": "Name",
                         "#OrganizationId": "OrganizationId",
@@ -7247,7 +7322,8 @@ describe("Update", () => {
                       },
                       ExpressionAttributeValues: {
                         ":Name": "New Name",
-                        ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                        ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                        ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                       }
                     }
                   },
@@ -7605,7 +7681,9 @@ describe("Update", () => {
                     },
                     UpdateExpression:
                       "SET #Name = :Name, #Model1Id = :Model1Id, #Model2Id = :Model2Id, #UpdatedAt = :UpdatedAt",
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     ExpressionAttributeNames: {
                       "#Model1Id": "Model1Id",
                       "#Model2Id": "Model2Id",
@@ -7616,7 +7694,8 @@ describe("Update", () => {
                       ":Model1Id": "456",
                       ":Model2Id": "789",
                       ":Name": "newName",
-                      ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                      ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                     }
                   }
                 },
@@ -7624,10 +7703,16 @@ describe("Update", () => {
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     Key: {
                       PK: "Model1#456",
                       SK: "Model1"
+                    },
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_UpdatedAt": "2023-01-04T00:00:00.000Z"
                     }
                   }
                 },
@@ -7669,10 +7754,16 @@ describe("Update", () => {
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     Key: {
                       PK: "Model2#789",
                       SK: "Model2"
+                    },
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc3_UpdatedAt": "2023-01-06T00:00:00.000Z"
                     }
                   }
                 },
@@ -7876,7 +7967,9 @@ describe("Update", () => {
                     },
                     UpdateExpression:
                       "SET #Name = :Name, #Model1Id = :Model1Id, #Model2Id = :Model2Id, #UpdatedAt = :UpdatedAt",
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     ExpressionAttributeNames: {
                       "#Model1Id": "Model1Id",
                       "#Model2Id": "Model2Id",
@@ -7887,7 +7980,8 @@ describe("Update", () => {
                       ":Model1Id": "456",
                       ":Model2Id": "789",
                       ":Name": "newName",
-                      ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                      ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
                     }
                   }
                 },
@@ -7902,10 +7996,16 @@ describe("Update", () => {
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     Key: {
                       PK: "Model1#456",
                       SK: "Model1"
+                    },
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_UpdatedAt": "2023-01-04T00:00:00.000Z"
                     }
                   }
                 },
@@ -7954,10 +8054,16 @@ describe("Update", () => {
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
-                    ConditionExpression: "attribute_exists(PK)",
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     Key: {
                       PK: "Model2#789",
                       SK: "Model2"
+                    },
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc3_UpdatedAt": "2023-01-06T00:00:00.000Z"
                     }
                   }
                 },
@@ -8160,7 +8266,9 @@ describe("Update", () => {
                     },
                     UpdateExpression:
                       "SET #LetterValue = :LetterValue, #assignmentId = :assignmentId, #studentId = :studentId, #updatedAt = :updatedAt",
-                    ConditionExpression: "attribute_exists(myPk)",
+                    ConditionExpression:
+                      "attribute_exists(myPk) AND (#updatedAt = :wc1_updatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     ExpressionAttributeNames: {
                       "#LetterValue": "LetterValue",
                       "#assignmentId": "assignmentId",
@@ -8171,7 +8279,8 @@ describe("Update", () => {
                       ":LetterValue": "B",
                       ":assignmentId": "456",
                       ":studentId": "789",
-                      ":updatedAt": "2023-10-16T03:31:35.918Z"
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_updatedAt": "2023-10-02T03:31:35.918Z"
                     }
                   }
                 },
@@ -8189,10 +8298,16 @@ describe("Update", () => {
                 {
                   ConditionCheck: {
                     TableName: "other-table",
-                    ConditionExpression: "attribute_exists(myPk)",
+                    ConditionExpression:
+                      "attribute_exists(myPk) AND (#updatedAt = :wc2_updatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     Key: {
                       myPk: "Assignment|456",
                       mySk: "Assignment"
+                    },
+                    ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_updatedAt": "2023-10-04T03:31:35.918Z"
                     }
                   }
                 },
@@ -8245,10 +8360,16 @@ describe("Update", () => {
                 {
                   ConditionCheck: {
                     TableName: "other-table",
-                    ConditionExpression: "attribute_exists(myPk)",
+                    ConditionExpression:
+                      "attribute_exists(myPk) AND (#updatedAt = :wc3_updatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                     Key: {
                       myPk: "Student|789",
                       mySk: "Student"
+                    },
+                    ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc3_updatedAt": "2023-10-06T03:31:35.918Z"
                     }
                   }
                 },
@@ -11623,13 +11744,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":OwnerId": "s2",
                     ":OwnerType": "Showroom",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_OwnerId": "s1",
-                    ":wc2_OwnerType": "Showroom"
+                    ":wc2_OwnerType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
@@ -11651,7 +11773,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Showroom#s2", SK: "Showroom" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -11728,13 +11856,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":OwnerId": "p1",
                     ":OwnerType": "Product",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_OwnerId": "s1",
-                    ":wc2_OwnerType": "Showroom"
+                    ":wc2_OwnerType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
@@ -11762,7 +11891,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Product#p1", SK: "Product" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -11839,13 +11974,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":OwnerId": "x",
                     ":OwnerType": "Product",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_OwnerId": "x",
-                    ":wc2_OwnerType": "Showroom"
+                    ":wc2_OwnerType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
@@ -11873,7 +12009,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Product#x", SK: "Product" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -11950,13 +12092,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":OwnerId": "s1",
                     ":OwnerType": "Showroom",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_OwnerId": "p1",
-                    ":wc2_OwnerType": "Product"
+                    ":wc2_OwnerType": "Product",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
@@ -11984,7 +12127,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Showroom#s1", SK: "Showroom" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -12046,11 +12195,12 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Poster#1", SK: "Poster" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#PlacementId = :wc1_PlacementId) AND (#PlacementType = :wc2_PlacementType)",
+                    "attribute_exists(PK) AND (#PlacementId = :wc1_PlacementId) AND (#PlacementType = :wc2_PlacementType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_PlacementId": "s1",
-                    ":wc2_PlacementType": "Showroom"
+                    ":wc2_PlacementType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#updatedAt": "updatedAt",
@@ -12116,11 +12266,12 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Poster#1", SK: "Poster" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType))",
+                    "attribute_exists(PK) AND (attribute_not_exists(#PlacementId)) AND (attribute_not_exists(#PlacementType)) AND (#updatedAt = :wc1_updatedAt)",
                   ExpressionAttributeValues: {
                     ":PlacementId": "p1",
                     ":PlacementType": "Product",
-                    ":updatedAt": "2023-10-16T03:31:35.918Z"
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#PlacementId": "PlacementId",
@@ -12136,7 +12287,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Product#p1", SK: "Product" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc2_updatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_updatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -12197,13 +12354,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Decal#1", SK: "Decal" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType)",
+                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":AppliedToId": "p1",
                     ":AppliedToType": "Product",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_AppliedToId": "s1",
-                    ":wc2_AppliedToType": "Showroom"
+                    ":wc2_AppliedToType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#AppliedToId": "AppliedToId",
@@ -12265,13 +12423,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Decal#1", SK: "Decal" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType)",
+                    "attribute_exists(PK) AND (#AppliedToId = :wc1_AppliedToId) AND (#AppliedToType = :wc2_AppliedToType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":AppliedToId": "s1",
                     ":AppliedToType": "Showroom",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_AppliedToId": "p1",
-                    ":wc2_AppliedToType": "Product"
+                    ":wc2_AppliedToType": "Product",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#AppliedToId": "AppliedToId",
@@ -12379,13 +12538,14 @@ describe("Update", () => {
                   TableName: "gallery-table",
                   Key: { PK: "Photo#1", SK: "Photo" },
                   ConditionExpression:
-                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType)",
+                    "attribute_exists(PK) AND (#OwnerId = :wc1_OwnerId) AND (#OwnerType = :wc2_OwnerType) AND (#updatedAt = :wc3_updatedAt)",
                   ExpressionAttributeValues: {
                     ":OwnerId": "p1",
                     ":OwnerType": "Product",
                     ":updatedAt": "2023-10-16T03:31:35.918Z",
                     ":wc1_OwnerId": "s1",
-                    ":wc2_OwnerType": "Showroom"
+                    ":wc2_OwnerType": "Showroom",
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                   },
                   ExpressionAttributeNames: {
                     "#OwnerId": "OwnerId",
@@ -12413,7 +12573,13 @@ describe("Update", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Product#p1", SK: "Product" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc4_updatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
+                  }
                 }
               },
               {
@@ -12587,11 +12753,12 @@ describe("Update", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Coupon#c1", SK: "Coupon" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (#RedeemableAtId = :wc1_RedeemableAtId) AND (#RedeemableAtType = :wc2_RedeemableAtType)",
+                      "attribute_exists(PK) AND (#RedeemableAtId = :wc1_RedeemableAtId) AND (#RedeemableAtType = :wc2_RedeemableAtType) AND (#updatedAt = :wc3_updatedAt)",
                     ExpressionAttributeValues: {
                       ":updatedAt": "2023-10-16T03:31:35.918Z",
                       ":wc1_RedeemableAtId": "s1",
-                      ":wc2_RedeemableAtType": "Showroom"
+                      ":wc2_RedeemableAtType": "Showroom",
+                      ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                     },
                     ExpressionAttributeNames: {
                       "#updatedAt": "updatedAt",
@@ -12653,11 +12820,12 @@ describe("Update", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Coupon#c1", SK: "Coupon" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_not_exists(#RedeemableAtId)) AND (attribute_not_exists(#RedeemableAtType))",
+                      "attribute_exists(PK) AND (attribute_not_exists(#RedeemableAtId)) AND (attribute_not_exists(#RedeemableAtType)) AND (#updatedAt = :wc1_updatedAt)",
                     ExpressionAttributeValues: {
                       ":RedeemableAtId": "p1",
                       ":RedeemableAtType": "Product",
-                      ":updatedAt": "2023-10-16T03:31:35.918Z"
+                      ":updatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_updatedAt": "2024-01-01T00:00:00.000Z"
                     },
                     ExpressionAttributeNames: {
                       "#RedeemableAtId": "RedeemableAtId",
@@ -12750,13 +12918,14 @@ describe("Update", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Swatch#1", SK: "Swatch" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (#SampleOfId = :wc1_SampleOfId) AND (#SampleOfType = :wc2_SampleOfType)",
+                      "attribute_exists(PK) AND (#SampleOfId = :wc1_SampleOfId) AND (#SampleOfType = :wc2_SampleOfType) AND (#updatedAt = :wc3_updatedAt)",
                     ExpressionAttributeValues: {
                       ":SampleOfId": "p1",
                       ":SampleOfType": "Product",
                       ":updatedAt": "2023-10-16T03:31:35.918Z",
                       ":wc1_SampleOfId": "s1",
-                      ":wc2_SampleOfType": "Showroom"
+                      ":wc2_SampleOfType": "Showroom",
+                      ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
                     },
                     ExpressionAttributeNames: {
                       "#SampleOfId": "SampleOfId",
@@ -13049,13 +13218,14 @@ describe("Update", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Photo#1", SK: "Photo" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId) AND (#OwnerType = :wc3_OwnerType)",
+                      "attribute_exists(PK) AND (#OwnerId = :wc2_OwnerId) AND (#OwnerType = :wc3_OwnerType) AND (#updatedAt = :wc4_updatedAt)",
                     ExpressionAttributeValues: {
                       ":OwnerId": "p1",
                       ":OwnerType": "Product",
                       ":updatedAt": "2023-10-16T03:31:35.918Z",
                       ":wc2_OwnerId": "s1",
-                      ":wc3_OwnerType": "Showroom"
+                      ":wc3_OwnerType": "Showroom",
+                      ":wc4_updatedAt": "2024-01-01T00:00:00.000Z"
                     },
                     ExpressionAttributeNames: {
                       "#OwnerId": "OwnerId",
@@ -13084,9 +13254,15 @@ describe("Update", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Product#p1", SK: "Product" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Title = :wc1_Title1))",
-                    ExpressionAttributeNames: { "#Title": "Title" },
-                    ExpressionAttributeValues: { ":wc1_Title1": "T" },
+                      "attribute_exists(PK) AND (#updatedAt = :wc5_updatedAt) AND (attribute_exists(PK) AND (#Title = :wc1_Title1))",
+                    ExpressionAttributeNames: {
+                      "#Title": "Title",
+                      "#updatedAt": "updatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_Title1": "T",
+                      ":wc5_updatedAt": "2024-01-01T00:00:00.000Z"
+                    },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
@@ -24668,7 +24844,9 @@ describe("Update searchable entities (vector write path)", () => {
               Update: {
                 TableName: "search-table",
                 Key: { PK: "Listing#123", SK: "Listing" },
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                 UpdateExpression:
                   "SET #StoreId = :StoreId, #UpdatedAt = :UpdatedAt",
                 ExpressionAttributeNames: {
@@ -24677,7 +24855,8 @@ describe("Update searchable entities (vector write path)", () => {
                 },
                 ExpressionAttributeValues: {
                   ":StoreId": "789",
-                  ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                  ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                  ":wc1_UpdatedAt": "2023-10-02T00:00:00.000Z"
                 }
               }
             },
@@ -24691,9 +24870,15 @@ describe("Update searchable entities (vector write path)", () => {
             {
               // Check that the new Store exists
               ConditionCheck: {
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                 Key: { PK: "Store#789", SK: "Store" },
-                TableName: "search-table"
+                TableName: "search-table",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc2_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                }
               }
             },
             {
@@ -26343,13 +26528,14 @@ describe("Update with write conditions", () => {
       };
 
       const canonicalUpdate = {
-        // The new parent comes from the payload, so nothing is pinned
+        // The own row is pinned to the updatedAt it was read with
         Update: {
           TableName: "mock-table",
           Key: { PK: "Pet#123", SK: "Pet" },
           UpdateExpression:
             "SET #Name = :Name, #OwnerId = :OwnerId, #UpdatedAt = :UpdatedAt",
-          ConditionExpression: "attribute_exists(PK)",
+          ConditionExpression:
+            "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
           ExpressionAttributeNames: {
             "#Name": "Name",
             "#OwnerId": "OwnerId",
@@ -26358,25 +26544,16 @@ describe("Update with write conditions", () => {
           ExpressionAttributeValues: {
             ":Name": "Fido",
             ":OwnerId": "789",
-            ":UpdatedAt": now
-          }
+            ":UpdatedAt": now,
+            ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+          },
+          ReturnValuesOnConditionCheckFailure: "ALL_OLD"
         }
       };
       const deleteOldLink = {
         Delete: {
           TableName: "mock-table",
           Key: { PK: "Person#456", SK: "Pet#123" }
-        }
-      };
-      const guardedNewParentCheck = {
-        ConditionCheck: {
-          TableName: "mock-table",
-          Key: { PK: "Person#789", SK: "Person" },
-          ConditionExpression:
-            "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
-          ExpressionAttributeNames: { "#Name": "Name" },
-          ExpressionAttributeValues: { ":wc1_Name1": "Jane" },
-          ReturnValuesOnConditionCheckFailure: "ALL_OLD"
         }
       };
       const putNewLink = {
@@ -26456,7 +26633,23 @@ describe("Update with write conditions", () => {
               TransactItems: [
                 canonicalUpdate,
                 deleteOldLink,
-                guardedNewParentCheck,
+                {
+                  ConditionCheck: {
+                    TableName: "mock-table",
+                    Key: { PK: "Person#789", SK: "Person" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: {
+                      "#Name": "Name",
+                      "#UpdatedAt": "UpdatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_Name1": "Jane",
+                      ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
                 putNewLink,
                 putNewParentCopy
               ]
@@ -26498,11 +26691,255 @@ describe("Update with write conditions", () => {
                 deleteOldLink,
                 putNewLink,
                 putNewParentCopy,
-                guardedNewParentCheck
+                {
+                  ConditionCheck: {
+                    TableName: "mock-table",
+                    Key: { PK: "Person#789", SK: "Person" },
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc3_UpdatedAt) AND attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: {
+                      "#Name": "Name",
+                      "#UpdatedAt": "UpdatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_Name1": "Jane",
+                      ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
               ]
             }
           ]
         ]);
+      });
+
+      describe("pinning the rows the update was built from", () => {
+        const storedPerson = (
+          name: string,
+          updatedAt: string
+        ): Record<string, AttributeValue> => ({
+          PK: { S: "Person#789" },
+          SK: { S: "Person" },
+          Name: { S: name },
+          UpdatedAt: { S: updatedAt }
+        });
+
+        it("fails as a concurrent change when its own row changed after it was read", async () => {
+          expect.assertions(2);
+
+          cancelTransactWrite([
+            {
+              Code: "ConditionalCheckFailed",
+              Item: {
+                PK: { S: "Pet#123" },
+                SK: { S: "Pet" },
+                OwnerId: { S: "456" },
+                Name: { S: "Rex" },
+                UpdatedAt: { S: "2023-01-03T00:00:00.000Z" }
+              }
+            },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" }
+          ]);
+
+          const e = await failureOf(async () => {
+            await update(true);
+          });
+
+          expect(e.errors).toEqual([
+            new ConditionalCheckFailedError(
+              "ConditionalCheckFailed: Pet with ID '123' was changed by a concurrent write after it was read"
+            )
+          ]);
+          expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+        });
+
+        it("fails as a concurrent change when the new parent changed after it was read, so no stale copy lands", async () => {
+          expect.assertions(1);
+
+          cancelTransactWrite([
+            { Code: "None" },
+            { Code: "None" },
+            {
+              Code: "ConditionalCheckFailed",
+              Item: storedPerson("Jane", "2023-01-03T00:00:00.000Z")
+            },
+            { Code: "None" },
+            { Code: "None" }
+          ]);
+
+          const e = await failureOf(async () => {
+            await update(true);
+          });
+
+          expect(e.errors).toEqual([
+            new ConditionalCheckFailedError(
+              "ConditionalCheckFailed: Person with ID '789' was changed by a concurrent write after it was read"
+            )
+          ]);
+        });
+
+        it("reports the concurrent change, not the guard, when the new parent also fails the guard", async () => {
+          expect.assertions(2);
+
+          cancelTransactWrite([
+            { Code: "None" },
+            { Code: "None" },
+            {
+              Code: "ConditionalCheckFailed",
+              Item: storedPerson("Bob", "2023-01-03T00:00:00.000Z")
+            },
+            { Code: "None" },
+            { Code: "None" }
+          ]);
+
+          const e = await failureOf(async () => {
+            await update(true);
+          });
+
+          expect(e.errors).toEqual([
+            new ConditionalCheckFailedError(
+              "ConditionalCheckFailed: Person with ID '789' was changed by a concurrent write after it was read"
+            )
+          ]);
+          expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+        });
+
+        it("still reports a failed guard on an unchanged new parent as a WriteConditionFailedError", async () => {
+          expect.assertions(1);
+
+          cancelTransactWrite([
+            { Code: "None" },
+            { Code: "None" },
+            {
+              Code: "ConditionalCheckFailed",
+              Item: storedPerson("Bob", "2023-01-02T00:00:00.000Z")
+            },
+            { Code: "None" },
+            { Code: "None" }
+          ]);
+
+          const e = await failureOf(async () => {
+            await update(true);
+          });
+
+          expect(e.errors).toEqual([
+            new WriteConditionFailedError(
+              "ConditionalCheckFailed: Write condition failed on Pet with ID '123': relationship 'owner'",
+              {
+                entity: "Pet",
+                id: "123",
+                guards: [{ kind: "relationship", name: "owner" }]
+              }
+            )
+          ]);
+        });
+
+        it("pins an own row stored with an updatedAt written outside the library exactly as stored", async () => {
+          expect.assertions(1);
+
+          mockQuery.mockResolvedValue({
+            Items: [{ ...storedPet("456"), UpdatedAt: "2023-01-02" }]
+          });
+
+          await update(true);
+
+          expect(mockTransactWriteCommand.mock.calls).toEqual([
+            [
+              {
+                TransactItems: [
+                  {
+                    Update: {
+                      ...canonicalUpdate.Update,
+                      ExpressionAttributeValues: {
+                        ":Name": "Fido",
+                        ":OwnerId": "789",
+                        ":UpdatedAt": now,
+                        ":wc2_UpdatedAt": "2023-01-02"
+                      }
+                    }
+                  },
+                  deleteOldLink,
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "Person#789", SK: "Person" },
+                      ConditionExpression:
+                        "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                      ExpressionAttributeNames: {
+                        "#Name": "Name",
+                        "#UpdatedAt": "UpdatedAt"
+                      },
+                      ExpressionAttributeValues: {
+                        ":wc1_Name1": "Jane",
+                        ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  },
+                  putNewLink,
+                  putNewParentCopy
+                ]
+              }
+            ]
+          ]);
+        });
+
+        it("adds no pin when the foreign key is set to the value it already holds", async () => {
+          expect.assertions(1);
+
+          await Pet.update("123", { name: "Fido", ownerId: "456" });
+
+          expect(mockTransactWriteCommand.mock.calls).toEqual([
+            [
+              {
+                TransactItems: [
+                  {
+                    Update: {
+                      TableName: "mock-table",
+                      Key: { PK: "Pet#123", SK: "Pet" },
+                      UpdateExpression:
+                        "SET #Name = :Name, #OwnerId = :OwnerId, #UpdatedAt = :UpdatedAt",
+                      ConditionExpression: "attribute_exists(PK)",
+                      ExpressionAttributeNames: {
+                        "#Name": "Name",
+                        "#OwnerId": "OwnerId",
+                        "#UpdatedAt": "UpdatedAt"
+                      },
+                      ExpressionAttributeValues: {
+                        ":Name": "Fido",
+                        ":OwnerId": "456",
+                        ":UpdatedAt": now
+                      }
+                    }
+                  },
+                  {
+                    Update: {
+                      TableName: "mock-table",
+                      Key: { PK: "Person#456", SK: "Pet#123" },
+                      UpdateExpression:
+                        "SET #Name = :Name, #OwnerId = :OwnerId, #UpdatedAt = :UpdatedAt",
+                      ConditionExpression: "attribute_exists(PK)",
+                      ExpressionAttributeNames: {
+                        "#Name": "Name",
+                        "#OwnerId": "OwnerId",
+                        "#UpdatedAt": "UpdatedAt"
+                      },
+                      ExpressionAttributeValues: {
+                        ":Name": "Fido",
+                        ":OwnerId": "456",
+                        ":UpdatedAt": now
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          ]);
+        });
       });
     });
 

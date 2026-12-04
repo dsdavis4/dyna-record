@@ -1,5 +1,8 @@
 import type DynaRecord from "../../DynaRecord.js";
-import type { TransactWriteBuilder } from "../../dynamo-utils/index.js";
+import type {
+  TransactConditionRow,
+  TransactWriteBuilder
+} from "../../dynamo-utils/index.js";
 import Metadata from "../../metadata/index.js";
 import type { EntityClass } from "../../types.js";
 import { isString } from "../../utils.js";
@@ -19,16 +22,17 @@ import { existingEntityRow } from "./writeConditions.js";
  * @param EntityClass - The entity being written.
  * @param stored - The entity as read before the write.
  * @param transactionBuilder - The transaction holding the write on the entity's own row.
+ * @param row - The entity's own row, with the message reported when it is missing at commit. Defaults to a not-found message
  */
 export const pinPolymorphicForeignKeys = (
   EntityClass: EntityClass<DynaRecord>,
   stored: EntityAttributesOnly<DynaRecord>,
-  transactionBuilder: TransactWriteBuilder
+  transactionBuilder: TransactWriteBuilder,
+  row: TransactConditionRow = existingEntityRow(EntityClass, stored.id)
 ): void => {
   const entityMetadata = Metadata.getEntity(EntityClass.name);
   const entityName = EntityClass.name;
   const { id } = stored;
-  const row = existingEntityRow(EntityClass, id);
 
   for (const attrMeta of entityMetadata.polymorphicForeignKeyAttributes) {
     const { name, typeField } = attrMeta;

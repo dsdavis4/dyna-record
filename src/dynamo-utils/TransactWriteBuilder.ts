@@ -76,11 +76,13 @@ export interface ConsumerGuard {
  *
  * @property {string} attribute - The table attribute name, which must be a valid expression token
  * @property {string} [value] - The value the attribute must hold. Omitted, the attribute must be absent
+ * @property {boolean} [allowMissingRow] - The pin also holds when the row no longer exists (EX: a parent read for a create with `referentialIntegrityCheck: false`, which never requires the parent to exist). Such a pin never requires its row to exist; a guard or other pin on the same row still does
  * @property {string} failureMessage - Reported when the row exists but the attribute no longer holds the value (or is no longer absent): a concurrent-change or not-related message
  */
 export interface LibraryPin {
   attribute: string;
   value?: string;
+  allowMissingRow?: boolean;
   failureMessage: string;
 }
 
@@ -107,6 +109,12 @@ interface TransactItemDescriptor {
    * Reported when a guarded or pinned row does not exist
    */
   missingRowMessage?: string;
+  /**
+   * Whether the item is a guard-only ConditionCheck that does not yet
+   * require its row to exist, because only pins that allow a missing row
+   * landed on it
+   */
+  existenceOptional?: boolean;
   pins: LibraryPin[];
   guards: TrackedGuard[];
 }
@@ -191,6 +199,33 @@ const mergeBindings = <V>(
 
   return { ...existing, ...added };
 };
+
+/**
+ * Returns a key attribute of a row, which proves whether the row exists,
+ * since every item holds its whole primary key
+ * @param row - The row
+ * @returns The attribute name (EX: `PK`)
+ */
+const keyAttributeOf = (row: TransactRowKey): string => {
+  const [keyAttribute] = Object.keys(row.Key);
+  return keyAttribute;
+};
+
+/**
+ * Returns the condition requiring a row to exist
+ * @param row - The row
+ * @returns The condition (EX: `attribute_exists(PK)`)
+ */
+const rowExists = (row: TransactRowKey): string =>
+  `attribute_exists(${keyAttributeOf(row)})`;
+
+/**
+ * Returns the condition that holds while a row does not exist
+ * @param row - The row
+ * @returns The condition (EX: `attribute_not_exists(PK)`)
+ */
+const rowMissing = (row: TransactRowKey): string =>
+  `attribute_not_exists(${keyAttributeOf(row)})`;
 
 /**
  * Converts a cancellation reason's returned row to native values.
@@ -363,6 +398,13 @@ class TransactionBuilder {
    * first pin's failure message reports the same failure. A pin on the same
    * attribute with a different value is added, so the write fails, as no row
    * could hold both.
+   *
+   * A pin that allows a missing row compiles to "the row does not exist OR
+   * the pin holds". When it is the first condition on a row with nothing
+   * queued, its ConditionCheck does not require the row to exist; a guard or
+   * a pin that does not allow a missing row, merged later, adds that
+   * requirement back. A pin that allows a missing row and one that does not
+   * are different checks, even on the same attribute and value.
    * @param row - The row the pin checks
    * @param pin - The pin
    * @throws When a placeholder would be rebound
@@ -375,7 +417,9 @@ class TransactionBuilder {
         .get(queued.index)
         ?.pins.some(
           existing =>
-            existing.attribute === pin.attribute && existing.value === pin.value
+            existing.attribute === pin.attribute &&
+            existing.value === pin.value &&
+            existing.allowMissingRow === pin.allowMissingRow
         ) === true;
     if (alreadyPinned) return;
 
@@ -396,7 +440,15 @@ class TransactionBuilder {
       };
     }
 
-    const index = this.mergeOntoRow(row, fragment);
+    const allowMissingRow = pin.allowMissingRow === true;
+    if (allowMissingRow) {
+      fragment = {
+        ...fragment,
+        ConditionExpression: `${rowMissing(row)} OR ${fragment.ConditionExpression}`
+      };
+    }
+
+    const index = this.mergeOntoRow(row, fragment, !allowMissingRow);
 
     this.descriptorAt(index).pins.push(pin);
   }
@@ -489,14 +541,20 @@ class TransactionBuilder {
    * maps are shared with its link-row updates. An empty map is never attached.
    * @param row - The row to merge onto
    * @param fragment - The fragment to AND on
+   * @param requireExistence - Whether the fragment needs the row to exist. Only a pin that allows a missing row passes false: its new ConditionCheck then carries no existence condition, until a fragment that needs one lands on it
    * @returns The index of the item the fragment landed on
    */
   private mergeOntoRow(
     row: TransactConditionRow,
-    fragment: ConditionFragment
+    fragment: ConditionFragment,
+    requireExistence = true
   ): number {
+    const expression = parenthesize(fragment.ConditionExpression);
+    const queued = this.queuedOnRow(row);
+    const startsCheck = queued === undefined && !requireExistence;
     const { index, operation } =
-      this.queuedOnRow(row) ?? this.queueGuardOnlyCheck(row);
+      queued ??
+      this.queueGuardOnlyCheck(row, startsCheck ? expression : rowExists(row));
 
     const names = mergeBindings(
       row,
@@ -509,33 +567,47 @@ class TransactionBuilder {
       fragment.ExpressionAttributeValues
     );
 
-    const expression = parenthesize(fragment.ConditionExpression);
-    operation.ConditionExpression =
-      operation.ConditionExpression === undefined
-        ? expression
-        : `${operation.ConditionExpression} AND ${expression}`;
+    const descriptor = this.descriptorAt(index);
+    if (startsCheck) {
+      descriptor.existenceOptional = true;
+    } else {
+      const addsExistence =
+        requireExistence && descriptor.existenceOptional === true;
+      if (addsExistence) delete descriptor.existenceOptional;
+
+      operation.ConditionExpression = [
+        operation.ConditionExpression,
+        addsExistence ? rowExists(row) : undefined,
+        expression
+      ]
+        .filter(condition => condition !== undefined)
+        .join(" AND ");
+    }
+
     if (names !== undefined) operation.ExpressionAttributeNames = names;
     if (values !== undefined) operation.ExpressionAttributeValues = values;
     operation.ReturnValuesOnConditionCheckFailure = "ALL_OLD";
 
-    this.descriptorAt(index).missingRowMessage ??= row.missingRowMessage;
+    descriptor.missingRowMessage ??= row.missingRowMessage;
 
     return index;
   }
 
   /**
-   * Queues a ConditionCheck requiring a row's existence, to carry the guards
-   * and pins of a row no library item is queued on. Any key attribute proves
-   * existence, since every item holds its whole primary key
+   * Queues a ConditionCheck to carry the guards and pins of a row no library
+   * item is queued on
    * @param row - The row
+   * @param condition - The check's first condition: the row's existence, or a pin that allows a missing row
    * @returns The check's index and operation
    */
-  private queueGuardOnlyCheck(row: TransactRowKey): QueuedOperation {
-    const [keyAttribute] = Object.keys(row.Key);
+  private queueGuardOnlyCheck(
+    row: TransactRowKey,
+    condition: string
+  ): QueuedOperation {
     const check: ConditionCheck = {
       TableName: row.TableName,
       Key: { ...row.Key },
-      ConditionExpression: `attribute_exists(${keyAttribute})`
+      ConditionExpression: condition
     };
 
     this.#guardOnlyRows.push({ TableName: row.TableName, Key: row.Key });

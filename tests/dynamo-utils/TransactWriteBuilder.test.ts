@@ -711,6 +711,286 @@ describe("TransactWriteBuilder", () => {
       ]);
     });
 
+    describe("a pin that allows a missing row", () => {
+      const customerRow = {
+        TableName: tableName,
+        Key: customerKey,
+        missingRowMessage: customerNotFound
+      };
+      const customerChanged =
+        "Customer with ID 'c1' was changed by a concurrent write";
+      const unchangedPin = {
+        attribute: "UpdatedAt",
+        value: "2026-01-01T00:00:00.000Z",
+        allowMissingRow: true,
+        failureMessage: customerChanged
+      };
+      const customerGuard: ConsumerGuard = {
+        entity: "Order",
+        id: "o1",
+        guard: { kind: "relationship", name: "customer" },
+        condition: {
+          ConditionExpression: "attribute_not_exists(#Status)",
+          ExpressionAttributeNames: { "#Status": "Status" }
+        }
+      };
+
+      it("starts a ConditionCheck that does not require the row to exist", async () => {
+        expect.assertions(1);
+
+        const builder = newBuilder();
+        builder.addPin(customerRow, unchangedPin);
+        builder.addPin(customerRow, {
+          attribute: "Tier",
+          allowMissingRow: true,
+          failureMessage: customerChanged
+        });
+
+        await builder.executeTransaction();
+
+        expect(mockedTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  ConditionCheck: {
+                    TableName: tableName,
+                    Key: customerKey,
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt) AND (attribute_not_exists(PK) OR attribute_not_exists(#Tier))",
+                    ExpressionAttributeNames: {
+                      "#UpdatedAt": "UpdatedAt",
+                      "#Tier": "Tier"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("ANDs onto an item already queued on the row, keeping its condition", async () => {
+        expect.assertions(1);
+
+        const builder = newBuilder();
+        builder.addConditionCheck(
+          {
+            TableName: tableName,
+            Key: customerKey,
+            ConditionExpression: "attribute_exists(PK)"
+          },
+          customerNotFound
+        );
+        builder.addPin(customerRow, unchangedPin);
+
+        await builder.executeTransaction();
+
+        expect(mockedTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  ConditionCheck: {
+                    TableName: tableName,
+                    Key: customerKey,
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("keeps a strict pin on the same attribute and value as a separate check, and adds the existence condition back", async () => {
+        expect.assertions(1);
+
+        const builder = newBuilder();
+        builder.addPin(customerRow, unchangedPin);
+        // The same pin again collapses into the first
+        builder.addPin(customerRow, unchangedPin);
+        builder.addPin(customerRow, {
+          ...unchangedPin,
+          allowMissingRow: undefined
+        });
+
+        await builder.executeTransaction();
+
+        expect(mockedTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  ConditionCheck: {
+                    TableName: tableName,
+                    Key: customerKey,
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt) AND attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z",
+                      ":wc2_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("requires the row to exist for a guard merged after it, so the guard never passes on a missing row", async () => {
+        expect.assertions(1);
+
+        const builder = newBuilder();
+        builder.addPin(customerRow, unchangedPin);
+        builder.addGuard(customerRow, customerGuard);
+
+        await builder.executeTransaction();
+
+        expect(mockedTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  ConditionCheck: {
+                    TableName: tableName,
+                    Key: customerKey,
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt) AND attribute_exists(PK) AND (attribute_not_exists(#Status))",
+                    ExpressionAttributeNames: {
+                      "#UpdatedAt": "UpdatedAt",
+                      "#Status": "Status"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("keeps a guard's existence condition when merged after the guard", async () => {
+        expect.assertions(1);
+
+        const builder = newBuilder();
+        builder.addGuard(customerRow, customerGuard);
+        builder.addPin(customerRow, unchangedPin);
+
+        await builder.executeTransaction();
+
+        expect(mockedTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  ConditionCheck: {
+                    TableName: tableName,
+                    Key: customerKey,
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_not_exists(#Status)) AND (attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: {
+                      "#Status": "Status",
+                      "#UpdatedAt": "UpdatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      it("reports a returned row whose value changed as the pin's concurrent change", async () => {
+        expect.assertions(2);
+
+        const builder = newBuilder();
+        builder.addPin(customerRow, unchangedPin);
+        cancelWith([
+          {
+            Code: "ConditionalCheckFailed",
+            Item: marshall({
+              ...customerKey,
+              UpdatedAt: "2026-01-02T00:00:00.000Z"
+            })
+          }
+        ]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ConditionalCheckFailedError(
+            `ConditionalCheckFailed: ${customerChanged}`
+          )
+        ]);
+        expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+      });
+
+      it("reports the concurrent change, not the consumer-condition error, when it and a guard on its row both fail", async () => {
+        expect.assertions(2);
+
+        const builder = newBuilder();
+        builder.addPin(customerRow, unchangedPin);
+        builder.addGuard(customerRow, customerGuard);
+        cancelWith([
+          {
+            Code: "ConditionalCheckFailed",
+            Item: marshall({
+              ...customerKey,
+              Status: "suspended",
+              UpdatedAt: "2026-01-02T00:00:00.000Z"
+            })
+          }
+        ]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ConditionalCheckFailedError(
+            `ConditionalCheckFailed: ${customerChanged}`
+          )
+        ]);
+        expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+      });
+
+      it("reports a guard on its row that fails on a missing row as the row's missing-row message", async () => {
+        expect.assertions(1);
+
+        const builder = newBuilder();
+        builder.addPin(customerRow, unchangedPin);
+        builder.addGuard(customerRow, customerGuard);
+        cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ConditionalCheckFailedError(
+            `ConditionalCheckFailed: ${customerNotFound}`
+          )
+        ]);
+      });
+    });
+
     it("throws rather than rebind a queued value placeholder to a different value", () => {
       expect.assertions(1);
 

@@ -17,7 +17,8 @@ import {
   extractForeignKeyFromEntity,
   buildBelongsToLinkKey,
   attachWriteCondition,
-  compileWriteCondition
+  compileWriteCondition,
+  pinUpdatedAt
 } from "../utils/index.js";
 import type { CreateOptions, CreateOperationOptions } from "./types.js";
 import {
@@ -34,6 +35,19 @@ import {
 } from "../../metadata/VectorIndexMetadata.js";
 import { embedSearchableValue } from "../../embedding/embed.js";
 import type { Optional } from "../../types.js";
+
+/**
+ * A parent the create read to copy into the new entity's partition
+ *
+ * @property {EntityClass} target - The parent's entity class
+ * @property {string} id - The parent's id
+ * @property {DynamoTableItem} item - The parent as stored when read
+ */
+interface ReadParent {
+  target: EntityClass<DynaRecord>;
+  id: string;
+  item: DynamoTableItem;
+}
 
 /**
  * Represents an operation to create a new entity record in DynamoDB, including all necessary
@@ -85,6 +99,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @throws If a required foreign key does not correspond to an existing entity, an error is raised (unless referentialIntegrityCheck is false). A polymorphic foreign key's parent is checked under the type its type field names.
    * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not set together, are passed as `null` (leave both out for no parent), or the type field names an entity the foreign key does not reference.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
+   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when a parent copied into the new entity's partition changed between the read and the write.
    */
   public async run(
     attributes: CreateOptions<T>,
@@ -143,17 +158,18 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     );
 
     // Attempt to fetch all belongs-to entities to properly create reverse denormalization links
-    const belongsToTableItems = await this.getBelongsToTableItems(
+    const parents = await this.getBelongsToTableItems(
       entityData,
       parentRelationships
     );
 
     // If there are any belongs-to relationships, add the inverse link records into the new entity's partition
-    if (belongsToTableItems.length > 0) {
+    if (parents.length > 0) {
       this.buildAddBelongsToLinkToSelfTransactions(
         reservedAttrs.id,
-        belongsToTableItems
+        parents.map(({ item }) => item)
       );
+      this.pinCopiedParents(parents, referentialIntegrityCheck);
     }
 
     // Patch the vector onto the canonical Put item only, under the owning
@@ -440,13 +456,13 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    *
    * @param entityData - The attributes of the entity being created.
    * @param parentRelationships - The entity's BelongsTo and OwnedBy relationships, resolved for the new row.
-   * @returns A promise that resolves to an array of related DynamoDB items.
+   * @returns A promise that resolves to each parent found, with its entity class.
    * @private
    */
   private async getBelongsToTableItems(
     entityData: EntityAttributesOnly<DynaRecord>,
     parentRelationships: SingleTargetBelongsToOrOwnedBy[]
-  ): Promise<DynamoTableItem[]> {
+  ): Promise<ReadParent[]> {
     const { name: tableName } = this.tableMetadata;
     const transactionBuilder = new TransactGetBuilder(
       this.tableMetadata.dynamo
@@ -455,9 +471,12 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
       isBelongsToRelationship(relMeta)
     );
 
+    const requested: Array<Omit<ReadParent, "item">> = [];
+
     belongsToRelMetas.forEach(relMeta => {
       const fk = extractForeignKeyFromEntity(relMeta, entityData);
       if (fk != null) {
+        requested.push({ target: relMeta.target, id: fk });
         transactionBuilder.addGet({
           TableName: tableName,
           Key: {
@@ -470,8 +489,9 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
 
     if (transactionBuilder.hasTransactions()) {
       const results = await transactionBuilder.executeTransaction();
-      return results.reduce<DynamoTableItem[]>((acc, res) => {
-        if (res.Item !== undefined) acc.push(res.Item);
+      return results.reduce<ReadParent[]>((acc, res, idx) => {
+        if (res.Item !== undefined)
+          acc.push({ ...requested[idx], item: res.Item });
         return acc;
       }, []);
     }
@@ -507,6 +527,29 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     };
 
     this.#transactionBuilder.addConditionCheck(conditionCheck, errMsg);
+  }
+
+  /**
+   * Pins each parent copied into the new entity's partition to the
+   * `updatedAt` it was read with, so a parent changed before the commit
+   * fails the create instead of leaving a stale copy.
+   *
+   * Without the referential integrity check a parent is never required to
+   * exist, so its pin also holds when the parent was deleted since it was
+   * read. A parent missing at read time was not copied, and is not pinned.
+   * @param parents - The parents as read, which were copied
+   * @param referentialIntegrityCheck - Whether the create requires its parents to exist
+   * @private
+   */
+  private pinCopiedParents(
+    parents: ReadParent[],
+    referentialIntegrityCheck: boolean
+  ): void {
+    parents.forEach(({ target, id, item }) => {
+      pinUpdatedAt(target, id, item, this.#transactionBuilder, {
+        allowMissingRow: !referentialIntegrityCheck
+      });
+    });
   }
 
   /**

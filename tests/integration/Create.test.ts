@@ -1519,9 +1519,15 @@ describe("Create", () => {
             // Check that the associated Customer exists
             {
               ConditionCheck: {
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                },
                 Key: { PK: "Customer#123", SK: "Customer" },
-                TableName: "mock-table"
+                TableName: "mock-table",
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             // Denormalize the Order to the Customer partition
@@ -1539,9 +1545,15 @@ describe("Create", () => {
             // Check that the associated PaymentMethod exists
             {
               ConditionCheck: {
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc2_UpdatedAt": "2024-02-02T00:00:00.000Z"
+                },
                 Key: { PK: "PaymentMethod#456", SK: "PaymentMethod" },
-                TableName: "mock-table"
+                TableName: "mock-table",
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             // Denormalize the Order to the PaymentMethod partition
@@ -1679,11 +1691,17 @@ describe("Create", () => {
             {
               ConditionCheck: {
                 TableName: "mock-table",
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                },
                 Key: {
                   PK: "Organization#123",
                   SK: "Organization"
-                }
+                },
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             // Denormalize the User to the User Organization
@@ -1808,11 +1826,17 @@ describe("Create", () => {
               {
                 ConditionCheck: {
                   TableName: "mock-table",
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2024-02-02T00:00:00.000Z"
+                  },
                   Key: {
                     PK: "PaymentMethod#123",
                     SK: "PaymentMethod"
-                  }
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Denormalize the PaymentMethodProvider to the PaymentMethod partition
@@ -1938,8 +1962,14 @@ describe("Create", () => {
               {
                 ConditionCheck: {
                   TableName: "mock-table",
-                  ConditionExpression: "attribute_exists(PK)",
-                  Key: { PK: "Desk#123", SK: "Desk" }
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                  },
+                  Key: { PK: "Desk#123", SK: "Desk" },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Denormalize the User to the Desk partition
@@ -2133,11 +2163,17 @@ describe("Create", () => {
               {
                 ConditionCheck: {
                   TableName: "other-table",
-                  ConditionExpression: "attribute_exists(myPk)",
+                  ConditionExpression:
+                    "attribute_exists(myPk) AND (#updatedAt = :wc1_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_updatedAt": "2024-02-02T00:00:00.000Z"
+                  },
                   Key: {
                     myPk: "Assignment|123",
                     mySk: "Assignment"
-                  }
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Denormalize the Grade to the Assignment partition
@@ -2162,11 +2198,17 @@ describe("Create", () => {
               {
                 ConditionCheck: {
                   TableName: "other-table",
-                  ConditionExpression: "attribute_exists(myPk)",
+                  ConditionExpression:
+                    "attribute_exists(myPk) AND (#updatedAt = :wc2_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_updatedAt": "2024-03-02T00:00:00.000Z"
+                  },
                   Key: {
                     myPk: "Student|456",
                     mySk: "Student"
-                  }
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Denormalize the Grade to the Student partition
@@ -2334,11 +2376,17 @@ describe("Create", () => {
               {
                 ConditionCheck: {
                   TableName: "mock-table",
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                  },
                   Key: {
                     PK: "Organization#123",
                     SK: "Organization"
-                  }
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Denormalize the User to the Organization partition
@@ -2364,11 +2412,17 @@ describe("Create", () => {
               {
                 ConditionCheck: {
                   TableName: "mock-table",
-                  ConditionExpression: "attribute_exists(PK)",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc2_UpdatedAt": "2024-02-02T00:00:00.000Z"
+                  },
                   Key: {
                     PK: "Desk#456",
                     SK: "Desk"
-                  }
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Denormalize the User to the Desk partition
@@ -2773,9 +2827,15 @@ describe("Create", () => {
             // Check that the associated Warehouse exists
             {
               ConditionCheck: {
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                },
                 Key: { PK: "Warehouse#123", SK: "Warehouse" },
-                TableName: "mock-table"
+                TableName: "mock-table",
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             // Denormalize the Shipment to the Warehouse partition
@@ -3433,6 +3493,32 @@ describe("Create", () => {
                       UpdatedAt: "2024-02-02T00:00:00.000Z"
                     }
                   }
+                },
+                {
+                  ConditionCheck: {
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                    },
+                    Key: { PK: "Customer#123", SK: "Customer" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    TableName: "mock-table"
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_UpdatedAt": "2024-02-02T00:00:00.000Z"
+                    },
+                    Key: { PK: "PaymentMethod#456", SK: "PaymentMethod" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    TableName: "mock-table"
+                  }
                 }
               ]
             }
@@ -3586,9 +3672,15 @@ describe("Create", () => {
                     TableName: "gallery-table",
                     Key: { PK: "Showroom#s1", SK: "Showroom" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
-                    ExpressionAttributeNames: { "#Name": "Name" },
-                    ExpressionAttributeValues: { ":wc1_Name1": "Downtown" },
+                      "attribute_exists(PK) AND (#updatedAt = :wc2_updatedAt) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+                    ExpressionAttributeNames: {
+                      "#Name": "Name",
+                      "#updatedAt": "updatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":wc1_Name1": "Downtown",
+                      ":wc2_updatedAt": "2024-01-02T00:00:00.000Z"
+                    },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
@@ -3799,7 +3891,13 @@ describe("Create", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Showroom#s1", SK: "Showroom" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc1_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_updatedAt": "2024-01-02T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Showroom has one Photo, so the link is keyed by the child's type
@@ -3888,7 +3986,13 @@ describe("Create", () => {
                 ConditionCheck: {
                   TableName: "gallery-table",
                   Key: { PK: "Product#p1", SK: "Product" },
-                  ConditionExpression: "attribute_exists(PK)"
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc1_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_updatedAt": "2024-01-02T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               // Product has many Photos, so the link is keyed by the child's id
@@ -10315,7 +10419,13 @@ describe("Create with write conditions", () => {
       ConditionCheck: {
         TableName: "mock-table",
         Key: { PK: "Customer#c1", SK: "Customer" },
-        ConditionExpression: "attribute_exists(PK)"
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     const customerLinkPut = {
@@ -10329,7 +10439,13 @@ describe("Create with write conditions", () => {
       ConditionCheck: {
         TableName: "mock-table",
         Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
-        ConditionExpression: "attribute_exists(PK)"
+        ConditionExpression:
+          "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt)",
+        ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+        ExpressionAttributeValues: {
+          ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+        },
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
       }
     };
     const paymentMethodLinkPut = {
@@ -10353,6 +10469,202 @@ describe("Create with write conditions", () => {
         Item: { ...paymentMethod, PK: "Order#uuid1", SK: "PaymentMethod" }
       }
     };
+
+    describe("pinning the parents it copies", () => {
+      const customerChanged =
+        "ConditionalCheckFailed: Customer with ID 'c1' was changed by a concurrent write after it was read";
+
+      it("fails as a concurrent change when a copied parent changed after it was read", async () => {
+        expect.assertions(2);
+
+        mockTransactGetItems.mockResolvedValueOnce({
+          Responses: [{ Item: customer }, { Item: paymentMethod }]
+        });
+        cancelTransactWrite([
+          { Code: "None" },
+          {
+            Code: "ConditionalCheckFailed",
+            Item: {
+              PK: { S: "Customer#c1" },
+              SK: { S: "Customer" },
+              Name: { S: "Janet" },
+              UpdatedAt: { S: "2023-01-03T00:00:00.000Z" }
+            }
+          },
+          { Code: "None" },
+          { Code: "None" },
+          { Code: "None" },
+          { Code: "None" },
+          { Code: "None" }
+        ]);
+
+        const e = await failureOf(
+          async () => await Order.create(orderAttributes)
+        );
+
+        expect(e.errors).toEqual([
+          new ConditionalCheckFailedError(customerChanged)
+        ]);
+        expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+      });
+
+      it("pins a parent stored without updatedAt as still having none, and leaves a parent stored with a NULL updatedAt unpinned", async () => {
+        expect.assertions(1);
+
+        const { UpdatedAt: _customerUpdatedAt, ...customerWithoutUpdatedAt } =
+          customer;
+        mockTransactGetItems.mockResolvedValueOnce({
+          Responses: [
+            { Item: customerWithoutUpdatedAt },
+            { Item: { ...paymentMethod, UpdatedAt: null } }
+          ]
+        });
+
+        await Order.create(orderAttributes);
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                orderPut,
+                {
+                  ConditionCheck: {
+                    TableName: "mock-table",
+                    Key: { PK: "Customer#c1", SK: "Customer" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (attribute_not_exists(#UpdatedAt))",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
+                customerLinkPut,
+                {
+                  ConditionCheck: {
+                    TableName: "mock-table",
+                    Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
+                    ConditionExpression: "attribute_exists(PK)"
+                  }
+                },
+                paymentMethodLinkPut,
+                {
+                  Put: {
+                    TableName: "mock-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      ...customerWithoutUpdatedAt,
+                      PK: "Order#uuid1",
+                      SK: "Customer"
+                    }
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "mock-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      ...paymentMethod,
+                      UpdatedAt: null,
+                      PK: "Order#uuid1",
+                      SK: "PaymentMethod"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+
+      describe("with referentialIntegrityCheck: false", () => {
+        it("pins each copied parent so that it may be gone but not changed", async () => {
+          expect.assertions(1);
+
+          mockTransactGetItems.mockResolvedValueOnce({
+            Responses: [{ Item: customer }, { Item: paymentMethod }]
+          });
+
+          await Order.create(orderAttributes, {
+            referentialIntegrityCheck: false
+          });
+
+          expect(mockTransactWriteCommand.mock.calls).toEqual([
+            [
+              {
+                TransactItems: [
+                  orderPut,
+                  customerLinkPut,
+                  paymentMethodLinkPut,
+                  customerCopyPut,
+                  paymentMethodCopyPut,
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "Customer#c1", SK: "Customer" },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc1_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  },
+                  {
+                    ConditionCheck: {
+                      TableName: "mock-table",
+                      Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
+                      ConditionExpression:
+                        "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                      ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                      ExpressionAttributeValues: {
+                        ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                      },
+                      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                    }
+                  }
+                ]
+              }
+            ]
+          ]);
+        });
+
+        it("fails as a concurrent change when a copied parent changed after it was read", async () => {
+          expect.assertions(1);
+
+          mockTransactGetItems.mockResolvedValueOnce({
+            Responses: [{ Item: customer }, { Item: paymentMethod }]
+          });
+          cancelTransactWrite([
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" },
+            {
+              Code: "ConditionalCheckFailed",
+              Item: {
+                PK: { S: "Customer#c1" },
+                SK: { S: "Customer" },
+                Name: { S: "Janet" },
+                UpdatedAt: { S: "2023-01-03T00:00:00.000Z" }
+              }
+            },
+            { Code: "None" }
+          ]);
+
+          const e = await failureOf(
+            async () =>
+              await Order.create(orderAttributes, {
+                referentialIntegrityCheck: false
+              })
+          );
+
+          expect(e.errors).toEqual([
+            new ConditionalCheckFailedError(customerChanged)
+          ]);
+        });
+      });
+    });
 
     describe("with referential integrity checks", () => {
       beforeEach(() => {
@@ -10426,14 +10738,32 @@ describe("Create with write conditions", () => {
               TableName: "mock-table",
               Key: { PK: "Customer#c1", SK: "Customer" },
               ConditionExpression:
-                "attribute_exists(PK) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
-              ExpressionAttributeNames: { "#Name": "Name" },
-              ExpressionAttributeValues: { ":wc1_Name1": "Jane" },
+                "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt) AND (attribute_exists(PK) AND (#Name = :wc1_Name1))",
+              ExpressionAttributeNames: {
+                "#Name": "Name",
+                "#UpdatedAt": "UpdatedAt"
+              },
+              ExpressionAttributeValues: {
+                ":wc1_Name1": "Jane",
+                ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+              },
               ReturnValuesOnConditionCheckFailure: "ALL_OLD"
             }
           },
           customerLinkPut,
-          paymentMethodCheck,
+          {
+            ConditionCheck: {
+              TableName: "mock-table",
+              Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
+              ConditionExpression:
+                "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+              ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+              ExpressionAttributeValues: {
+                ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+              },
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+            }
+          },
           paymentMethodLinkPut,
           customerCopyPut,
           paymentMethodCopyPut
@@ -10461,10 +10791,13 @@ describe("Create with write conditions", () => {
             { Code: "None" },
             {
               Code: "ConditionalCheckFailed",
+              Message: "The conditional request failed",
               Item: {
                 PK: { S: "Customer#c1" },
                 SK: { S: "Customer" },
-                Name: { S: "Bob" }
+                Name: { S: "Bob" },
+                // Unchanged since the create read it
+                UpdatedAt: { S: "2023-01-02T00:00:00.000Z" }
               }
             },
             { Code: "None" },
@@ -10491,12 +10824,45 @@ describe("Create with write conditions", () => {
           expect(e.errors[0].guards).toEqual([
             { kind: "relationship", name: "customer" }
           ]);
+          // DynamoDB's own message stays; only the returned row is removed
           expect(e.cause.CancellationReasons[1]).toEqual({
-            Code: "ConditionalCheckFailed"
+            Code: "ConditionalCheckFailed",
+            Message: "The conditional request failed"
           });
           expect(mockTransactWriteCommand.mock.calls).toEqual([
             [{ TransactItems: sentItems }]
           ]);
+        });
+
+        it("reports the concurrent change, not the guard, when the parent also changed after it was read", async () => {
+          expect.assertions(2);
+
+          cancelTransactWrite([
+            { Code: "None" },
+            {
+              Code: "ConditionalCheckFailed",
+              Item: {
+                PK: { S: "Customer#c1" },
+                SK: { S: "Customer" },
+                Name: { S: "Bob" },
+                UpdatedAt: { S: "2023-01-03T00:00:00.000Z" }
+              }
+            },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" },
+            { Code: "None" }
+          ]);
+
+          const e = await failureOf(create);
+
+          expect(e.errors).toEqual([
+            new ConditionalCheckFailedError(
+              "ConditionalCheckFailed: Customer with ID 'c1' was changed by a concurrent write after it was read"
+            )
+          ]);
+          expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
         });
 
         it("reports a missing parent as a referential-integrity failure, not the guard", async () => {
@@ -10591,14 +10957,16 @@ describe("Create with write conditions", () => {
                     TableName: "mock-table",
                     Key: { PK: "Customer#c1", SK: "Customer" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK) AND (begins_with(#Name, :wc1_Name1) OR #Address = :wc1_Address2))",
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt) AND (attribute_exists(PK) AND (begins_with(#Name, :wc1_Name1) OR #Address = :wc1_Address2))",
                     ExpressionAttributeNames: {
                       "#Name": "Name",
-                      "#Address": "Address"
+                      "#Address": "Address",
+                      "#UpdatedAt": "UpdatedAt"
                     },
                     ExpressionAttributeValues: {
                       ":wc1_Name1": "J",
-                      ":wc1_Address2": "1 Main St"
+                      ":wc1_Address2": "1 Main St",
+                      ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
                     },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
@@ -10609,11 +10977,15 @@ describe("Create with write conditions", () => {
                     TableName: "mock-table",
                     Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK) AND (#LastFour IN (:wc2_LastFour1,:wc2_LastFour2)))",
-                    ExpressionAttributeNames: { "#LastFour": "LastFour" },
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc4_UpdatedAt) AND (attribute_exists(PK) AND (#LastFour IN (:wc2_LastFour1,:wc2_LastFour2)))",
+                    ExpressionAttributeNames: {
+                      "#LastFour": "LastFour",
+                      "#UpdatedAt": "UpdatedAt"
+                    },
                     ExpressionAttributeValues: {
                       ":wc2_LastFour1": "1234",
-                      ":wc2_LastFour2": "5678"
+                      ":wc2_LastFour2": "5678",
+                      ":wc4_UpdatedAt": "2023-01-02T00:00:00.000Z"
                     },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
@@ -10642,12 +11014,28 @@ describe("Create with write conditions", () => {
                     TableName: "mock-table",
                     Key: { PK: "Customer#c1", SK: "Customer" },
                     ConditionExpression:
-                      "attribute_exists(PK) AND (attribute_exists(PK))",
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc2_UpdatedAt) AND (attribute_exists(PK))",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                    },
                     ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 customerLinkPut,
-                paymentMethodCheck,
+                {
+                  ConditionCheck: {
+                    TableName: "mock-table",
+                    Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc3_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
                 paymentMethodLinkPut,
                 customerCopyPut,
                 paymentMethodCopyPut
@@ -10679,6 +11067,21 @@ describe("Create with write conditions", () => {
           customerLinkPut,
           paymentMethodLinkPut,
           paymentMethodCopyPut,
+          {
+            // The PaymentMethod copied into the Order's partition is pinned
+            // to the row that was read, tolerating its deletion
+            ConditionCheck: {
+              TableName: "mock-table",
+              Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
+              ConditionExpression:
+                "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+              ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+              ExpressionAttributeValues: {
+                ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+              },
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+            }
+          },
           {
             // With no integrity check queued, the guard adds its own check,
             // which still requires the Customer to exist
@@ -10717,6 +11120,7 @@ describe("Create with write conditions", () => {
             { Code: "None" },
             { Code: "None" },
             { Code: "None" },
+            { Code: "None" },
             { Code: "ConditionalCheckFailed" }
           ]);
 
@@ -10734,6 +11138,7 @@ describe("Create with write conditions", () => {
           expect.assertions(1);
 
           cancelTransactWrite([
+            { Code: "None" },
             { Code: "None" },
             { Code: "None" },
             { Code: "None" },
@@ -10779,6 +11184,19 @@ describe("Create with write conditions", () => {
                 customerLinkPut,
                 paymentMethodLinkPut,
                 paymentMethodCopyPut,
+                {
+                  ConditionCheck: {
+                    TableName: "mock-table",
+                    Key: { PK: "PaymentMethod#pm1", SK: "PaymentMethod" },
+                    ConditionExpression:
+                      "(attribute_not_exists(PK) OR #UpdatedAt = :wc2_UpdatedAt)",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc2_UpdatedAt": "2023-01-02T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                },
                 {
                   ConditionCheck: {
                     TableName: "mock-table",
@@ -11838,9 +12256,15 @@ describe("Create searchable entities (vector write path)", () => {
             {
               // Check that the associated Store exists
               ConditionCheck: {
-                ConditionExpression: "attribute_exists(PK)",
+                ConditionExpression:
+                  "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                ExpressionAttributeValues: {
+                  ":wc1_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                },
                 Key: { PK: "Store#123", SK: "Store" },
-                TableName: "search-table"
+                TableName: "search-table",
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
