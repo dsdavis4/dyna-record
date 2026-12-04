@@ -8,6 +8,7 @@ import {
   WriteConditionFailedError
 } from "../../src/dynamo-utils/index.js";
 import Logger from "../../src/Logger.js";
+import { ValidationError } from "../../src/errors.js";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import {
   TransactionCanceledException,
@@ -1702,6 +1703,444 @@ describe("TransactWriteBuilder", () => {
           "ConditionalCheckFailed: searchable value changed"
         )
       ]);
+    });
+  });
+
+  describe("combining writes through per-write views", () => {
+    const orderUpdate = { index: 0, label: "Order.update" };
+    const cartUpdate = { index: 1, label: "Cart.update" };
+
+    const newCombinedBuilder = (): TransactWriteBuilder =>
+      new TransactWriteBuilder(
+        new DynamoClient({ send: async command => await mockSend(command) }),
+        { keyAttributes: ["PK", "SK"] }
+      );
+
+    const customerRow = {
+      TableName: tableName,
+      Key: customerKey,
+      missingRowMessage: customerNotFound
+    };
+
+    const customerExists = {
+      TableName: tableName,
+      Key: customerKey,
+      ConditionExpression: "attribute_exists(PK)"
+    };
+
+    /**
+     * A guard on the Customer row, as the write it belongs to compiles it
+     */
+    const customerGuard = (
+      entity: string,
+      id: string,
+      prefix: string
+    ): ConsumerGuard => ({
+      entity,
+      id,
+      guard: { kind: "relationship", name: "customer" },
+      condition: {
+        ConditionExpression: `#Status = :${prefix}Status1`,
+        ExpressionAttributeNames: { "#Status": "Status" },
+        ExpressionAttributeValues: { [`:${prefix}Status1`]: "active" }
+      }
+    });
+
+    const customerUpdate = {
+      TableName: tableName,
+      Key: customerKey,
+      UpdateExpression: "SET #Name = :Name",
+      ConditionExpression: "attribute_exists(PK)",
+      ExpressionAttributeNames: { "#Name": "Name" },
+      ExpressionAttributeValues: { ":Name": "Bob" }
+    };
+
+    const overlap = new ValidationError(
+      `The writes at index 0 (Order.update) and index 1 (Cart.update) both touch the row with key {"PK":"Customer#c1","SK":"Customer"}, which at least one of them writes. A row one write in a transaction writes cannot be touched by another: commit them in separate transactions`
+    );
+
+    it("shares one placeholder counter across views", () => {
+      expect.assertions(1);
+
+      const builder = newCombinedBuilder();
+
+      expect([
+        builder.forWrite(orderUpdate).nextPlaceholderPrefix(),
+        builder.forWrite(cartUpdate).nextPlaceholderPrefix(),
+        builder.nextPlaceholderPrefix()
+      ]).toEqual(["wc1_", "wc2_", "wc3_"]);
+    });
+
+    it("sends two writes' existence checks on one row as one ConditionCheck", async () => {
+      expect.assertions(1);
+
+      const builder = newCombinedBuilder();
+      builder
+        .forWrite(orderUpdate)
+        .addConditionCheck(customerExists, customerNotFound);
+      builder
+        .forWrite(cartUpdate)
+        .addConditionCheck(customerExists, customerNotFound);
+      await builder.executeTransaction();
+
+      expect(mockedTransactWriteCommand.mock.calls).toEqual([
+        [{ TransactItems: [{ ConditionCheck: customerExists }] }]
+      ]);
+    });
+
+    it("reports a missing row two writes' existence checks share once", async () => {
+      expect.assertions(1);
+
+      const builder = newCombinedBuilder();
+      builder
+        .forWrite(orderUpdate)
+        .addConditionCheck(customerExists, customerNotFound);
+      builder
+        .forWrite(cartUpdate)
+        .addConditionCheck(customerExists, customerNotFound);
+      cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new ConditionalCheckFailedError(
+              `ConditionalCheckFailed: ${customerNotFound}`
+            )
+          ],
+          "Failed Conditional Checks"
+        )
+      );
+    });
+
+    it("merges two writes' guards on one row into one ConditionCheck", async () => {
+      expect.assertions(1);
+
+      const builder = newCombinedBuilder();
+      const order = builder.forWrite(orderUpdate);
+      const cart = builder.forWrite(cartUpdate);
+      order.addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
+      cart.addGuard(customerRow, customerGuard("Cart", "ca1", "wc2_"));
+      await builder.executeTransaction();
+
+      expect(mockedTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                ConditionCheck: {
+                  TableName: tableName,
+                  Key: customerKey,
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#Status = :wc1_Status1) AND (#Status = :wc2_Status1)",
+                  ExpressionAttributeNames: { "#Status": "Status" },
+                  ExpressionAttributeValues: {
+                    ":wc1_Status1": "active",
+                    ":wc2_Status1": "active"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("merges an existence check onto another write's guard-only check, keeping one existence clause", async () => {
+      expect.assertions(1);
+
+      const builder = newCombinedBuilder();
+      builder
+        .forWrite(orderUpdate)
+        .addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
+      builder
+        .forWrite(cartUpdate)
+        .addConditionCheck(customerExists, customerNotFound);
+      await builder.executeTransaction();
+
+      expect(mockedTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                ConditionCheck: {
+                  TableName: tableName,
+                  Key: customerKey,
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#Status = :wc1_Status1)",
+                  ExpressionAttributeNames: { "#Status": "Status" },
+                  ExpressionAttributeValues: { ":wc1_Status1": "active" },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("requires the row again when an existence check lands on another write's check that allowed it to be missing", async () => {
+      expect.assertions(1);
+
+      const builder = newCombinedBuilder();
+      builder.forWrite(orderUpdate).addPin(customerRow, {
+        attribute: "UpdatedAt",
+        value: "2026-01-01T00:00:00.000Z",
+        allowMissingRow: true,
+        failureMessage: "Customer with ID 'c1' was changed"
+      });
+      builder
+        .forWrite(cartUpdate)
+        .addConditionCheck(customerExists, customerNotFound);
+      await builder.executeTransaction();
+
+      expect(mockedTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                ConditionCheck: {
+                  TableName: tableName,
+                  Key: customerKey,
+                  ConditionExpression:
+                    "(attribute_not_exists(PK) OR #UpdatedAt = :wc1_UpdatedAt) AND attribute_exists(PK)",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    describe("rejecting a row one write writes and another touches", () => {
+      it.each([
+        [
+          "an existence check onto another write's Update",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            order.addUpdate(customerUpdate, customerNotFound);
+            cart.addConditionCheck(customerExists, customerNotFound);
+          }
+        ],
+        [
+          "an Update onto another write's existence check",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            order.addConditionCheck(customerExists, customerNotFound);
+            cart.addUpdate(customerUpdate, customerNotFound);
+          }
+        ],
+        [
+          "a Delete onto another write's guard-only check",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            order.addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
+            cart.addDelete({ TableName: tableName, Key: customerKey });
+          }
+        ],
+        [
+          "a Put onto another write's Put",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            order.addPut({
+              TableName: tableName,
+              Item: { ...customerKey, Name: "Bob" }
+            });
+            cart.addPut({
+              TableName: tableName,
+              Item: { ...customerKey, Name: "Ann" }
+            });
+          }
+        ],
+        [
+          "a pin onto another write's Update",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            order.addUpdate(customerUpdate, customerNotFound);
+            cart.addPin(customerRow, {
+              attribute: "UpdatedAt",
+              value: "2026-01-01T00:00:00.000Z",
+              failureMessage: "Customer with ID 'c1' was changed"
+            });
+          }
+        ],
+        [
+          "a guard onto another write's Update",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            order.addUpdate(customerUpdate, customerNotFound);
+            cart.addGuard(customerRow, customerGuard("Cart", "ca1", "wc1_"));
+          }
+        ]
+      ])("throws for %s, naming both writes and the row", (_label, queue) => {
+        expect.assertions(2);
+
+        const builder = newCombinedBuilder();
+
+        expect(() => {
+          queue(builder.forWrite(orderUpdate), builder.forWrite(cartUpdate));
+        }).toThrow(overlap);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("names the earlier write first when the later one queued first", () => {
+        expect.assertions(1);
+
+        const builder = newCombinedBuilder();
+        builder.forWrite(cartUpdate).addUpdate(customerUpdate);
+
+        expect(() => {
+          builder
+            .forWrite(orderUpdate)
+            .addConditionCheck(customerExists, customerNotFound);
+        }).toThrow(overlap);
+      });
+
+      it("lets one write check a row it writes, as a standalone write does", async () => {
+        expect.assertions(1);
+
+        const builder = newCombinedBuilder();
+        const order = builder.forWrite(orderUpdate);
+        order.addUpdate(customerUpdate, customerNotFound);
+        order.addPin(customerRow, {
+          attribute: "UpdatedAt",
+          value: "2026-01-01T00:00:00.000Z",
+          failureMessage: "Customer with ID 'c1' was changed"
+        });
+        await builder.executeTransaction();
+
+        expect(mockedTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    ...customerUpdate,
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc1_UpdatedAt)",
+                    ExpressionAttributeNames: {
+                      "#Name": "Name",
+                      "#UpdatedAt": "UpdatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":Name": "Bob",
+                      ":wc1_UpdatedAt": "2026-01-01T00:00:00.000Z"
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      });
+    });
+
+    describe("attributing a cancellation on a merged row", () => {
+      /**
+       * Guards the Customer row from both writes
+       */
+      const guardFromBoth = (): TransactWriteBuilder => {
+        const builder = newCombinedBuilder();
+        builder
+          .forWrite(orderUpdate)
+          .addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
+        builder
+          .forWrite(cartUpdate)
+          .addGuard(customerRow, customerGuard("Cart", "ca1", "wc2_"));
+        return builder;
+      };
+
+      const guardError = (
+        entity: string,
+        id: string
+      ): WriteConditionFailedError =>
+        new WriteConditionFailedError(
+          `ConditionalCheckFailed: Write condition failed on ${entity} with ID '${id}': relationship 'customer'`,
+          {
+            entity,
+            id,
+            guards: [{ kind: "relationship", name: "customer" }]
+          }
+        );
+
+      it("reports one WriteConditionFailedError for each write guarding the row", async () => {
+        expect.assertions(1);
+
+        const builder = guardFromBoth();
+        // Only the Cart's guard could be false here, but DynamoDB reports the
+        // row, not which guard failed
+        cancelWith([
+          {
+            Code: "ConditionalCheckFailed",
+            Item: marshall({ ...customerKey, Status: "inactive" })
+          }
+        ]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error).toEqual(
+          new TransactionWriteFailedError(
+            [guardError("Order", "o1"), guardError("Cart", "ca1")],
+            "Failed Conditional Checks"
+          )
+        );
+      });
+
+      it("reports a failed library pin on the row instead of either write's guard", async () => {
+        expect.assertions(1);
+
+        const builder = guardFromBoth();
+        builder.forWrite(orderUpdate).addPin(customerRow, {
+          attribute: "UpdatedAt",
+          value: "2026-01-01T00:00:00.000Z",
+          failureMessage: "Customer with ID 'c1' was changed"
+        });
+        cancelWith([
+          {
+            Code: "ConditionalCheckFailed",
+            Item: marshall({
+              ...customerKey,
+              Status: "inactive",
+              UpdatedAt: "2026-01-02T00:00:00.000Z"
+            })
+          }
+        ]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error).toEqual(
+          new TransactionWriteFailedError(
+            [
+              new ConditionalCheckFailedError(
+                "ConditionalCheckFailed: Customer with ID 'c1' was changed"
+              )
+            ],
+            "Failed Conditional Checks"
+          )
+        );
+      });
+
+      it("reports a missing merged row once", async () => {
+        expect.assertions(1);
+
+        const builder = guardFromBoth();
+        cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error).toEqual(
+          new TransactionWriteFailedError(
+            [
+              new ConditionalCheckFailedError(
+                `ConditionalCheckFailed: ${customerNotFound}`
+              )
+            ],
+            "Failed Conditional Checks"
+          )
+        );
+      });
     });
   });
 });
