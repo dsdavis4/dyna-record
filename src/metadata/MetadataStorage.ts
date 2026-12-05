@@ -152,6 +152,26 @@ class MetadataStorage {
   }
 
   /**
+   * Whether a class of this name was registered with `@Table`
+   * @param {string} tableClassName - Name of the class
+   * @returns true for a table class
+   */
+  public hasTable(tableClassName: string): boolean {
+    this.init();
+    return Object.hasOwn(this.#tables, tableClassName);
+  }
+
+  /**
+   * Whether a class of this name was registered with `@Entity`
+   * @param {string} entityName - Name of the class
+   * @returns true for an entity class
+   */
+  public hasEntity(entityName: string): boolean {
+    this.init();
+    return Object.hasOwn(this.#entities, entityName);
+  }
+
+  /**
    * Returns table metadata for an entity given an entity name
    * @param {string} entityName - Name of the entity
    * @returns Table metadata

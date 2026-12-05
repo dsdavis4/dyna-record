@@ -21,7 +21,6 @@ import {
   type UpdateOperationOptions,
   Delete,
   type DeleteOperationOptions,
-  type EntityAttributesOnly,
   type EntityAttributesInstance,
   type IncludedAssociations,
   type IndexKeyConditions,
@@ -33,11 +32,19 @@ import {
   type InferQueryResults,
   type SKScopedFilterParams,
   type CheckedFilterParams,
-  type FilterInferenceSite
+  type FilterInferenceSite,
+  type PreparedEntityWrites,
+  type PreparedInstanceWrites,
+  type PreparedWrite,
+  type TransactResults,
+  type TransactTableClass,
+  Transact,
+  prepareEntityWrites,
+  prepareInstanceWrites,
+  updatedInstance
 } from "./operations/index.js";
-import { mergePartialObjectAttributes } from "./operations/utils/index.js";
 import type { DynamoTableItem, EntityClass, Optional } from "./types.js";
-import { createInstance, tableItemToEntity } from "./utils.js";
+import { tableItemToEntity } from "./utils.js";
 
 interface DynaRecordBase {
   id: string;
@@ -615,22 +622,8 @@ abstract class DynaRecord implements DynaRecordBase {
     const op = new Update<T>(InstanceClass);
     const updatedAttributes = await op.run(this.id, attributes, options);
 
-    const clone = structuredClone(this);
-    const entityAttrs = Metadata.getEntityAttributes(InstanceClass.name);
-
-    // Deep merge ObjectAttributes, shallow assign everything else
-    mergePartialObjectAttributes(
-      clone as Record<string, unknown>,
-      updatedAttributes,
-      entityAttrs
-    );
-
-    const updatedInstance = Object.fromEntries(
-      Object.entries(clone).filter(([_, value]) => value !== null)
-    ) as EntityAttributesOnly<T>;
-
     // Return the updated instance, which is of type `this`
-    return createInstance<T>(InstanceClass, updatedInstance);
+    return updatedInstance(this, InstanceClass, updatedAttributes);
   }
 
   /**
@@ -668,6 +661,170 @@ abstract class DynaRecord implements DynaRecordBase {
   ): Promise<void> {
     const op = new Delete<T>(this);
     await op.run(id, options);
+  }
+
+  /**
+   * Prepares the entity's writes without sending them, to commit several
+   * together, in one transaction, with the table class's `transact`.
+   *
+   * Returns the prepared forms of `create`, `update` and `delete`. Each takes
+   * exactly the arguments of the write of the same name, including its
+   * options and write condition, and returns a {@link PreparedWrite}.
+   * Attributes are validated when the write is prepared, throwing the
+   * `ValidationError` the write throws; nothing is read or sent until
+   * `transact`.
+   *
+   * @returns The entity's prepared writes. See {@link PreparedEntityWrites}
+   *
+   * @example
+   * ```typescript
+   * const addCard = PaymentMethod.prepare().create({
+   *   lastFour: "4242",
+   *   customerId: "customer-1"
+   * });
+   * const shipOrder = Order.prepare().update("order-1", { status: "shipped" });
+   * const removeOrder = Order.prepare().delete("order-2");
+   * ```
+   *
+   * @example With a write condition, as the write takes it
+   * ```typescript
+   * const cancelOrder = Order.prepare().update(
+   *   "order-1",
+   *   { status: "cancelled" },
+   *   { condition: { status: "pending" } }
+   * );
+   * ```
+   */
+  public static prepare<T extends DynaRecord>(
+    this: EntityClass<T>
+  ): PreparedEntityWrites<T> {
+    return prepareEntityWrites(this);
+  }
+
+  /**
+   * Commits prepared writes together, in one DynamoDB transaction: every
+   * write is applied, or none is. Called on the table class, with writes made
+   * by `prepare()` for entities on that table.
+   *
+   * Each write does exactly what it does on its own: the same reads, the same
+   * denormalized copies, links, existence checks and write conditions. A row
+   * that several writes only check (an existence check, a write condition on
+   * a related row, or a check that a row read is unchanged) is checked once,
+   * with every write's conditions on it. A row one write changes cannot be
+   * touched by another write in the set: the set is rejected before the
+   * transaction is sent, so commit such writes in separate transactions.
+   *
+   * The writes are independent: each reads the table as it stands before the
+   * transaction, never another write's uncommitted changes, so a write cannot
+   * depend on another, such as creating a child of an entity created in the
+   * same set.
+   *
+   * The writes read concurrently, and the transaction is built from their
+   * reads in array order, so the same writes send the same transaction on
+   * every run. A prepared write can be passed to `transact` again, such as on
+   * a retry; each call reads again.
+   *
+   * dyna-record does not limit the number or size of the writes; DynamoDB
+   * rejects a transaction past its limits with its own error, passed through
+   * unchanged.
+   *
+   * @param writes - The prepared writes, each made by `prepare()` for an entity on this table. See {@link PreparedWrite}
+   * @returns Each write's result, by position: the created entity for a create, the updated instance for an instance update, and `undefined` for a static update, a delete and a JoinTable write. An empty array sends nothing and resolves to an empty array. See {@link TransactResults}
+   * @throws {@link ValidationError} Before anything is read or sent, when `transact` is called on an entity, a value is not a prepared write (such as a write called without `prepare()`, which is sent on its own), or a write is for an entity on another table. Also before the transaction is sent, when one write changes a row another write touches; the message names both writes by position and the row.
+   * @throws {@link FilterError} Before the transaction is sent, when a write condition is invalid.
+   * @throws {@link NotFoundError} Before the transaction is sent, when a write that reads first finds its entity missing, as the write does on its own.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction, with the errors each write reports on its own. A row several writes guard reports a {@link WriteConditionFailedError} for each of them when it fails, because DynamoDB reports which row failed, not which condition. A concurrent change is safe to retry: the retry reads again.
+   *
+   * When several writes fail before the transaction is sent, the error of the earliest position is thrown.
+   *
+   * @example Commit writes to several entities together
+   * ```typescript
+   * // Ship an Order, add a card for its Customer and link the Customer to a
+   * // Store: all three are written, or none is
+   * const [, paymentMethod] = await MyTable.transact([
+   *   Order.prepare().update("order-1", {
+   *     status: "shipped",
+   *     trackingNumber: "1Z999"
+   *   }),
+   *   PaymentMethod.prepare().create({
+   *     lastFour: "4242",
+   *     customerId: "customer-1"
+   *   }),
+   *   CustomerStore.prepare().create({
+   *     customerId: "customer-1",
+   *     storeId: "store-1"
+   *   })
+   * ]);
+   * // paymentMethod is the created PaymentMethod
+   * ```
+   *
+   * @example Every write's condition must hold
+   * ```typescript
+   * // Cancel an Order and suspend its Customer only while the Order is pending
+   * // and the Customer active; otherwise neither changes
+   * await MyTable.transact([
+   *   Order.prepare().update(
+   *     "order-1",
+   *     { status: "cancelled" },
+   *     { condition: { status: "pending" } }
+   *   ),
+   *   Customer.prepare().update(
+   *     "customer-1",
+   *     { status: "suspended" },
+   *     { condition: { status: "active" } }
+   *   )
+   * ]);
+   * ```
+   *
+   * @example A set built at run time
+   * ```typescript
+   * const orderIds = ["order-1", "order-2", "order-3"];
+   *
+   * await MyTable.transact(
+   *   orderIds.map(id => Order.prepare().update(id, { status: "cancelled" }))
+   * );
+   * ```
+   */
+  public static async transact<
+    T extends DynaRecord,
+    const Writes extends readonly PreparedWrite<T, unknown>[]
+  >(
+    this: TransactTableClass<T>,
+    writes: Writes
+  ): Promise<TransactResults<Writes>> {
+    const results = await new Transact(this.name).run(writes);
+    // Each result is what its write's run resolved to, which its prepared
+    // write types; an array built at run time cannot carry those types
+    return results as TransactResults<Writes>;
+  }
+
+  /**
+   * Prepares the instance's writes without sending them, to commit several
+   * together, in one transaction, with the table class's `transact`.
+   *
+   * Returns the prepared form of the instance `update`, which takes exactly
+   * its arguments, including its options and write condition, and returns a
+   * {@link PreparedWrite} whose result is the updated instance. Attributes
+   * are validated when the update is prepared; nothing is read or sent until
+   * `transact`.
+   *
+   * @returns The instance's prepared writes. See {@link PreparedInstanceWrites}
+   *
+   * @example
+   * ```typescript
+   * const customer = await Customer.findById("customer-1");
+   *
+   * if (customer !== undefined) {
+   *   const suspend = customer.prepare().update(
+   *     { status: "suspended" },
+   *     { condition: { status: "active" } }
+   *   );
+   * }
+   * ```
+   */
+  public prepare<T extends this>(): PreparedInstanceWrites<T> {
+    const InstanceClass = this.constructor as EntityClass<T>;
+    return prepareInstanceWrites(this, InstanceClass);
   }
 
   /**
