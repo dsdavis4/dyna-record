@@ -599,6 +599,7 @@ class MetadataStorage {
       try {
         this.reconcileTypeFields();
         this.validateTableStoredNames();
+        this.validateEntityStoredNames();
         this.initVectorSearch();
         this.reconcilePolymorphicOwnedBy();
         this.validatePolymorphicForeignKeys();
@@ -839,6 +840,37 @@ class MetadataStorage {
         `Table ${tableClassName}`,
         tableStoredNameClaims(tableMeta)
       );
+    }
+  }
+
+  /**
+   * Checks that each entity stores every property it writes under its own
+   * table attribute name: its own and inherited attributes, foreign keys and
+   * type fields, then its table's default fields and keys. A default field an
+   * entity declares is the table's own, so it is the same property, not a
+   * clash. Names are checked per entity, as different entities on one table
+   * are different items.
+   *
+   * @throws When two different properties of an entity share a table attribute name.
+   */
+  private validateEntityStoredNames(): void {
+    for (const [entityName, entityMeta] of Object.entries(this.#entities)) {
+      const tableMeta = this.#tables[entityMeta.tableClassName];
+      const { defaultAttributes } = tableMeta;
+      const attributeClaims = Object.values(entityMeta.attributes).map(
+        attr => ({
+          property: attr.name,
+          label:
+            attr.name in defaultAttributes
+              ? `default field ${attr.name}`
+              : `${entityName}.${attr.name}`,
+          alias: attr.alias
+        })
+      );
+      assertDistinctStoredNames(entityName, [
+        ...attributeClaims,
+        ...tableStoredNameClaims(tableMeta)
+      ]);
     }
   }
 

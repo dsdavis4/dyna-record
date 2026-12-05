@@ -1,5 +1,15 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import type { PartitionKey, SortKey } from "../../src/index.js";
+import type {
+  ForeignKey,
+  InferObjectSchema,
+  NullableForeignKey,
+  ObjectSchema,
+  PartitionKey,
+  Searchable as SearchableText,
+  SearchFilterable as SearchFilterableValue,
+  SortKey,
+  TypeField
+} from "../../src/index.js";
 
 /**
  * Loads a fresh module registry so each scenario gets its own MetadataStorage
@@ -186,5 +196,808 @@ describe("a table's default fields and keys must each have their own alias", () 
     }
 
     expect(() => FreshTable.metadata()).not.toThrow();
+  });
+});
+
+/**
+ * The error for two properties of one entity stored under one table attribute
+ * name
+ */
+const entityClash = (
+  entity: string,
+  first: string,
+  second: string,
+  alias: string
+): Error =>
+  new Error(
+    `${entity} stores ${first} and ${second} under the same table attribute '${alias}': give each its own alias`
+  );
+
+const addressSchema = {
+  street: { type: "string" },
+  city: { type: "string" }
+} as const satisfies ObjectSchema;
+
+describe("an entity's properties must each be stored under their own table attribute", () => {
+  describe("attributes the entity defines", () => {
+    it("throws when two attributes share an alias", async () => {
+      expect.assertions(2);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+
+        @StringAttribute({ alias: "Name" })
+        public readonly title: string;
+      }
+
+      const error = entityClash("Order", "Order.name", "Order.title", "Name");
+      expect(() => FreshTable.metadata()).toThrow(error);
+      // The failure is cached and rethrown on every later metadata access
+      expect(() => FreshTable.metadata()).toThrow(error);
+    });
+
+    it("throws when an attribute is aliased to another attribute's unaliased name", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute()
+        public readonly status: string;
+
+        @StringAttribute({ alias: "status" })
+        public readonly state: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.status", "Order.state", "status")
+      );
+    });
+
+    it("throws when nullable attributes share an alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Note", nullable: true })
+        public readonly note?: string;
+
+        @StringAttribute({ alias: "Note", nullable: true })
+        public readonly giftNote?: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.note", "Order.giftNote", "Note")
+      );
+    });
+
+    it("throws for a number attribute sharing a string attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, NumberAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Total" })
+        public readonly totalLabel: string;
+
+        @NumberAttribute({ alias: "Total" })
+        public readonly total: number;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.totalLabel", "Order.total", "Total")
+      );
+    });
+
+    it("throws for a boolean attribute sharing a string attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, BooleanAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Gift" })
+        public readonly giftMessage: string;
+
+        @BooleanAttribute({ alias: "Gift" })
+        public readonly isGift: boolean;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.giftMessage", "Order.isGift", "Gift")
+      );
+    });
+
+    it("throws for a date attribute sharing a string attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, DateAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Shipped" })
+        public readonly shippedBy: string;
+
+        @DateAttribute({ alias: "Shipped" })
+        public readonly shippedAt: Date;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.shippedBy", "Order.shippedAt", "Shipped")
+      );
+    });
+
+    it("throws for an enum attribute sharing a string attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, EnumAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Status" })
+        public readonly statusNote: string;
+
+        @EnumAttribute({ alias: "Status", values: ["pending", "shipped"] })
+        public readonly status: "pending" | "shipped";
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.statusNote", "Order.status", "Status")
+      );
+    });
+
+    it("throws for an object attribute sharing a string attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, ObjectAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Address" })
+        public readonly addressLine: string;
+
+        @ObjectAttribute({ alias: "Address", schema: addressSchema })
+        public readonly address: InferObjectSchema<typeof addressSchema>;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.addressLine", "Order.address", "Address")
+      );
+    });
+
+    it("throws for the attribute an @IdAttribute marks sharing another attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, IdAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @IdAttribute
+        @StringAttribute({ alias: "Email" })
+        public readonly email: string;
+
+        @StringAttribute({ alias: "Email" })
+        public readonly backupEmail: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Customer",
+          "Customer.email",
+          "Customer.backupEmail",
+          "Email"
+        )
+      );
+    });
+
+    it("throws for a @Searchable attribute sharing another attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, Searchable } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Listing extends FreshTable {
+        declare readonly type: "Listing";
+
+        @Searchable()
+        @StringAttribute({ alias: "Description" })
+        public readonly description: SearchableText;
+
+        @StringAttribute({ alias: "Description" })
+        public readonly summary: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Listing",
+          "Listing.description",
+          "Listing.summary",
+          "Description"
+        )
+      );
+    });
+
+    it("throws for a @SearchFilterable attribute sharing another attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, SearchFilterable } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Listing extends FreshTable {
+        declare readonly type: "Listing";
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "Category" })
+        public readonly category: SearchFilterableValue;
+
+        @StringAttribute({ alias: "Category" })
+        public readonly categoryLabel: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Listing",
+          "Listing.category",
+          "Listing.categoryLabel",
+          "Category"
+        )
+      );
+    });
+  });
+
+  describe("foreign keys and type fields", () => {
+    it("throws when a foreign key shares another attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, ForeignKeyAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "CustomerId" })
+        public readonly customerRef: string;
+
+        @ForeignKeyAttribute(() => Customer, { alias: "CustomerId" })
+        public readonly customerId: ForeignKey<Customer>;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Order",
+          "Order.customerRef",
+          "Order.customerId",
+          "CustomerId"
+        )
+      );
+    });
+
+    it("throws when two foreign keys share an alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, ForeignKeyAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @ForeignKeyAttribute(() => Customer, { alias: "ParentId" })
+        public readonly customerId: ForeignKey<Customer>;
+
+        @ForeignKeyAttribute(() => Store, { alias: "ParentId", nullable: true })
+        public readonly storeId?: NullableForeignKey<Store>;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.customerId", "Order.storeId", "ParentId")
+      );
+    });
+
+    it("throws when a type field shares another attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const {
+        Entity,
+        StringAttribute,
+        ForeignKeyAttribute,
+        TypeFieldAttribute
+      } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Review extends FreshTable {
+        declare readonly type: "Review";
+
+        @StringAttribute({ alias: "SubjectKind" })
+        public readonly subjectNote: string;
+
+        @ForeignKeyAttribute(() => [Customer, Store], { alias: "SubjectId" })
+        public readonly subjectId: ForeignKey<Customer | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "subjectId", alias: "SubjectKind" })
+        public readonly subjectType: TypeField<Customer | Store, "subjectId">;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Review",
+          "Review.subjectNote",
+          "Review.subjectType",
+          "SubjectKind"
+        )
+      );
+    });
+
+    it("throws when a type field shares its own foreign key's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, ForeignKeyAttribute, TypeFieldAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Review extends FreshTable {
+        declare readonly type: "Review";
+
+        @ForeignKeyAttribute(() => [Customer, Store], { alias: "Subject" })
+        public readonly subjectId: ForeignKey<Customer | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "subjectId", alias: "Subject" })
+        public readonly subjectType: TypeField<Customer | Store, "subjectId">;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Review",
+          "Review.subjectId",
+          "Review.subjectType",
+          "Subject"
+        )
+      );
+    });
+
+    it("loads a polymorphic foreign key and its type field under their own aliases", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, ForeignKeyAttribute, TypeFieldAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Review extends FreshTable {
+        declare readonly type: "Review";
+
+        @ForeignKeyAttribute(() => [Customer, Store], { alias: "SubjectId" })
+        public readonly subjectId: ForeignKey<Customer | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "subjectId", alias: "SubjectType" })
+        public readonly subjectType: TypeField<Customer | Store, "subjectId">;
+      }
+
+      expect(() => FreshTable.metadata()).not.toThrow();
+    });
+  });
+
+  describe("attributes against the fields dyna-record manages", () => {
+    it.each([
+      ["id", "Id"],
+      ["type", "Type"],
+      ["createdAt", "CreatedAt"],
+      ["updatedAt", "UpdatedAt"]
+    ] as const)(
+      "throws when an attribute is aliased to the %s default field's alias",
+      async (field, alias) => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const { Entity, StringAttribute } = modules;
+        const FreshTable = freshTable(modules, {
+          defaultFields: {
+            id: { alias: "Id" },
+            type: { alias: "Type" },
+            createdAt: { alias: "CreatedAt" },
+            updatedAt: { alias: "UpdatedAt" }
+          }
+        });
+
+        @Entity
+        class Order extends FreshTable {
+          declare readonly type: "Order";
+
+          @StringAttribute({ alias })
+          public readonly reference: string;
+        }
+
+        expect(() => FreshTable.metadata()).toThrow(
+          entityClash(
+            "Order",
+            `default field ${field}`,
+            "Order.reference",
+            alias
+          )
+        );
+      }
+    );
+
+    it("throws when an attribute's unaliased name is a default field's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: { id: { alias: "Id" } }
+      });
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute()
+        public readonly Id: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "default field id", "Order.Id", "Id")
+      );
+    });
+
+    it("throws when an attribute is aliased to the partition key's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "PK" })
+        public readonly code: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.code", "partition key pk", "PK")
+      );
+    });
+
+    it("throws when an attribute is aliased to the sort key's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "SK" })
+        public readonly code: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.code", "sort key sk", "SK")
+      );
+    });
+
+    it("loads an attribute aliased to a default field's name when the table aliased that field elsewhere", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: { id: { alias: "Id" } }
+      });
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "id" })
+        public readonly externalId: string;
+      }
+
+      expect(() => FreshTable.metadata()).not.toThrow();
+    });
+  });
+
+  describe("inherited attributes", () => {
+    it("throws when a subclass of a concrete entity reuses an inherited attribute's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order" | "GiftOrder";
+
+        @StringAttribute({ alias: "Note" })
+        public readonly note: string;
+      }
+
+      @Entity
+      class GiftOrder extends Order {
+        declare readonly type: "GiftOrder";
+
+        @StringAttribute({ alias: "Note" })
+        public readonly giftNote: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("GiftOrder", "GiftOrder.note", "GiftOrder.giftNote", "Note")
+      );
+    });
+
+    it("throws when an entity reuses the alias of an attribute declared on an abstract base class", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      abstract class Product extends FreshTable {
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+      }
+
+      @Entity
+      class Sneaker extends Product {
+        declare readonly type: "Sneaker";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly model: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Sneaker", "Sneaker.name", "Sneaker.model", "Name")
+      );
+    });
+
+    it("loads a concrete subclass that inherits attributes unchanged, and keeps loading after instances register them again", async () => {
+      expect.assertions(2);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order" | "GiftOrder";
+
+        @StringAttribute({ alias: "Note" })
+        public readonly note: string;
+      }
+
+      @Entity
+      class GiftOrder extends Order {
+        declare readonly type: "GiftOrder";
+
+        @StringAttribute({ alias: "GiftNote" })
+        public readonly giftNote: string;
+      }
+
+      expect(() => FreshTable.metadata()).not.toThrow();
+      // Each new instance registers its attributes again
+      new Order();
+      new GiftOrder();
+      expect(() => FreshTable.metadata()).not.toThrow();
+    });
+  });
+
+  describe("names reused across entities", () => {
+    it("loads two entities on one table that store different properties under the same name", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, EnumAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @EnumAttribute({ alias: "Status", values: ["pending", "shipped"] })
+        public readonly status: "pending" | "shipped";
+      }
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @StringAttribute({ alias: "Status" })
+        public readonly standing: string;
+      }
+
+      expect(() => FreshTable.metadata()).not.toThrow();
+    });
+
+    it("loads an entity with attributes of every kind under distinct aliases", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const {
+        Entity,
+        StringAttribute,
+        NumberAttribute,
+        BooleanAttribute,
+        DateAttribute,
+        EnumAttribute,
+        ObjectAttribute,
+        ForeignKeyAttribute
+      } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+
+        @NumberAttribute({ alias: "Total" })
+        public readonly total: number;
+
+        @BooleanAttribute({ alias: "IsGift" })
+        public readonly isGift: boolean;
+
+        @DateAttribute({ alias: "ShippedAt" })
+        public readonly shippedAt: Date;
+
+        @EnumAttribute({ alias: "Status", values: ["pending", "shipped"] })
+        public readonly status: "pending" | "shipped";
+
+        @ObjectAttribute({ alias: "Address", schema: addressSchema })
+        public readonly address: InferObjectSchema<typeof addressSchema>;
+
+        @ForeignKeyAttribute(() => Customer, { alias: "CustomerId" })
+        public readonly customerId: ForeignKey<Customer>;
+      }
+
+      expect(() => FreshTable.metadata()).not.toThrow();
+    });
+  });
+
+  describe("which clash is reported", () => {
+    it("reports a table's clash before an entity's", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: {
+          createdAt: { alias: "Timestamp" },
+          updatedAt: { alias: "Timestamp" }
+        }
+      });
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+
+        @StringAttribute({ alias: "Name" })
+        public readonly title: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        new Error(
+          "Table FreshTable stores default field createdAt and default field updatedAt under the same table attribute 'Timestamp': give each its own alias"
+        )
+      );
+    });
+
+    it("reports the clash of the entity registered first", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Order extends FreshTable {
+        declare readonly type: "Order";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+
+        @StringAttribute({ alias: "Name" })
+        public readonly title: string;
+      }
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @StringAttribute({ alias: "Email" })
+        public readonly email: string;
+
+        @StringAttribute({ alias: "Email" })
+        public readonly contact: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Order", "Order.name", "Order.title", "Name")
+      );
+    });
   });
 });
