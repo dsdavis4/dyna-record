@@ -25,7 +25,14 @@ import type {
   JoinTableCondition,
   JoinTableCreateOptions,
   JoinTableDeleteOptions,
+  PreparedEntityWrites,
+  PreparedInstanceWrites,
+  PreparedJoinTableWrites,
+  PreparedWrite,
   RelatedEntityCondition,
+  TransactOnEntityError,
+  TransactResults,
+  TransactTableClass,
   TargetCondition,
   UntypedForeignKeyTargetError,
   UpdateOperationOptions,
@@ -142,6 +149,21 @@ type PublicPolymorphicTypes = [
   TargetConditionFor<DynaRecord>
 ];
 
+/**
+ * The type-only exports of preparing writes and committing them together,
+ * which a consumer names when storing or passing prepared writes. Named here for the
+ * same reason as the lists above.
+ */
+type PublicPreparedWriteTypes = [
+  PreparedWrite<DynaRecord, unknown>,
+  PreparedEntityWrites<DynaRecord>,
+  PreparedInstanceWrites<DynaRecord>,
+  PreparedJoinTableWrites<JoinTable<DynaRecord, DynaRecord>, DynaRecord>,
+  TransactResults<[PreparedWrite<DynaRecord, undefined>]>,
+  TransactTableClass<DynaRecord>,
+  TransactOnEntityError
+];
+
 describe("the public entry point", () => {
   it("resolves exactly the pinned set of runtime exports", () => {
     expect.assertions(1);
@@ -163,6 +185,14 @@ describe("the public entry point", () => {
     expect.assertions(1);
 
     const types: PublicPolymorphicTypes | undefined = undefined;
+
+    expect(types).toBeUndefined();
+  });
+
+  it("exports the prepared write and transaction types", () => {
+    expect.assertions(1);
+
+    const types: PublicPreparedWriteTypes | undefined = undefined;
 
     expect(types).toBeUndefined();
   });

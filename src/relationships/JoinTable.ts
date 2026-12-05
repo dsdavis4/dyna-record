@@ -3,7 +3,7 @@ import {
   TransactGetBuilder,
   type TransactGetItemResponses
 } from "../dynamo-utils/index.js";
-import TransactionBuilder from "../dynamo-utils/TransactWriteBuilder.js";
+import type TransactionBuilder from "../dynamo-utils/TransactWriteBuilder.js";
 import { NotFoundError } from "../errors.js";
 import { stripVectorAttributes } from "../metadata/VectorIndexMetadata.js";
 import Metadata, {
@@ -11,10 +11,13 @@ import Metadata, {
   type JoinTableMetadata
 } from "../metadata/index.js";
 import type { AssertDynaRecord } from "../operations/Query/index.js";
+import { PreparedWrite } from "../operations/Transact/index.js";
 import {
   attachJoinTableCondition,
   compileJoinTableCondition,
-  pinUpdatedAt
+  pinUpdatedAt,
+  standaloneTurn,
+  type WriteTurn
 } from "../operations/utils/index.js";
 import type { ForeignKeyTargetGuardFor } from "../operations/WriteCondition/index.js";
 import type {
@@ -155,6 +158,48 @@ export interface JoinTableDeleteOptions<J> {
 }
 
 /**
+ * The prepared writes of a JoinTable class, returned by its static
+ * `prepare()`. Each takes exactly the arguments of the JoinTable write of the
+ * same name and returns a {@link PreparedWrite} that commits when passed to
+ * the table class's `transact`. Its position in `transact`'s result holds
+ * `undefined`, as the write resolves to nothing.
+ *
+ * @typeParam J - The join table class.
+ * @typeParam T - The first entity the join table links, which places its writes on that entity's table.
+ *
+ * @example
+ * ```typescript
+ * const writes = [
+ *   CustomerStore.prepare().create({ customerId: "customer-1", storeId: "store-1" }),
+ *   CustomerStore.prepare().delete({ customerId: "customer-1", storeId: "store-2" })
+ * ];
+ * ```
+ */
+export interface PreparedJoinTableWrites<J, T extends DynaRecord> {
+  /**
+   * Prepares a link, as `JoinTable.create` takes it
+   * @param keys - The foreign key values of the entities to link
+   * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition on the entities being linked. See {@link JoinTableCreateOptions}
+   * @returns The prepared link
+   */
+  create(
+    keys: ForeignKeyProperties<J>,
+    options?: JoinTableCreateOptions<J>
+  ): PreparedWrite<T, undefined>;
+
+  /**
+   * Prepares an unlink, as `JoinTable.delete` takes it
+   * @param keys - The foreign key values of the entities to unlink
+   * @param options - Optional operation options: a write condition on the entities being unlinked. See {@link JoinTableDeleteOptions}
+   * @returns The prepared unlink
+   */
+  delete(
+    keys: ForeignKeyProperties<J>,
+    options?: JoinTableDeleteOptions<J>
+  ): PreparedWrite<T, undefined>;
+}
+
+/**
  * Common props for building transactions
  */
 interface TransactionProps {
@@ -227,13 +272,31 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
     keys: ForeignKeyProperties<ThisClass>,
     options?: JoinTableCreateOptions<ThisClass>
   ): Promise<void> {
+    await JoinTable.link(this.name, keys, options);
+  }
+
+  /**
+   * Links two entities, as {@link JoinTable.create} describes, in the given
+   * turn of a transaction
+   * @param joinTableName - The join table's class name
+   * @param keys - The foreign key values of the entities to link
+   * @param options - The create's options
+   * @param turn - The write's turn in the transaction. Defaults to a transaction of its own
+   */
+  private static async link<
+    ThisClass extends JoinTable<DynaRecord, DynaRecord>
+  >(
+    joinTableName: string,
+    keys: ForeignKeyProperties<ThisClass>,
+    options?: JoinTableCreateOptions<ThisClass>,
+    turn?: WriteTurn
+  ): Promise<void> {
     const referentialIntegrityCheck =
       options?.referentialIntegrityCheck ?? true;
-    const [rel1, rel2] = Metadata.getJoinTable(this.name);
+    const [rel1, rel2] = Metadata.getJoinTable(joinTableName);
     const transactionProps = JoinTable.transactionProps(keys, rel2, rel1);
-    const transactionBuilder = new TransactionBuilder(
-      transactionProps.tableProps.dynamo
-    );
+    const { transactionBuilder, readyToBuild, commitTransaction } =
+      turn ?? standaloneTurn(transactionProps.tableProps.dynamo);
 
     // Validated and compiled before the pre-read, so an invalid condition
     // costs nothing
@@ -241,12 +304,13 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       options?.condition === undefined
         ? undefined
         : compileJoinTableCondition({
-            joinTableName: this.name,
+            joinTableName,
             condition: options.condition,
             transactionBuilder
           });
 
     const lookupTableItem = await JoinTable.preFetch(transactionProps);
+    await readyToBuild();
     const { entities, ids } = transactionProps;
     const parentEntityRecord =
       lookupTableItem[
@@ -303,7 +367,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       });
     }
 
-    await transactionBuilder.executeTransaction();
+    await commitTransaction();
   }
 
   /**
@@ -341,18 +405,89 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
     keys: ForeignKeyProperties<ThisClass>,
     options?: JoinTableDeleteOptions<ThisClass>
   ): Promise<void> {
-    const [rel1, rel2] = Metadata.getJoinTable(this.name);
+    await JoinTable.unlink(this.name, keys, options);
+  }
+
+  /**
+   * Prepares the join table's writes without sending them, to commit several
+   * together, in one transaction, with the table class's `transact`.
+   *
+   * Returns the prepared forms of `create` and `delete`. Each takes exactly
+   * the arguments of the write of the same name, including its options and
+   * write condition, and returns a {@link PreparedWrite}. Nothing is read or
+   * sent until `transact`.
+   *
+   * @param this
+   * @returns The join table's prepared writes. See {@link PreparedJoinTableWrites}
+   *
+   * @example
+   * ```typescript
+   * // Link the Customer to the Store, in a transaction, only while the Store is open
+   * const link = CustomerStore.prepare().create(
+   *   { customerId: "customer-1", storeId: "store-1" },
+   *   { condition: { storeId: { target: { status: "open" } } } }
+   * );
+   * ```
+   */
+  public static prepare<
+    ThisClass extends JoinTable<T, K>,
+    T extends DynaRecord,
+    K extends DynaRecord
+  >(
+    this: new (type1: EntityClass<T>, type2: EntityClass<K>) => ThisClass
+  ): PreparedJoinTableWrites<ThisClass, T> {
+    const joinTableName = this.name;
+    const [{ entity }] = Metadata.getJoinTable(joinTableName);
+
+    return Object.freeze({
+      create: (keys, options) =>
+        PreparedWrite.from<T, undefined>({
+          entity,
+          label: `${joinTableName}.create`,
+          run: async turn => {
+            await JoinTable.link(joinTableName, keys, options, turn);
+            return undefined;
+          }
+        }),
+      delete: (keys, options) =>
+        PreparedWrite.from<T, undefined>({
+          entity,
+          label: `${joinTableName}.delete`,
+          run: async turn => {
+            await JoinTable.unlink(joinTableName, keys, options, turn);
+            return undefined;
+          }
+        })
+    } satisfies PreparedJoinTableWrites<ThisClass, T>);
+  }
+
+  /**
+   * Unlinks two entities, as {@link JoinTable.delete} describes, in the given
+   * turn of a transaction. It reads nothing, so it queues everything at once
+   * @param joinTableName - The join table's class name
+   * @param keys - The foreign key values of the entities to unlink
+   * @param options - The delete's options
+   * @param turn - The write's turn in the transaction. Defaults to a transaction of its own
+   */
+  private static async unlink<
+    ThisClass extends JoinTable<DynaRecord, DynaRecord>
+  >(
+    joinTableName: string,
+    keys: ForeignKeyProperties<ThisClass>,
+    options?: JoinTableDeleteOptions<ThisClass>,
+    turn?: WriteTurn
+  ): Promise<void> {
+    const [rel1, rel2] = Metadata.getJoinTable(joinTableName);
     const transactionProps = JoinTable.transactionProps(keys, rel2, rel1);
-    const transactionBuilder = new TransactionBuilder(
-      transactionProps.tableProps.dynamo
-    );
+    const { transactionBuilder, commitTransaction } =
+      turn ?? standaloneTurn(transactionProps.tableProps.dynamo);
 
     // Validated and compiled before anything is queued
     const writeCondition =
       options?.condition === undefined
         ? undefined
         : compileJoinTableCondition({
-            joinTableName: this.name,
+            joinTableName,
             condition: options.condition,
             transactionBuilder
           });
@@ -370,7 +505,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       });
     }
 
-    await transactionBuilder.executeTransaction();
+    await commitTransaction();
   }
 
   private static async preFetch(

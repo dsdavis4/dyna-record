@@ -37,9 +37,18 @@ export type {
   DeleteOperationOptions
 } from "./operations/index.js";
 export type {
+  PreparedWrite,
+  PreparedEntityWrites,
+  PreparedInstanceWrites,
+  TransactResults,
+  TransactTableClass,
+  TransactOnEntityError
+} from "./operations/index.js";
+export type {
   JoinTableCondition,
   JoinTableCreateOptions,
-  JoinTableDeleteOptions
+  JoinTableDeleteOptions,
+  PreparedJoinTableWrites
 } from "./relationships/JoinTable.js";
 export type {
   Brand,

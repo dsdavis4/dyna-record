@@ -46,6 +46,12 @@ Note: ACID compliant according to DynamoDB [limitations](https://docs.aws.amazon
     - [Join tables](#join-tables)
     - [When a condition fails](#when-a-condition-fails)
     - [Limits](#limits)
+  - [Transactions](#transactions)
+    - [Preparing writes](#preparing-writes)
+    - [Committing with `transact`](#committing-with-transact)
+    - [Writes that share a row](#writes-that-share-a-row)
+    - [When a set fails](#when-a-set-fails)
+    - [Transaction limits](#transaction-limits)
 - [Vector Search](#vector-search)
   - [Declaring searchable entities](#declaring-searchable-entities)
   - [Defining vector indexes](#defining-vector-indexes)
@@ -2376,6 +2382,156 @@ A write condition is a DynamoDB transaction condition, so DynamoDB's transaction
 - **100 items per transaction.** A guard on a row the write does not otherwise touch adds one `ConditionCheck` item, and a HasAndBelongsToMany entry adds two (the related row and the link). These count toward DynamoDB's limit of 100 items per transaction, alongside the denormalized copies the write already maintains.
 - **One row per condition.** DynamoDB evaluates a condition against exactly one item, which is why `$or` [stays within one row](#or-stays-within-one-row).
 
+### Transactions
+
+[Docs](https://docs.dyna-record.com/classes/default.html#transact)
+
+Every write commits its own DynamoDB transaction. To commit several writes together, so that every one is applied or none is, prepare each write with `prepare()` and pass them to your table class's `transact`. Using the schema from [Write conditions](#write-conditions):
+
+```typescript
+// Ship an Order, add a card for its Customer and link the Customer to a
+// Store: all three are written, or none is
+const [, paymentMethod] = await MyTable.transact([
+  Order.prepare().update("order-1", {
+    status: "shipped",
+    trackingNumber: "1Z999"
+  }),
+  PaymentMethod.prepare().create({
+    lastFour: "4242",
+    customerId: "customer-1"
+  }),
+  CustomerStore.prepare().create({
+    customerId: "customer-1",
+    storeId: "store-1"
+  })
+]);
+// paymentMethod is the created PaymentMethod
+```
+
+Each write in the set does exactly what it does on its own: the same reads, denormalized copies, links, existence checks, [pins](#concurrent-writes) and [write conditions](#write-conditions). They are committed in one `TransactWriteItems` request.
+
+#### Preparing writes
+
+`prepare()` returns the prepared forms of an entity's writes. Each takes exactly the arguments of the write of the same name, options and `condition` included, and returns a [PreparedWrite](https://docs.dyna-record.com/interfaces/PreparedWrite.html):
+
+| Prepared write                                      | Same arguments as  | Its result in `transact` |
+| --------------------------------------------------- | ------------------ | ------------------------ |
+| `Entity.prepare().create(attributes, options?)`     | `Entity.create`    | The created entity       |
+| `Entity.prepare().update(id, attributes, options?)` | `Entity.update`    | `undefined`              |
+| `Entity.prepare().delete(id, options?)`             | `Entity.delete`    | `undefined`              |
+| `entity.prepare().update(attributes, options?)`     | `entity.update`    | The updated instance     |
+| `JoinTable.prepare().create(keys, options?)`        | `JoinTable.create` | `undefined`              |
+| `JoinTable.prepare().delete(keys, options?)`        | `JoinTable.delete` | `undefined`              |
+
+```typescript
+const cancelOrder = Order.prepare().update(
+  "order-1",
+  { status: "cancelled" },
+  { condition: { status: "pending" } }
+);
+
+const customer = await Customer.findById("customer-1");
+
+if (customer !== undefined) {
+  const suspend = customer.prepare().update({ status: "suspended" });
+}
+
+const unlink = CustomerStore.prepare().delete({
+  customerId: "customer-1",
+  storeId: "store-2"
+});
+```
+
+Preparing a write reads and sends nothing, so prepared writes can be built ahead of time, stored, and assembled from data. The attributes are validated when the write is prepared, throwing the `ValidationError` the write itself would throw. The write condition is validated by `transact`, and the write does its reads there.
+
+#### Committing with `transact`
+
+Call `transact` on the table class, the class decorated with `@Table`, with an array of writes for entities on that table. It resolves to each write's result, by position, typed per position for an array literal:
+
+```typescript
+// [EntityAttributesOnly<PaymentMethod>, undefined, EntityAttributesInstance<Customer>]
+const [card, , suspended] = await MyTable.transact([
+  PaymentMethod.prepare().create({
+    lastFour: "4242",
+    customerId: "customer-1"
+  }),
+  Order.prepare().delete("order-2"),
+  customer.prepare().update({ status: "suspended" })
+]);
+```
+
+An array built at run time types as an array of its writes' results:
+
+```typescript
+const orderIds = ["order-1", "order-2", "order-3"];
+
+await MyTable.transact(
+  orderIds.map(id => Order.prepare().update(id, { status: "cancelled" }))
+);
+```
+
+An empty array sends nothing and resolves to `[]`.
+
+The writes read concurrently, then the transaction is built from their reads in array order, so the same writes send the same transaction, with the same condition placeholders, on every run. A prepared write can be passed to `transact` again, such as on a retry; each call reads again.
+
+Only writes made by `prepare()` are accepted. A write called without `prepare()`, such as `Order.update(...)`, is sent on its own as soon as it is called, so passing its promise to `transact` is a compile error, and a `ValidationError` naming its position where the types are bypassed. That write may already have committed by then.
+
+#### Writes that share a row
+
+DynamoDB allows one operation per item in a transaction, so `transact` combines what the writes add for the same row:
+
+- **A row the writes only check is checked once.** Existence checks, [pins](#concurrent-writes) and write-condition guards that several writes place on one row, such as the Customer two Orders are created for, become one `ConditionCheck` carrying every write's clauses. Identical existence checks and identical pins collapse into one. Guards are never collapsed, even when two writes pass the same one, so that a failure is reported against each write that guarded the row.
+- **A row one write changes cannot be touched by another.** If one write updates, deletes, creates or links a row that another write in the set changes or checks, the set is rejected with a `ValidationError` before the transaction is sent, naming both writes by position and the row: `The writes at index 0 (Order.update) and index 1 (Order.delete) both touch the row with key {"PK":"Order#order-1","SK":"Order"}, which at least one of them writes. A row one write in a transaction writes cannot be touched by another: commit them in separate transactions`. The writes' reads may already have run. Some sets this rejects:
+  - an update and a delete of the same entity;
+  - a create that checks its parent exists, with an update of that parent;
+  - a JoinTable create, with an update of an entity it links;
+  - a parent delete whose clear of a child's foreign key touches a row another write changes.
+
+The writes are independent: each reads and checks the table as it stands before the transaction, and never sees another write's uncommitted changes. DynamoDB evaluates every condition in a transaction against the stored items, and a write builds its copies and links from what it read, so a write that depended on another write in the same set, such as creating an Order for a Customer created in the same set (whose id the caller knows ahead through an [IdAttribute](https://docs.dyna-record.com/functions/IdAttribute.html)), would be built from a row that does not exist yet:
+
+- A create that checks its parent exists, as it does by default, is rejected with the `ValidationError` for writes that share a row.
+- A JoinTable create fails its read with the `NotFoundError` it throws for an entity that does not exist.
+- With `referentialIntegrityCheck: false`, a create checks nothing, so the set commits and the child is left without a copy of its parent, as it would be if created before the parent.
+
+Commit such writes one after another.
+
+#### When a set fails
+
+A failed set throws the same errors each write throws on its own, and nothing is written:
+
+- **Before anything is read or sent**, a `ValidationError` when `transact` is called on something other than a table class, a value is not a prepared write, or a write is for an entity on another table.
+- **Before the transaction is sent**, a `FilterError` for an invalid write condition, a `NotFoundError` or other error from a write's read, or a `ValidationError` for writes that share a row. When several writes fail, the error of the earliest position is thrown, once every write has finished reading.
+- **When DynamoDB cancels the transaction**, a `TransactionWriteFailedError` holding each write's errors, as described in [When a condition fails](#when-a-condition-fails). DynamoDB reports which row failed, not which clause, so a merged row guarded by several writes reports a `WriteConditionFailedError` for each of those writes, each naming its own entity, id and guards. A failed library check on the row, such as a missing row or a concurrent change, is reported once in place of the guards.
+
+```typescript
+try {
+  await MyTable.transact([
+    Order.prepare().update(
+      "order-1",
+      { status: "cancelled" },
+      { condition: { customer: { status: "active" } } }
+    ),
+    PaymentMethod.prepare().delete("payment-method-1")
+  ]);
+} catch (error) {
+  if (error instanceof TransactionWriteFailedError) {
+    for (const cause of error.errors) {
+      if (cause instanceof WriteConditionFailedError) {
+        // cause.entity === "Order", cause.id === "order-1"
+        console.log(cause.entity, cause.id, cause.guards);
+      }
+    }
+  }
+  throw error;
+}
+```
+
+#### Transaction limits
+
+- **No limit is enforced by dyna-record.** Every item each write adds counts toward DynamoDB's limits on a transaction (100 items and 4 MB). A set past them fails with DynamoDB's own error, passed through unchanged.
+- **One table per transaction.** Every write must be for an entity on the table class `transact` is called on. TypeScript compares classes by shape, so writes for another table whose class declares the same attributes, such as two tables that both name their keys `pk` and `sk`, compile; `transact` rejects them at run time with a `ValidationError` naming the position and both tables.
+- **Searchable writes embed before the commit**, as they do on their own, so a set rejected before it is sent may already have called the embedding provider.
+
 ## Vector Search
 
 dyna-record supports [DynamoDB vector search](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/VectorSearchWorkingWith.html): entities declare a searchable attribute, writes embed it automatically through an embedding provider you supply, and similarity searches run as exactly one `SearchVectors` operation returning complete typed entity instances. No separate vector store, no hydration pipeline — the vectors live on your table's canonical rows.
@@ -2818,6 +2974,7 @@ Dyna-Record integrates type safety into your DynamoDB interactions, reducing run
 - **Typed Query Filters**: Query filter keys are validated against the attributes of entities in the partition. Invalid keys, relationship property names, and non-existent attributes produce compile errors. The `type` field only accepts valid entity class names. Filter values are checked too: each is typed by the attribute it targets, and each operator is offered only where that attribute's stored form can carry it.
 - **Return Type Narrowing**: When a query filter specifies a `type` value, the return type is automatically narrowed to only the matching entity types instead of the full partition union.
 - **`$or` Element Narrowing**: Each element in a `$or` filter array is independently type-checked based on its own `type` field, preventing attribute mismatches.
+- **Typed Transactions**: Each prepared write takes exactly the arguments of its write. `transact` accepts only prepared writes for entities on its table and is callable only on a table class, and its result is typed per position: the created entity for a create, the updated instance for an instance update, and `undefined` otherwise.
 - **Typed Write Conditions**: A [write condition](#write-conditions) is typed like a query filter over the entity's own attributes, with relationship keys typed by the related entity and `target` guards typed by the foreign key's type parameter. A relationship inside `$or`, a `target` guard on a bare `ForeignKey`, and a `create` condition on the new row's own attributes are compile errors.
 - **Searchable Brands**: `@Searchable()` and `@SearchFilterable()` require the `Searchable`/`SearchFilterable` property brands, so the searchable and filterable sets are known at compile time — search `in:` values, filter keys, and result unions all derive from them. A second `@Searchable` attribute on one entity is a compile error at the `@Entity` decorator.
 - **Vector Index Declaration Validation**: `vectorIndexes` declarations are validated at the type level — a duplicate `vectorAttribute` or `IndexName`, a missing or wrongly-prefixed vector attribute, a member entity with no `@Searchable` attribute, or an unknown option is a compile error on the offending entry, with metadata initialization as the runtime backstop.
@@ -2841,4 +2998,4 @@ From 3.5.0 on, dyna-record follows [semantic versioning](https://semver.org) for
 
 Two kinds of type-level change ship in minor releases. A minor release may tighten a type when the code it stops compiling could not behave as written at runtime: it was silently ignored, matched nothing, or failed, in dyna-record or at DynamoDB. A minor release may also widen a type when the only code that needs an edit assigns it to a narrower annotation. The [changelog](CHANGELOG.md) lists both under "Breaking (type-level only)", with the shape that stopped compiling and what to write instead.
 
-A change that makes correct code stop compiling for any other reason ships in a major version. 2.0.0 is the example: `DynaRecord` gained a static `search` method, and a subclass declaring its own static `search` no longer compiled.
+A change that makes correct code stop compiling for any other reason ships in a major version. 2.0.0 is the example: `DynaRecord` gained a static `search` method, and a subclass declaring its own static `search` no longer compiled. 3.7.0 is the one exception: it reserved the member names `prepare` and `transact` in a minor release, listed under "Breaking (type-level only)" in the [changelog](CHANGELOG.md).

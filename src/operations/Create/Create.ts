@@ -70,11 +70,17 @@ interface ReadParent {
 class Create<T extends DynaRecord> extends OperationBase<T> {
   readonly #transactionBuilder: TransactWriteBuilder;
 
-  constructor(Entity: EntityClass<T>) {
+  /**
+   * @param Entity - The entity being created
+   * @param transactionBuilder - The transaction to queue the create into. Defaults to a transaction of its own
+   */
+  constructor(
+    Entity: EntityClass<T>,
+    transactionBuilder?: TransactWriteBuilder
+  ) {
     super(Entity);
-    this.#transactionBuilder = new TransactWriteBuilder(
-      this.tableMetadata.dynamo
-    );
+    this.#transactionBuilder =
+      transactionBuilder ?? new TransactWriteBuilder(this.tableMetadata.dynamo);
   }
 
   /**
@@ -108,9 +114,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     const referentialIntegrityCheck =
       options?.referentialIntegrityCheck ?? true;
 
-    const entityAttrs =
-      this.entityMetadata.parseRawEntityDefinedAttributes(attributes);
-    this.entityMetadata.assertPolymorphicPairs(entityAttrs, "create");
+    const entityAttrs = this.entityMetadata.parseCreateAttributes(attributes);
 
     // Validated and compiled before the parent read and any embedding call, so
     // an invalid condition costs nothing
@@ -162,6 +166,7 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
       entityData,
       parentRelationships
     );
+    await this.readyToBuild();
 
     // If there are any belongs-to relationships, add the inverse link records into the new entity's partition
     if (parents.length > 0) {
@@ -192,9 +197,29 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
       });
     }
 
-    await this.#transactionBuilder.executeTransaction();
+    await this.commitTransaction();
 
     return tableItemToEntity<T>(this.EntityClass, tableItem);
+  }
+
+  /**
+   * Commits the transaction the create was queued into. Overridden when the
+   * create is one write of a combined transaction, which commits once every
+   * write is queued
+   */
+  protected async commitTransaction(): Promise<void> {
+    await this.#transactionBuilder.executeTransaction();
+  }
+
+  /**
+   * Resolves when the create may queue the items it builds from its read.
+   * Overridden when the create is one write of a combined transaction, whose
+   * writes read concurrently but queue in order, so the transaction is the
+   * same on every run
+   * @returns Immediately for a standalone create
+   */
+  protected async readyToBuild(): Promise<void> {
+    // A standalone create builds as soon as its read returns
   }
 
   /**

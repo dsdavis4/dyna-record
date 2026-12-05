@@ -50,6 +50,7 @@ import type {
   CreateOperationOptions,
   DeleteOperationOptions,
   EntityAttributesInstance,
+  EntityAttributesOnly,
   ExtractEntityFromSK,
   SKScopedFilterParams,
   TypedFilterParams,
@@ -1772,5 +1773,244 @@ describe("documented examples compile", () => {
 
     expect(examples).toBeDefined();
     expect(guards).toHaveLength(4);
+  });
+
+  it("README: transactions", () => {
+    // The README calls the table class MyTable
+    const MyTable = DocsTable;
+
+    const examples = async (): Promise<void> => {
+      // Ship an Order, add a card for its Customer and link the Customer to a
+      // Store: all three are written, or none is
+      const [, paymentMethod] = await MyTable.transact([
+        Order.prepare().update("order-1", {
+          status: "shipped",
+          trackingNumber: "1Z999"
+        }),
+        PaymentMethod.prepare().create({
+          lastFour: "4242",
+          customerId: "customer-1"
+        }),
+        CustomerStore.prepare().create({
+          customerId: "customer-1",
+          storeId: "store-1"
+        })
+      ]);
+      // paymentMethod is the created PaymentMethod
+      const created: EntityAttributesOnly<PaymentMethod> = paymentMethod;
+
+      // Preparing writes
+      const cancelOrder = Order.prepare().update(
+        "order-1",
+        { status: "cancelled" },
+        { condition: { status: "pending" } }
+      );
+
+      const customer = await Customer.findById("customer-1");
+
+      if (customer !== undefined) {
+        const suspend = customer.prepare().update({ status: "suspended" });
+
+        // Committing with transact
+        const [card, , suspended] = await MyTable.transact([
+          PaymentMethod.prepare().create({
+            lastFour: "4242",
+            customerId: "customer-1"
+          }),
+          Order.prepare().delete("order-2"),
+          customer.prepare().update({ status: "suspended" })
+        ]);
+        const typed: [
+          EntityAttributesOnly<PaymentMethod>,
+          EntityAttributesInstance<Customer>
+        ] = [card, suspended];
+
+        expect([suspend, typed]).toHaveLength(2);
+      }
+
+      const unlink = CustomerStore.prepare().delete({
+        customerId: "customer-1",
+        storeId: "store-2"
+      });
+
+      const orderIds = ["order-1", "order-2", "order-3"];
+
+      await MyTable.transact(
+        orderIds.map(id => Order.prepare().update(id, { status: "cancelled" }))
+      );
+
+      // "passing its promise to transact is a compile error"
+      await MyTable.transact([
+        // @ts-expect-error: a write called without prepare() is sent on its own
+        Order.update("order-1", { status: "cancelled" })
+      ]);
+
+      // When a set fails
+      try {
+        await MyTable.transact([
+          Order.prepare().update(
+            "order-1",
+            { status: "cancelled" },
+            { condition: { customer: { status: "active" } } }
+          ),
+          PaymentMethod.prepare().delete("payment-method-1")
+        ]);
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          for (const cause of error.errors) {
+            if (cause instanceof WriteConditionFailedError) {
+              // cause.entity === "Order", cause.id === "order-1"
+              console.log(cause.entity, cause.id, cause.guards);
+            }
+          }
+        }
+        throw error;
+      }
+
+      expect([created, cancelOrder, unlink]).toHaveLength(3);
+    };
+
+    expect(examples).toBeDefined();
+  });
+
+  it("TSDoc: prepare, transact and the prepared-write types", () => {
+    const MyTable = DocsTable;
+
+    const examples = async (customer: Customer): Promise<void> => {
+      // DynaRecord.prepare
+      const addCard = PaymentMethod.prepare().create({
+        lastFour: "4242",
+        customerId: "customer-1"
+      });
+      const shipOrder = Order.prepare().update("order-1", {
+        status: "shipped"
+      });
+      const removeOrder = Order.prepare().delete("order-2");
+
+      // DynaRecord.prepare: with a write condition, as the write takes it
+      const cancelOrder = Order.prepare().update(
+        "order-1",
+        { status: "cancelled" },
+        { condition: { status: "pending" } }
+      );
+
+      // instance prepare and PreparedInstanceWrites
+      const found = await Customer.findById("customer-1");
+
+      if (found !== undefined) {
+        const suspend = found
+          .prepare()
+          .update({ status: "suspended" }, { condition: { status: "active" } });
+        expect(suspend).toBeDefined();
+      }
+
+      // DynaRecord.transact: commit writes to several entities together
+      const [, paymentMethod] = await MyTable.transact([
+        Order.prepare().update("order-1", {
+          status: "shipped",
+          trackingNumber: "1Z999"
+        }),
+        PaymentMethod.prepare().create({
+          lastFour: "4242",
+          customerId: "customer-1"
+        }),
+        CustomerStore.prepare().create({
+          customerId: "customer-1",
+          storeId: "store-1"
+        })
+      ]);
+
+      // DynaRecord.transact: every write's condition must hold
+      await MyTable.transact([
+        Order.prepare().update(
+          "order-1",
+          { status: "cancelled" },
+          { condition: { status: "pending" } }
+        ),
+        Customer.prepare().update(
+          "customer-1",
+          { status: "suspended" },
+          { condition: { status: "active" } }
+        )
+      ]);
+
+      // DynaRecord.transact: a set built at run time
+      const orderIds = ["order-1", "order-2", "order-3"];
+
+      await MyTable.transact(
+        orderIds.map(id => Order.prepare().update(id, { status: "cancelled" }))
+      );
+
+      // PreparedWrite
+      const writes = [
+        Order.prepare().update("order-1", { status: "shipped" }),
+        Customer.prepare().update("customer-1", { phone: null })
+      ];
+
+      // PreparedEntityWrites
+      const entityWrites = [
+        PaymentMethod.prepare().create({
+          lastFour: "4242",
+          customerId: "customer-1"
+        }),
+        Order.prepare().delete("order-2"),
+        Customer.prepare().update(
+          "customer-1",
+          { status: "suspended" },
+          { condition: { status: "active" } }
+        )
+      ];
+
+      // TransactOnEntityError
+      // @ts-expect-error: Compile error naming this surface: call MyTable.transact
+      await Order.transact([Order.prepare().delete("order-1")]);
+
+      // TransactResults
+      const [created, , suspended] = await MyTable.transact([
+        PaymentMethod.prepare().create({
+          lastFour: "4242",
+          customerId: "customer-1"
+        }),
+        Order.prepare().delete("order-2"),
+        customer.prepare().update({ status: "suspended" })
+      ]);
+      const results: [
+        EntityAttributesOnly<PaymentMethod>,
+        EntityAttributesInstance<Customer>
+      ] = [created, suspended];
+
+      // JoinTable.prepare: link only while the Store is open
+      const link = CustomerStore.prepare().create(
+        { customerId: "customer-1", storeId: "store-1" },
+        { condition: { storeId: { target: { status: "open" } } } }
+      );
+
+      // PreparedJoinTableWrites
+      const joinWrites = [
+        CustomerStore.prepare().create({
+          customerId: "customer-1",
+          storeId: "store-1"
+        }),
+        CustomerStore.prepare().delete({
+          customerId: "customer-1",
+          storeId: "store-2"
+        })
+      ];
+
+      expect([
+        addCard,
+        shipOrder,
+        removeOrder,
+        cancelOrder,
+        paymentMethod,
+        writes,
+        entityWrites,
+        results,
+        link,
+        joinWrites
+      ]).toHaveLength(10);
+    };
+
+    expect(examples).toBeDefined();
   });
 });
