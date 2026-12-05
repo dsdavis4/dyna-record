@@ -1972,6 +1972,22 @@ describe("TransactWriteBuilder", () => {
             order.addUpdate(customerUpdate, customerNotFound);
             cart.addGuard(customerRow, customerGuard("Cart", "ca1", "wc1_"));
           }
+        ],
+        [
+          "a pin identical to one another write placed on its own Update",
+          (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
+            const pin = {
+              attribute: "UpdatedAt",
+              value: "2026-01-01T00:00:00.000Z",
+              failureMessage: "Customer with ID 'c1' was changed"
+            };
+            // A copy: merging the pin onto the Update extends its condition
+            order.addUpdate({ ...customerUpdate }, customerNotFound);
+            order.addPin(customerRow, pin);
+            // Not added again, as an identical pin checks nothing new, but
+            // still rejected: the row is one the other write writes
+            cart.addPin(customerRow, pin);
+          }
         ]
       ])("throws for %s, naming both writes and the row", (_label, queue) => {
         expect.assertions(2);

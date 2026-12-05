@@ -534,7 +534,15 @@ class TransactionBuilder {
             existing.value === pin.value &&
             existing.allowMissingRow === pin.allowMissingRow
         ) === true;
-    if (alreadyPinned) return;
+    if (alreadyPinned) {
+      // Not added again, but the row still may not be one another write
+      // writes, and this write now touches it
+      this.assertNotWrittenByOther(queued.index, row);
+      if (this.#write !== undefined) {
+        this.touch(this.descriptorAt(queued.index), this.#write);
+      }
+      return;
+    }
 
     const name = `#${pin.attribute}`;
     let fragment: ConditionFragment;
@@ -804,19 +812,8 @@ class TransactionBuilder {
   ): number {
     const expression = parenthesize(fragment.ConditionExpression);
     const queued = this.queuedOnRow(row);
-
-    // A pin or guard of one write may not land on a row another write writes
     const write = this.#write;
-    if (write !== undefined && queued !== undefined) {
-      const owner = this.descriptorAt(queued.index).owner;
-      if (
-        this.descriptorAt(queued.index).writesRow === true &&
-        owner !== undefined &&
-        owner.index !== write.index
-      ) {
-        throw overlapError(owner, write, row);
-      }
-    }
+    if (queued !== undefined) this.assertNotWrittenByOther(queued.index, row);
     const startsCheck = queued === undefined && !requireExistence;
     const { index, operation } =
       queued ??
@@ -861,6 +858,31 @@ class TransactionBuilder {
     }
 
     return index;
+  }
+
+  /**
+   * Throws when this view's write would place a pin or guard on a row another
+   * write in the transaction writes: the pin or guard would be checked
+   * against the row as it stands before the other write changes it
+   * @param index - The index of the item queued on the row
+   * @param row - The row
+   * @throws {ValidationError} When another write writes the row
+   */
+  private assertNotWrittenByOther(
+    index: number,
+    row: TransactConditionRow
+  ): void {
+    const write = this.#write;
+    if (write === undefined) return;
+
+    const { owner, writesRow } = this.descriptorAt(index);
+    if (
+      writesRow === true &&
+      owner !== undefined &&
+      owner.index !== write.index
+    ) {
+      throw overlapError(owner, write, row);
+    }
   }
 
   /**
