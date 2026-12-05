@@ -423,6 +423,40 @@ class EntityMetadata {
       }
     }
   }
+
+  /**
+   * Validates a create's attributes: each against its schema, and each
+   * polymorphic foreign key with its type field. A create and its prepared
+   * form both run it, so a prepared create rejects exactly what the create
+   * rejects, when it is prepared
+   * @param attributes - The attributes passed to the create
+   * @returns The entity defined attributes, parsed
+   * @throws {ValidationError} When an attribute does not match its schema, or a polymorphic pair is incomplete or `null`
+   */
+  public parseCreateAttributes(
+    attributes: EntityAttributeValues
+  ): EntityAttributeValues {
+    const entityAttrs = this.parseRawEntityDefinedAttributes(attributes);
+    this.assertPolymorphicPairs(entityAttrs, "create");
+    return entityAttrs;
+  }
+
+  /**
+   * Validates an update's attributes: each one given against its schema, and
+   * each polymorphic foreign key with its type field. An update and its
+   * prepared forms all run it, so a prepared update rejects exactly what the
+   * update rejects, when it is prepared
+   * @param attributes - The attributes passed to the update
+   * @returns The entity defined attributes given, parsed
+   * @throws {ValidationError} When an attribute does not match its schema, or a polymorphic pair is not written together
+   */
+  public parseUpdateAttributes(
+    attributes: EntityAttributeValues
+  ): EntityAttributeValues {
+    const entityAttrs = this.parseRawEntityDefinedAttributesPartial(attributes);
+    this.assertPolymorphicPairs(entityAttrs, "update");
+    return entityAttrs;
+  }
 }
 
 export default EntityMetadata;

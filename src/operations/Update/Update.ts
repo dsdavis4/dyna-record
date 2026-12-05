@@ -261,9 +261,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     const forceEmbed = options?.forceEmbed ?? false;
 
     const entityMeta = Metadata.getEntity(this.EntityClass.name);
-    const entityAttrs =
-      entityMeta.parseRawEntityDefinedAttributesPartial(attributes);
-    entityMeta.assertPolymorphicPairs(entityAttrs, "update");
+    const entityAttrs = entityMeta.parseUpdateAttributes(attributes);
 
     // Validated and compiled before any read or embedding call, so an invalid
     // condition costs nothing
@@ -304,7 +302,6 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
       const fetched = await this.preFetch(id, belongsToRelMetaBeingUpdated);
       preFetch = this.preProcessFetchedData(id, fetched);
-      await this.readyToBuild();
 
       // The prefetched entity supplies the stored searchable value so an
       // update carrying an unchanged value skips the embedding call
@@ -314,6 +311,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         preFetch.entityPreUpdate,
         forceEmbed
       );
+      await this.readyToBuild();
 
       const updatedEntity = {
         ...preFetch.entityPreUpdate,
@@ -348,6 +346,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         undefined,
         forceEmbed
       );
+      await this.readyToBuild();
     }
 
     // Guards and pins merge only once every library item is queued. The pins
@@ -380,15 +379,23 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     return updatedAttrs;
   }
 
+  /**
+   * Commits the transaction the update was queued into. Overridden by
+   * {@link UpdateDryRun}, whose parent delete commits, and when the update is
+   * one write of a combined transaction, which commits once every write is
+   * queued
+   */
   protected async commitTransaction(): Promise<void> {
     await this.transactionBuilder.executeTransaction();
   }
 
   /**
-   * Resolves when the update may queue the items it builds from its read.
-   * Overridden by {@link UpdateDryRun}: the child clears of a parent delete
-   * read concurrently but must queue in a fixed order, so the transaction,
-   * the order of its errors and its placeholders are the same on every run
+   * Resolves when the update may queue the items it builds from its read, or
+   * that follow its embedding call. Overridden by {@link UpdateDryRun}: the
+   * child clears of a parent delete read concurrently but must queue in a
+   * fixed order, so the transaction, the order of its errors and its
+   * placeholders are the same on every run. Overridden the same way when the
+   * update is one write of a combined transaction
    * @returns Immediately for ordinary updates
    */
   protected async readyToBuild(): Promise<void> {

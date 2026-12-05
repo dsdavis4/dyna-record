@@ -99,11 +99,17 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    */
   #writeCondition?: CompiledWriteCondition;
 
-  constructor(Entity: EntityClass<T>) {
+  /**
+   * @param Entity - The entity being deleted
+   * @param transactionBuilder - The transaction to queue the delete into. Defaults to a transaction of its own
+   */
+  constructor(
+    Entity: EntityClass<T>,
+    transactionBuilder?: TransactWriteBuilder
+  ) {
     super(Entity);
-    this.#transactionBuilder = new TransactWriteBuilder(
-      this.tableMetadata.dynamo
-    );
+    this.#transactionBuilder =
+      transactionBuilder ?? new TransactWriteBuilder(this.tableMetadata.dynamo);
 
     const { name: tableName } = this.tableMetadata;
 
@@ -147,6 +153,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           });
 
     const preFetchRes = await this.preFetch(id);
+    await this.readyToBuild();
 
     this.buildDeleteSelfTransactions(preFetchRes.self);
 
@@ -211,7 +218,28 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
 
     this.pinReadRows(id, preFetchRes.storedSelf, ownRow);
 
+    await this.commitTransaction();
+  }
+
+  /**
+   * Commits the transaction the delete was queued into. Overridden when the
+   * delete is one write of a combined transaction, which commits once every
+   * write is queued
+   */
+  protected async commitTransaction(): Promise<void> {
     await this.#transactionBuilder.executeTransaction();
+  }
+
+  /**
+   * Resolves when the delete may queue the items it builds from its read,
+   * including re-reading the children whose foreign keys it clears.
+   * Overridden when the delete is one write of a combined transaction, whose
+   * writes read concurrently but queue in order, so the transaction is the
+   * same on every run
+   * @returns Immediately for a standalone delete
+   */
+  protected async readyToBuild(): Promise<void> {
+    // A standalone delete builds as soon as its read returns
   }
 
   /**
