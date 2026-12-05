@@ -65,6 +65,70 @@ const attributeKindsWhere = (
 const SEARCHABLE_ATTRIBUTE_KINDS = attributeKindsWhere(SEARCHABLE_BY_KIND);
 
 /**
+ * A property stored under a table attribute name: an entity attribute, a
+ * default field or a key
+ *
+ * @property {string} property - The property's name. Two claims with the same property are the same property, registered more than once
+ * @property {string} label - How the property is named in errors
+ * @property {string} alias - The table attribute it is stored under
+ */
+interface StoredNameClaim {
+  property: string;
+  label: string;
+  alias: string;
+}
+
+/**
+ * The claims a table makes on its own: its default fields, then its partition
+ * and sort keys
+ * @param tableMeta - The table's metadata
+ * @returns The claims, in that order
+ */
+const tableStoredNameClaims = (tableMeta: TableMetadata): StoredNameClaim[] => [
+  ...Object.values(tableMeta.defaultAttributes).map(attr => ({
+    property: attr.name,
+    label: `default field ${attr.name}`,
+    alias: attr.alias
+  })),
+  {
+    property: tableMeta.partitionKeyAttribute.name,
+    label: `partition key ${tableMeta.partitionKeyAttribute.name}`,
+    alias: tableMeta.partitionKeyAttribute.alias
+  },
+  {
+    property: tableMeta.sortKeyAttribute.name,
+    label: `sort key ${tableMeta.sortKeyAttribute.name}`,
+    alias: tableMeta.sortKeyAttribute.alias
+  }
+];
+
+/**
+ * Throws on the first table attribute name two different properties are
+ * stored under. dyna-record maps a property to an item by that name, so the
+ * second property's value overwrites the first's on every write, and a read
+ * gives the stored value to only one of them
+ * @param owner - The entity or table the claims belong to, as named in the error
+ * @param claims - The claims, in the order they are reported
+ * @throws When two different properties are stored under the same name
+ */
+const assertDistinctStoredNames = (
+  owner: string,
+  claims: StoredNameClaim[]
+): void => {
+  const claimed = new Map<string, StoredNameClaim>();
+  for (const claim of claims) {
+    const first = claimed.get(claim.alias);
+    if (first === undefined) {
+      claimed.set(claim.alias, claim);
+    } else if (first.property !== claim.property) {
+      throw new Error(
+        `${owner} stores ${first.label} and ${claim.label} under the same table attribute '${claim.alias}': give each its own alias`
+      );
+    }
+  }
+};
+
+/**
  * Central storage for managing and accessing all metadata related to entities, attributes, relationships, and tables within the ORM.
  * It provides methods for retrieving and adding metadata for entities and their corresponding tables, handling relationships
  * and attributes, and ensuring the proper initialization of metadata upon first access.
@@ -534,6 +598,8 @@ class MetadataStorage {
       this.#initialized = true;
       try {
         this.reconcileTypeFields();
+        this.validateTableStoredNames();
+        this.validateEntityStoredNames();
         this.initVectorSearch();
         this.reconcilePolymorphicOwnedBy();
         this.validatePolymorphicForeignKeys();
@@ -757,6 +823,54 @@ class MetadataStorage {
           alias: keyMeta.alias
         });
       }
+    }
+  }
+
+  /**
+   * Checks that each table stores its default fields and keys under distinct
+   * table attribute names. Runs right after the type fields are paired and
+   * before every other check, so a clash is reported as itself rather than
+   * as a failure it causes further on.
+   *
+   * @throws When two of a table's default fields, or a default field and a key, or its two keys share an alias.
+   */
+  private validateTableStoredNames(): void {
+    for (const [tableClassName, tableMeta] of Object.entries(this.#tables)) {
+      assertDistinctStoredNames(
+        `Table ${tableClassName}`,
+        tableStoredNameClaims(tableMeta)
+      );
+    }
+  }
+
+  /**
+   * Checks that each entity stores every property it writes under its own
+   * table attribute name: its own and inherited attributes, foreign keys and
+   * type fields, then its table's default fields and keys. A default field an
+   * entity declares is the table's own, so it is the same property, not a
+   * clash. Names are checked per entity, as different entities on one table
+   * are different items.
+   *
+   * @throws When two different properties of an entity share a table attribute name.
+   */
+  private validateEntityStoredNames(): void {
+    for (const [entityName, entityMeta] of Object.entries(this.#entities)) {
+      const tableMeta = this.#tables[entityMeta.tableClassName];
+      const { defaultAttributes } = tableMeta;
+      const attributeClaims = Object.values(entityMeta.attributes).map(
+        attr => ({
+          property: attr.name,
+          label:
+            attr.name in defaultAttributes
+              ? `default field ${attr.name}`
+              : `${entityName}.${attr.name}`,
+          alias: attr.alias
+        })
+      );
+      assertDistinctStoredNames(entityName, [
+        ...attributeClaims,
+        ...tableStoredNameClaims(tableMeta)
+      ]);
     }
   }
 
