@@ -76,7 +76,7 @@ export type TableDefaultFields = Record<
  * @remarks
  * - **name**: The table name (required).
  * - **delimiter**: An optional character used to separate fields in the table. If not provided, it defaults to `'#'`.
- * - **defaultFields**: An optional mapping of default fields to their attribute metadata table aliases.
+ * - **defaultFields**: An optional mapping of default fields to their attribute metadata table aliases. Each default field needs its own alias, distinct from the other default fields and from the partition and sort keys; metadata initialization throws when two share one.
  * - **client** / **clientConfig**: Optional, mutually exclusive. See {@link TableClientOptions}. With neither, dyna-record builds a client using the AWS SDK's default resolution.
  */
 export type TableMetadataOptions = Pick<TableMetadata, "name"> &

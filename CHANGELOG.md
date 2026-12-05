@@ -1,3 +1,21 @@
+## 3.7.1 - 2026-12-04
+
+### Changed
+
+- **Two properties stored under the same table attribute name are now rejected at setup.** dyna-record maps each property to an item by its table attribute name: its `alias`, or its property name when it has none. When two properties shared a name, every write kept only the later property's value, and every read gave the stored value to only one of them. A property aliased to the partition key, the sort key or a default field (`id`, `type`, `createdAt`, `updatedAt`) had its value replaced by the library's own. None of these threw: the data was silently wrong. Metadata initialization now throws an error naming the entity, both properties and the shared name:
+
+  ```
+  Order stores Order.name and Order.title under the same table attribute 'Name': give each its own alias
+  ```
+
+  Every property an entity stores is checked, including inherited attributes, foreign keys, polymorphic type fields and attributes marked `@Searchable` or `@SearchFilterable`, against each other and against the table's default fields and keys. Different entities on one table may still store different properties under the same name, as they are different items. A table whose default fields or keys share an alias is rejected the same way:
+
+  ```
+  Table MyTable stores default field createdAt and default field updatedAt under the same table attribute 'Timestamp': give each its own alias
+  ```
+
+  As with the other setup checks, the error is thrown from every operation, on every table, until it is fixed, so an application declaring such a schema fails at startup on upgrading. The parts that appeared to work were losing one property's data.
+
 ## 3.7.0 - 2026-12-04
 
 ### Added

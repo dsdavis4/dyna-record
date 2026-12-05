@@ -69,6 +69,11 @@ export interface AttributeOptions {
    * entity's attribute names in the code and their respective column names in
    * the database, providing flexibility in naming conventions and supporting
    * scenarios where column names in the database differ from attribute names in the code.
+   *
+   * The resulting table attribute name must be unique within the entity: no
+   * other attribute, foreign key or type field of the entity, and none of
+   * its table's keys or default fields, may be stored under it. Metadata
+   * initialization throws when two properties share one.
    */
   alias?: string;
 

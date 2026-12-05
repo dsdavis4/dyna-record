@@ -26,7 +26,9 @@ export interface TypeFieldAttributeOptions<FK extends string = string> {
   foreignKey: FK;
   /**
    * An optional alias for the type field as represented in the database
-   * table. Defaults to the property name, like any attribute's alias.
+   * table. Defaults to the property name, like any attribute's alias, and
+   * like any attribute's must not be the table attribute name of another
+   * property of the entity, its foreign key's included.
    */
   alias?: string;
 }
