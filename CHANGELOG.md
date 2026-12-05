@@ -1,3 +1,45 @@
+## 3.7.0 - 2026-12-04
+
+### Added
+
+- **Combined transactions.** Several writes can commit together in one DynamoDB transaction, so that every one is applied or none is. Before this, each write committed its own transaction, and two rows that had to change together were written one after the other: a failure in between left them disagreeing until something repaired them. Each entity now has prepared forms of its writes, which take exactly the write's arguments and send nothing, and the table class's `transact` commits a set of them:
+
+  ```typescript
+  // Ship an Order, add a card for its Customer and link the Customer to a
+  // Store: all three are written, or none is
+  const [, paymentMethod] = await MyTable.transact([
+    Order.prepare().update(
+      "order-1",
+      { status: "shipped" },
+      { condition: { status: "pending" } }
+    ),
+    PaymentMethod.prepare().create({
+      lastFour: "4242",
+      customerId: "customer-1"
+    }),
+    CustomerStore.prepare().create({
+      customerId: "customer-1",
+      storeId: "store-1"
+    })
+  ]);
+  ```
+
+  - **`Entity.prepare()`** returns prepared `create`, `update` and `delete`; **`entity.prepare()`** returns a prepared instance `update`; and **`JoinTable.prepare()`** returns prepared `create` and `delete`. Each takes the same arguments as its write, options and `condition` included, and validates its attributes when it is prepared, throwing the write's `ValidationError`.
+  - **Each write does what it does on its own**: the same reads, denormalized copies, links, existence checks, pins and write conditions. The writes read concurrently, and the transaction is built from their reads in array order, so the same writes send the same transaction on every run.
+  - **A row several writes only check is checked once.** Existence checks, pins and write-condition guards on one row become one `ConditionCheck`; identical existence checks and pins collapse. A row one write changes cannot be touched by another write in the set: the set is rejected with a `ValidationError` naming both writes by position and the row, before the transaction is sent.
+  - **The writes are independent.** Each reads the table as it stands before the transaction, so a write cannot depend on another in the same set, such as creating an Order for a Customer created alongside it.
+  - **Results are typed by position**: the created entity for a create, the updated instance for an instance update, and `undefined` for a static update, a delete and a JoinTable write. An array built at run time types as an array of its writes' results.
+  - **Failures are the errors each write throws on its own.** When DynamoDB cancels the transaction, a merged row guarded by several writes reports a `WriteConditionFailedError` for each of them, since DynamoDB reports the row that failed and not which clause. When several writes fail before the transaction is sent, the earliest position's error is thrown.
+  - **Only prepared writes on the table are accepted.** A write called without `prepare()`, which is sent on its own, a value that is not a prepared write, a write for an entity on another table, and a call on an entity rather than a table class are compile errors, and a `ValidationError` before anything is read or sent where the types are bypassed. Two table classes with the same shape cannot be told apart by the types; the run-time check rejects a write for the other one.
+  - **dyna-record does not enforce DynamoDB's limits** on a transaction. A set past them fails with DynamoDB's own error, passed through unchanged.
+  - New types: `PreparedWrite`, `PreparedEntityWrites`, `PreparedInstanceWrites`, `PreparedJoinTableWrites`, `TransactResults`, `TransactTableClass` and `TransactOnEntityError`.
+
+  See [Transactions](README.md#transactions).
+
+### Breaking (type-level only)
+
+- **`prepare` and `transact` are reserved member names on entities.** `DynaRecord` gains a static `prepare`, an instance `prepare` and a static `transact`, so an entity or table class that declares its own static `prepare` or `transact`, or an attribute or method named `prepare`, of a different shape no longer compiles. Rename the member. Unlike the type-level changes in earlier minor releases, this one can reject code that was correct; it ships in this minor release as a deliberate exception to the [versioning policy](README.md#versioning), which would otherwise call for a major version, because the names are unlikely to be in use and nothing changes at run time for code that compiles.
+
 ## 3.6.1 - 2026-12-03
 
 ### Fixed
