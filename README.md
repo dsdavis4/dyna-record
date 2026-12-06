@@ -228,6 +228,8 @@ abstract class MyTable extends DynaRecord {
 
 #### Customizing the default field table aliases or delimiter
 
+Each default field and key must have its own alias. A table whose default fields or keys share one throws an error when metadata initializes.
+
 ```typescript
 import DynaRecord, {
   Table,
@@ -356,6 +358,7 @@ Use the attribute decorators below to define attributes on a model. The decorato
   - [@TypeFieldAttribute](https://docs.dyna-record.com/functions/TypeFieldAttribute.html), the type field of a [polymorphic foreign key](#polymorphic-relationships)
 
 - The [alias](https://docs.dyna-record.com/interfaces/AttributeOptions.html#alias) option allows you to specify the attribute name as it appears in the DynamoDB table, different from your class property name.
+- Each property an entity stores needs its own table attribute name, distinct from its other attributes, foreign keys and type fields, and from the table's keys and default fields. Two properties stored under the same name, through their aliases or a property name, throw an error when metadata initializes. Different entities on the same table may reuse a name.
 - Set nullable attributes as optional for optimal type safety
 - Attempting to remove a non-nullable attribute will result in a [NullConstrainViolationError](https://docs.dyna-record.com/classes/NullConstraintViolationError.html)
 
@@ -539,7 +542,7 @@ Arrays of discriminated unions use **full replacement** on update (the entire ar
 
 Define foreign keys in order to support [@BelongsTo](https://docs.dyna-record.com/functions/BelongsTo.html) relationships. A foreign key is required for [@HasOne](https://docs.dyna-record.com/functions/HasOne.html) and [@HasMany](https://docs.dyna-record.com/functions/HasMany.html) relationships.
 
-- The [alias](https://docs.dyna-record.com/interfaces/AttributeOptions.html#alias) option allows you to specify the attribute name as it appears in the DynamoDB table, different from your class property name.
+- The [alias](https://docs.dyna-record.com/interfaces/AttributeOptions.html#alias) option allows you to specify the attribute name as it appears in the DynamoDB table, different from your class property name. Like any attribute's, it must not be the table attribute name of another property of the entity.
 - Set nullable foreign key attributes as optional for optimal type safety
 - Attempting to remove an entity from a non-nullable foreign key will result in a [NullConstrainViolationError](https://docs.dyna-record.com/classes/NullConstraintViolationError.html)
 - Always provide the referenced entity class to `@ForeignKeyAttribute` (for example `@ForeignKeyAttribute(() => Customer)`); this allows DynaRecord to enforce referential integrity even when no relationship decorator is defined.
@@ -2929,7 +2932,7 @@ Notes on the contract:
 - **Index configuration is immutable in DynamoDB.** Adding or removing any `@Searchable`/`@SearchFilterable` declaration affecting a live index — or changing its `vectorAttribute`, model, dimensions, or distance function — is a **destructive re-provision**: the index must be deleted and recreated, and because vectors are written at write time, the recreated index's corpus recovers only as rows are re-written. The `fingerprint` field hashes the search schema, dimensions, distance function, and vector attribute so IaC can detect that a declaration change implies replacement before it happens.
 - **AWS creates and deletes one vector index per table at a time** (shared with GSI online indexing), and a new index backfills before it is searchable — `SearchVectors` fails during the backfill and can briefly fail after the index first reports `ACTIVE`. Provision several indexes sequentially and treat first-search failures as retryable.
 - **Adopting vector search on an existing table:** pre-existing rows have no vector and are unsearchable until their next write. dyna-record ships no backfill — re-write rows through `update` at your own pace to bring them into the index.
-- Configuration is validated when metadata initializes (lazily, at the first operation, with the failure cached and re-thrown on every subsequent operation). Calling `MyTable.metadata()` during startup fails fast at deploy time instead of on the first live request.
+- Configuration is validated when metadata initializes (lazily, at the first operation, with the failure cached and re-thrown on every subsequent operation). Calling `MyTable.metadata()` during startup fails fast at deploy time instead of on the first live request. `metadata()` returns the whole table's metadata whether it is called on the table class or on one of its entities, so `Listing.metadata()` returns the same object as `MyTable.metadata()`.
 
 ### Migrating from 2.x
 

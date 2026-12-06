@@ -65,6 +65,72 @@ const attributeKindsWhere = (
 const SEARCHABLE_ATTRIBUTE_KINDS = attributeKindsWhere(SEARCHABLE_BY_KIND);
 
 /**
+ * A property stored under a table attribute name: an entity attribute, a
+ * default field or a key
+ *
+ * @property {string} property - The property's name. Two claims with the same property are the same property, registered more than once
+ * @property {string} label - How the property is named in errors
+ * @property {string} alias - The table attribute it is stored under
+ */
+interface StoredNameClaim {
+  property: string;
+  label: string;
+  alias: string;
+}
+
+/**
+ * The claims a table makes on its own: its default fields, then its partition
+ * and sort keys. A key is registered only when an entity on the table is first
+ * constructed; until then the table holds a placeholder with no property name,
+ * whose alias is not the key's, so a placeholder makes no claim
+ * @param tableMeta - The table's metadata
+ * @returns The claims, in that order
+ */
+const tableStoredNameClaims = (tableMeta: TableMetadata): StoredNameClaim[] => [
+  ...Object.values(tableMeta.defaultAttributes).map(attr => ({
+    property: attr.name,
+    label: `default field ${attr.name}`,
+    alias: attr.alias
+  })),
+  ...[
+    { kind: "partition key", attr: tableMeta.partitionKeyAttribute },
+    { kind: "sort key", attr: tableMeta.sortKeyAttribute }
+  ]
+    .filter(({ attr }) => attr.name !== "")
+    .map(({ kind, attr }) => ({
+      property: attr.name,
+      label: `${kind} ${attr.name}`,
+      alias: attr.alias
+    }))
+];
+
+/**
+ * Throws on the first table attribute name two different properties are
+ * stored under. dyna-record maps a property to an item by that name, so the
+ * second property's value overwrites the first's on every write, and a read
+ * gives the stored value to only one of them
+ * @param owner - The entity or table the claims belong to, as named in the error
+ * @param claims - The claims, in the order they are reported
+ * @throws When two different properties are stored under the same name
+ */
+const assertDistinctStoredNames = (
+  owner: string,
+  claims: StoredNameClaim[]
+): void => {
+  const claimed = new Map<string, StoredNameClaim>();
+  for (const claim of claims) {
+    const first = claimed.get(claim.alias);
+    if (first === undefined) {
+      claimed.set(claim.alias, claim);
+    } else if (first.property !== claim.property) {
+      throw new Error(
+        `${owner} stores ${first.label} and ${claim.label} under the same table attribute '${claim.alias}': give each its own alias`
+      );
+    }
+  }
+};
+
+/**
  * Central storage for managing and accessing all metadata related to entities, attributes, relationships, and tables within the ORM.
  * It provides methods for retrieving and adding metadata for entities and their corresponding tables, handling relationships
  * and attributes, and ensuring the proper initialization of metadata upon first access.
@@ -180,6 +246,19 @@ class MetadataStorage {
     this.init();
     const entityMetadata = this.getEntity(entityName);
     return this.getTable(entityMetadata.tableClassName);
+  }
+
+  /**
+   * Returns the name of the table class a class belongs to: the class itself
+   * when it is decorated with `@Table`, else its nearest ancestor that is
+   * @param tableOrEntityClass - A table class, or an entity or abstract base class that extends one
+   * @returns Name of the table class, or undefined when no class in the hierarchy is a table
+   */
+  public getOwningTableClassName(
+    tableOrEntityClass: abstract new (...args: never[]) => DynaRecord
+  ): string | undefined {
+    this.init();
+    return this.findTableClassName(tableOrEntityClass);
   }
 
   /**
@@ -534,6 +613,8 @@ class MetadataStorage {
       this.#initialized = true;
       try {
         this.reconcileTypeFields();
+        this.validateTableStoredNames();
+        this.validateEntityStoredNames();
         this.initVectorSearch();
         this.reconcilePolymorphicOwnedBy();
         this.validatePolymorphicForeignKeys();
@@ -757,6 +838,54 @@ class MetadataStorage {
           alias: keyMeta.alias
         });
       }
+    }
+  }
+
+  /**
+   * Checks that each table stores its default fields and keys under distinct
+   * table attribute names. Runs right after the type fields are paired and
+   * before every other check, so a clash is reported as itself rather than
+   * as a failure it causes further on.
+   *
+   * @throws When two of a table's default fields, or a default field and a key, or its two keys share an alias.
+   */
+  private validateTableStoredNames(): void {
+    for (const [tableClassName, tableMeta] of Object.entries(this.#tables)) {
+      assertDistinctStoredNames(
+        `Table ${tableClassName}`,
+        tableStoredNameClaims(tableMeta)
+      );
+    }
+  }
+
+  /**
+   * Checks that each entity stores every property it writes under its own
+   * table attribute name: its own and inherited attributes, foreign keys and
+   * type fields, then its table's default fields and keys. A default field an
+   * entity declares is the table's own, so it is the same property, not a
+   * clash. Names are checked per entity, as different entities on one table
+   * are different items.
+   *
+   * @throws When two different properties of an entity share a table attribute name.
+   */
+  private validateEntityStoredNames(): void {
+    for (const [entityName, entityMeta] of Object.entries(this.#entities)) {
+      const tableMeta = this.#tables[entityMeta.tableClassName];
+      const { defaultAttributes } = tableMeta;
+      const attributeClaims = Object.values(entityMeta.attributes).map(
+        attr => ({
+          property: attr.name,
+          label:
+            attr.name in defaultAttributes
+              ? `default field ${attr.name}`
+              : `${entityName}.${attr.name}`,
+          alias: attr.alias
+        })
+      );
+      assertDistinctStoredNames(entityName, [
+        ...attributeClaims,
+        ...tableStoredNameClaims(tableMeta)
+      ]);
     }
   }
 
@@ -1200,7 +1329,24 @@ class MetadataStorage {
   private resolveTableClassName(
     entityClass: EntityMetadata["EntityClass"]
   ): string {
-    let current: unknown = Object.getPrototypeOf(entityClass);
+    const tableClassName = this.findTableClassName(
+      Object.getPrototypeOf(entityClass)
+    );
+    if (tableClassName !== undefined) return tableClassName;
+
+    throw new Error(
+      `Entity ${entityClass.name} must extend a class decorated with @Table, either directly or through its class hierarchy`
+    );
+  }
+
+  /**
+   * Walks a class hierarchy from `start` upward and returns the name of the
+   * first class registered as a table via the Table decorator
+   * @param start - The class to check first
+   * @returns Name of the table class, or undefined when no class in the hierarchy is one
+   */
+  private findTableClassName(start: unknown): string | undefined {
+    let current = start;
 
     // The constructor chain ends at Function.prototype, whose name is ""
     while (typeof current === "function" && current.name !== "") {
@@ -1208,9 +1354,7 @@ class MetadataStorage {
       current = Object.getPrototypeOf(current);
     }
 
-    throw new Error(
-      `Entity ${entityClass.name} must extend a class decorated with @Table, either directly or through its class hierarchy`
-    );
+    return undefined;
   }
 
   /**

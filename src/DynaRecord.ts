@@ -931,18 +931,32 @@ abstract class DynaRecord implements DynaRecordBase {
    * to their string representations or omitted. Vector index definitions are
    * included with the model descriptor's name only — never the provider
    * value, client config, or credentials.
+   *
+   * Call it on the table class. Called on an entity, or on an abstract base
+   * class between the table and its entities, it returns the same metadata:
+   * that of the whole table the class belongs to, with every entity on it.
    * @returns A plain object representation of the table metadata
+   * @throws Error when called on a class that is not decorated with
+   * `@Table` and does not extend one, such as `DynaRecord` itself
    *
    * @example
    * ```typescript
-   * const metadata = User.metadata();
+   * const metadata = MyTable.metadata();
    * // Returns a serialized object with all metadata information
+   *
+   * Order.metadata(); // The same metadata: Order's table, MyTable
    * ```
    */
   public static metadata(): ReturnType<TableMetadata["toJSON"]> {
-    const tableMetadata = Metadata.getTable(this.name);
-    const entities = Metadata.getEntitiesForTable(this.name);
-    const vectorIndexes = Metadata.getVectorIndexes(this.name);
+    const tableClassName = Metadata.getOwningTableClassName(this);
+    if (tableClassName === undefined) {
+      throw new Error(
+        `${this.name}.metadata() must be called on a class decorated with @Table or a class that extends one`
+      );
+    }
+    const tableMetadata = Metadata.getTable(tableClassName);
+    const entities = Metadata.getEntitiesForTable(tableClassName);
+    const vectorIndexes = Metadata.getVectorIndexes(tableClassName);
     return tableMetadata.toJSON(entities, vectorIndexes);
   }
 }
