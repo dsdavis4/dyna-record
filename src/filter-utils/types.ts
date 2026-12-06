@@ -10,6 +10,9 @@ import type {
   DynamoScalarValue,
   LibraryBrandToValue,
   AllowNullInWholeValue,
+  Equals,
+  ExtractForeignKeyTarget,
+  IsUnion,
   Optional
 } from "../types.js";
 
@@ -816,6 +819,123 @@ export type SearchFilterValueFor<
     : never
   : never;
 
-export type SearchFilterParams<Entities extends DynaRecord = DynaRecord> = {
-  [K in SearchFilterableKeysFor<Entities>]?: SearchFilterValueFor<Entities, K>;
+export type SearchFilterParams<Entities extends DynaRecord = DynaRecord> =
+  SearchFilterParamsForKeys<Entities, SearchFilterableKeysFor<Entities>>;
+
+/**
+ * Filter conditions over exactly the given keys of the searched entities, each
+ * taking the value its members declare. Shared by {@link SearchFilterParams}
+ * and {@link ScopedSearchFilterParams}, which differ only in their key set.
+ *
+ * @typeParam Entities - The union of member entities being searched.
+ * @typeParam Keys - The filter keys accepted.
+ */
+type SearchFilterParamsForKeys<
+  Entities extends DynaRecord,
+  Keys extends string
+> = {
+  [K in Keys]?: SearchFilterValueFor<Entities, K>;
 } & { type?: never; $or?: never };
+
+/**
+ * Whether a foreign key's target is the scope parent of a scoped vector index.
+ *
+ * Entities are compared by their `type` literal rather than structurally,
+ * because entity instance types reference each other through relationships
+ * and two entities with the same shape are the same type to the compiler.
+ * A target or scope parent whose `type` widened to `string` has no identity to
+ * compare, so it never matches; nor does a polymorphic foreign key's union of
+ * targets, which the runtime never treats as a scope key either.
+ *
+ * @typeParam Target - The foreign key's target, from {@link ExtractForeignKeyTarget}.
+ * @typeParam ScopeParent - The index's scope parent entity.
+ */
+type IsScopeParentTarget<Target, ScopeParent extends DynaRecord> = [
+  Target
+] extends [DynaRecord]
+  ? string extends Target["type"]
+    ? false
+    : string extends ScopeParent["type"]
+      ? false
+      : Equals<Target["type"], ScopeParent["type"]>
+  : false;
+
+/**
+ * Every attribute of one entity that is a foreign key, nullable or not and
+ * filterable or not, referencing the scope parent. These are the candidates
+ * the runtime chooses the index's `HASH` from.
+ *
+ * @typeParam E - A member entity of the index.
+ * @typeParam ScopeParent - The index's scope parent entity.
+ */
+type ScopeParentForeignKeys<
+  E extends DynaRecord,
+  ScopeParent extends DynaRecord
+> = {
+  [K in keyof EntityAttributesOnly<E> & string]: IsScopeParentTarget<
+    ExtractForeignKeyTarget<EntityAttributesOnly<E>[K]>,
+    ScopeParent
+  > extends true
+    ? K
+    : never;
+}[keyof EntityAttributesOnly<E> & string];
+
+/**
+ * The attribute of one member entity that a scoped vector index uses as its
+ * `HASH`: the member's foreign key to the scope parent, when it has exactly
+ * one. A member with several picks the first declared at runtime, which the
+ * types cannot see, so none of them resolves here and each stays filterable;
+ * the search's runtime guard rejects the one chosen.
+ *
+ * @typeParam E - A member entity of the index.
+ * @typeParam ScopeParent - The index's scope parent entity.
+ */
+export type ScopingForeignKey<
+  E extends DynaRecord,
+  ScopeParent extends DynaRecord
+> =
+  ScopeParentForeignKeys<E, ScopeParent> extends infer K
+    ? true extends IsUnion<K>
+      ? never
+      : K
+    : never;
+
+/**
+ * Union of the filter keys a scoped search accepts across its member
+ * entities: each member's `@SearchFilterable` attributes except its
+ * {@link ScopingForeignKey}, which the search's scope id already constrains.
+ */
+type ScopedSearchFilterableKeysFor<
+  Entities extends DynaRecord,
+  ScopeParent extends DynaRecord
+> = Entities extends DynaRecord
+  ? Exclude<
+      SearchFilterableKeys<Entities>,
+      ScopingForeignKey<Entities, ScopeParent>
+    >
+  : never;
+
+/**
+ * Filter conditions accepted by a scoped vector index's search:
+ * {@link SearchFilterParams} without each member's scoping foreign key. An
+ * object literal naming it fails TypeScript's excess-property check.
+ *
+ * The key is left out rather than typed `never`, so a filter typed with
+ * {@link SearchFilterParams} (which carries the key) still type-checks as
+ * long as it does not set it. A filter built without a type is not checked
+ * for extra keys; the search rejects a scope-key filter at runtime.
+ *
+ * With the default scope parent, `DynaRecord`, whose `type` is `string`,
+ * nothing is excluded, so a construct typed without its scope parent accepts
+ * the same keys as {@link SearchFilterParams}.
+ *
+ * @typeParam Entities - The union of member entities being searched.
+ * @typeParam ScopeParent - The index's scope parent entity.
+ */
+export type ScopedSearchFilterParams<
+  Entities extends DynaRecord,
+  ScopeParent extends DynaRecord
+> = SearchFilterParamsForKeys<
+  Entities,
+  ScopedSearchFilterableKeysFor<Entities, ScopeParent>
+>;

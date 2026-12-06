@@ -1,7 +1,7 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type {
-  SearchFilter,
-  SearchFilterParams
+  ScopedSearchFilterParams,
+  SearchFilter
 } from "../../filter-utils/index.js";
 import type { EntityAttributesInstance } from "../types.js";
 import type { AssertDynaRecord } from "../Query/types.js";
@@ -142,10 +142,17 @@ export type NarrowMembersByName<Members extends DynaRecord, Name> = [
  * drawn from the index's declared `members` — so every member is reachable,
  * including one that carries only the scoping foreign key. Scoped and
  * unscoped indexes narrow identically.
+ *
+ * @typeParam Members - The index's member entities.
+ * @typeParam In - The member named by `in:`, when present.
+ * @typeParam ScopeParent - The scope parent of a scoped index. A scoped
+ * index's search cannot filter on the scoping foreign key; with the default,
+ * `DynaRecord`, no key is excluded.
  */
 export interface IndexSearchOptions<
   Members extends DynaRecord,
-  In extends Members["type"]
+  In extends Members["type"],
+  ScopeParent extends DynaRecord = DynaRecord
 > {
   /**
    * Narrows the search to a single member entity of the index by name.
@@ -153,11 +160,22 @@ export interface IndexSearchOptions<
   in?: In;
   /**
    * Equality filter conditions over the searched members'
-   * `@SearchFilterable` attributes.
+   * `@SearchFilterable` attributes. A scoped index's search cannot filter on
+   * a member's scoping foreign key: the scope id already constrains it, so
+   * naming it is a compile error, and a filter that reaches the search
+   * without the types is rejected with a `FilterError`.
+   *
+   * @example
+   * ```typescript
+   * // storeId scopes storeSearchIndex, so the filter names other attributes
+   * await storeSearchIndex.search(storeId, "ceramic mugs", {
+   *   filter: { category: "Mugs" }
+   * });
+   * ```
    */
   filter?: string extends Members["type"]
     ? SearchFilter
-    : SearchFilterParams<NarrowMembersByName<Members, In>>;
+    : ScopedSearchFilterParams<NarrowMembersByName<Members, In>, ScopeParent>;
   /**
    * The number of most similar results to return. Defaults to 10; DynamoDB
    * supports at most 100.
