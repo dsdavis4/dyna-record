@@ -1,4 +1,4 @@
-## 3.7.1 - 2026-12-04
+## 3.7.1 - 2026-12-06
 
 ### Changed
 
@@ -15,6 +15,10 @@
   ```
 
   As with the other setup checks, the error is thrown from every operation, on every table, until it is fixed, so an application declaring such a schema fails at startup on upgrading. The parts that appeared to work were losing one property's data.
+
+### Fixed
+
+- **`metadata()` called on an entity no longer throws a `TypeError`.** It is inherited by every entity, but it only worked on the table class: `Order.metadata()` failed with `Cannot read properties of undefined (reading 'toJSON')`, and the method's own documentation showed it called on an entity. It now returns the metadata of the table the class belongs to, the same object the table class returns, whether called on an entity or on an abstract base class between the table and its entities. Called on a class that is neither a table nor extends one, such as `DynaRecord` itself, it throws an error saying so.
 
 ## 3.7.0 - 2026-12-04
 

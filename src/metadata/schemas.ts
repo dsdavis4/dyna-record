@@ -241,7 +241,7 @@ export const TableMetadataTransform = z.object({
  *
  * @example
  * ```typescript
- * const metadata: SerializedTableMetadata = User.metadata();
+ * const metadata: SerializedTableMetadata = MyTable.metadata();
  * // metadata is a plain object with readonly properties
  * ```
  */

@@ -249,6 +249,19 @@ class MetadataStorage {
   }
 
   /**
+   * Returns the name of the table class a class belongs to: the class itself
+   * when it is decorated with `@Table`, else its nearest ancestor that is
+   * @param tableOrEntityClass - A table class, or an entity or abstract base class that extends one
+   * @returns Name of the table class, or undefined when no class in the hierarchy is a table
+   */
+  public getOwningTableClassName(
+    tableOrEntityClass: abstract new (...args: never[]) => DynaRecord
+  ): string | undefined {
+    this.init();
+    return this.findTableClassName(tableOrEntityClass);
+  }
+
+  /**
    * Returns JoinTable metadata by name
    * @param {string} joinTableName - Name of the JoinTable class
    * @returns joinTableName metadata
@@ -1316,7 +1329,24 @@ class MetadataStorage {
   private resolveTableClassName(
     entityClass: EntityMetadata["EntityClass"]
   ): string {
-    let current: unknown = Object.getPrototypeOf(entityClass);
+    const tableClassName = this.findTableClassName(
+      Object.getPrototypeOf(entityClass)
+    );
+    if (tableClassName !== undefined) return tableClassName;
+
+    throw new Error(
+      `Entity ${entityClass.name} must extend a class decorated with @Table, either directly or through its class hierarchy`
+    );
+  }
+
+  /**
+   * Walks a class hierarchy from `start` upward and returns the name of the
+   * first class registered as a table via the Table decorator
+   * @param start - The class to check first
+   * @returns Name of the table class, or undefined when no class in the hierarchy is one
+   */
+  private findTableClassName(start: unknown): string | undefined {
+    let current = start;
 
     // The constructor chain ends at Function.prototype, whose name is ""
     while (typeof current === "function" && current.name !== "") {
@@ -1324,9 +1354,7 @@ class MetadataStorage {
       current = Object.getPrototypeOf(current);
     }
 
-    throw new Error(
-      `Entity ${entityClass.name} must extend a class decorated with @Table, either directly or through its class hierarchy`
-    );
+    return undefined;
   }
 
   /**

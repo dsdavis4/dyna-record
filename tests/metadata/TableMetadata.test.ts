@@ -1,7 +1,12 @@
+import DynaRecord from "../../src/DynaRecord.js";
 import {
   MockTable,
   SearchTable,
   OtherTable,
+  Order,
+  Vehicle,
+  Car,
+  Teacher,
   GalleryTable,
   addressSchema,
   arrayOfObjectsSchema,
@@ -5148,6 +5153,43 @@ describe("TableMetadata", () => {
           relationships: {}
         }
       });
+    });
+  });
+
+  describe("metadata() called below the table class", () => {
+    it("returns the table's metadata from an entity", () => {
+      expect.assertions(1);
+
+      expect(Order.metadata()).toStrictEqual(MockTable.metadata());
+    });
+
+    it("returns the table's metadata from an abstract base class between the table and its entities", () => {
+      expect.assertions(1);
+
+      expect(Vehicle.metadata()).toStrictEqual(MockTable.metadata());
+    });
+
+    it("returns the table's metadata from an entity extending an abstract base class", () => {
+      expect.assertions(1);
+
+      expect(Car.metadata()).toStrictEqual(MockTable.metadata());
+    });
+
+    it("returns the metadata of the entity's own table when several tables are declared", () => {
+      expect.assertions(2);
+
+      expect(Teacher.metadata()).toStrictEqual(OtherTable.metadata());
+      expect(Teacher.metadata()).not.toStrictEqual(MockTable.metadata());
+    });
+
+    it("throws when called on a class that is not a table and does not extend one", () => {
+      expect.assertions(1);
+
+      expect(() => DynaRecord.metadata()).toThrow(
+        new Error(
+          "DynaRecord.metadata() must be called on a class decorated with @Table or a class that extends one"
+        )
+      );
     });
   });
 });
