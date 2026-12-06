@@ -80,7 +80,9 @@ interface StoredNameClaim {
 
 /**
  * The claims a table makes on its own: its default fields, then its partition
- * and sort keys
+ * and sort keys. A key is registered only when an entity on the table is first
+ * constructed; until then the table holds a placeholder with no property name,
+ * whose alias is not the key's, so a placeholder makes no claim
  * @param tableMeta - The table's metadata
  * @returns The claims, in that order
  */
@@ -90,16 +92,16 @@ const tableStoredNameClaims = (tableMeta: TableMetadata): StoredNameClaim[] => [
     label: `default field ${attr.name}`,
     alias: attr.alias
   })),
-  {
-    property: tableMeta.partitionKeyAttribute.name,
-    label: `partition key ${tableMeta.partitionKeyAttribute.name}`,
-    alias: tableMeta.partitionKeyAttribute.alias
-  },
-  {
-    property: tableMeta.sortKeyAttribute.name,
-    label: `sort key ${tableMeta.sortKeyAttribute.name}`,
-    alias: tableMeta.sortKeyAttribute.alias
-  }
+  ...[
+    { kind: "partition key", attr: tableMeta.partitionKeyAttribute },
+    { kind: "sort key", attr: tableMeta.sortKeyAttribute }
+  ]
+    .filter(({ attr }) => attr.name !== "")
+    .map(({ kind, attr }) => ({
+      property: attr.name,
+      label: `${kind} ${attr.name}`,
+      alias: attr.alias
+    }))
 ];
 
 /**

@@ -184,6 +184,20 @@ describe("a table's default fields and keys must each have their own alias", () 
     expect(() => FreshTable.metadata()).not.toThrow();
   });
 
+  it("loads a table with no entities yet whose default field takes the alias its keys' placeholders hold", async () => {
+    expect.assertions(1);
+    const modules = await loadFresh();
+    // Its keys are registered when an entity on it is first constructed, so
+    // until then the table holds placeholder keys aliased PK and SK
+    const FreshTable = freshTable(modules, {
+      defaultFields: { id: { alias: "PK" } },
+      partitionKeyAlias: "pk",
+      sortKeyAlias: "sk"
+    });
+
+    expect(() => FreshTable.metadata()).not.toThrow();
+  });
+
   it("loads a table that keeps the library's default field names", async () => {
     expect.assertions(1);
     const modules = await loadFresh();
@@ -629,6 +643,45 @@ describe("an entity's properties must each be stored under their own table attri
       );
     });
 
+    it("throws when a type field is aliased to the type default field's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, ForeignKeyAttribute, TypeFieldAttribute } = modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: { type: { alias: "Type" } }
+      });
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+      }
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Review extends FreshTable {
+        declare readonly type: "Review";
+
+        @ForeignKeyAttribute(() => [Customer, Store], { alias: "SubjectId" })
+        public readonly subjectId: ForeignKey<Customer | Store>;
+
+        @TypeFieldAttribute({ foreignKey: "subjectId", alias: "Type" })
+        public readonly subjectType: TypeField<Customer | Store, "subjectId">;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "Review",
+          "default field type",
+          "Review.subjectType",
+          "Type"
+        )
+      );
+    });
+
     it("loads a polymorphic foreign key and its type field under their own aliases", async () => {
       expect.assertions(1);
       const modules = await loadFresh();
@@ -854,7 +907,6 @@ describe("an entity's properties must each be stored under their own table attri
       }
 
       expect(() => FreshTable.metadata()).not.toThrow();
-      // Each new instance registers its attributes again
       new Order();
       new GiftOrder();
       expect(() => FreshTable.metadata()).not.toThrow();
