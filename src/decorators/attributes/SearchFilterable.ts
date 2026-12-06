@@ -20,11 +20,19 @@ type SearchFilterable<T extends Optional<string | number> = string> =
  * nullability, and validation — `@SearchFilterable()` only adds the
  * filterable mark.
  *
- * Foreign key attributes are valid filterables — filtering on a foreign key
- * is the mechanism for narrowing a search within a scope. Nullable
- * attributes compose: brand the optional form of the underlying type
+ * Foreign key attributes are valid filterables, which narrows a search to
+ * rows referencing one parent. Nullable attributes compose: brand the
+ * optional form of the underlying type
  * (EX: `SearchFilterable<NullableForeignKey<Brand>>`); rows where the
  * attribute is absent never match an equality filter on it.
+ *
+ * The foreign key that scopes a vector index (its `scopedBy` parent) is that
+ * index's `HASH`, and every search of the index already constrains it with
+ * the scope id. Marked filterable, it is still never one of that index's
+ * inline filters (DynamoDB refuses a search schema naming one attribute
+ * twice), and a scoped search cannot filter on it: naming it in `filter` is
+ * a compile error, and a filter that bypasses the types is rejected at
+ * runtime.
  *
  * IMPORTANT! - One inline filter is one table attribute: a filterable
  * property must resolve to the same table alias across every member entity of
@@ -48,10 +56,10 @@ type SearchFilterable<T extends Optional<string | number> = string> =
  *   @StringAttribute({ alias: "Category" })
  *   public readonly category: SearchFilterable;
  *
- *   // A foreign key filterable — how a search narrows within its scope
+ *   // A foreign key filterable, narrowing a search to one supplier's rows
  *   @SearchFilterable()
- *   @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
- *   public readonly storeId: SearchFilterable<ForeignKey<Store>>;
+ *   @ForeignKeyAttribute(() => Supplier, { alias: "SupplierId" })
+ *   public readonly supplierId: SearchFilterable<ForeignKey<Supplier>>;
  *
  *   // Nullable: the property stays optional, and a row without a value
  *   // never matches an equality filter on it

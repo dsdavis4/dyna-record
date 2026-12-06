@@ -164,7 +164,8 @@ const EntityMetadataTransform = z
  * - `projection` — always `"ALL"`
  * - `searchSchema` — `hash` (the scoping foreign key's table alias, scoped
  *   indexes only) and `inlineFilters` (sorted table aliases including the
- *   auto-declared entity type filter)
+ *   auto-declared entity type filter, and never the `hash` alias, even when
+ *   the scoping foreign key is `@SearchFilterable`)
  * - `fingerprint` — stable hash of the search-schema configuration so IaC can
  *   detect that a decorator change implies a destructive index replacement
  * - `scopedBy` — the scope parent's entity class name, when scoped (thunks

@@ -1,3 +1,22 @@
+## 3.7.2 - 2026-12-06
+
+### Fixed
+
+- **A vector index scoped by a `@SearchFilterable` foreign key can now be provisioned.** A scoped index's `HASH` is the foreign key referencing its `scopedBy` parent. When that foreign key was also marked `@SearchFilterable`, the search schema `metadata()` publishes listed it twice, once as `hash` and once in `inlineFilters`, and DynamoDB refused the table with "SearchSchema contains a duplicate AttributeName". The `HASH` is now never an inline filter. The same double listing also counted it toward the 18-inline-filter limit, so an index DynamoDB would accept could be rejected at setup. The limit now counts only inline filters.
+
+  The `fingerprint` of an affected index changes, because it hashes the search schema. The index needs no replacement: DynamoDB never accepted the old schema, so a running index of this shape was provisioned without the duplicate, which is the schema now published. Tooling must not destroy or rebuild an index on a fingerprint change alone; diff the configuration fields.
+
+- **A scoped search that filters on its scope key is now a compile error.** The scope id already constrains the scoping foreign key, and a filter on it was rejected with a `FilterError` every time the search ran, yet the types accepted it. A scoped index's `search` now leaves that key out of `filter`:
+
+  ```typescript
+  // storeId scopes storeSearchIndex
+  await storeSearchIndex.search(storeId, "mugs", {
+    filter: { storeId: "store-2" } // compile error
+  });
+  ```
+
+  Only that key is excluded. A member with two foreign keys to the scope parent keeps both filterable, because the types cannot tell which one the runtime chose as the `HASH`, and the runtime still rejects that one. A filter typed with `SearchFilterParams` still type-checks if it does not set the scope key. A filter built without a type, and plain JavaScript callers, are rejected at runtime as before. The index construct type `VectorIndexMetadata` gains an optional third type parameter, the scope parent, inferred from `scopedBy`. Existing annotations with two type parameters keep compiling, without the compile-time check.
+
 ## 3.7.1 - 2026-12-06
 
 ### Changed
