@@ -1030,6 +1030,90 @@ describe("VectorIndex", () => {
       expect(() => FreshTable.metadata()).not.toThrow();
     });
 
+    it("takes the first declared of two foreign keys to the scope parent as the HASH, keeping the other an inline filter and rejecting a filter on the HASH", async () => {
+      expect.assertions(4);
+
+      const {
+        default: DynaRecord,
+        Table,
+        Entity,
+        PartitionKeyAttribute,
+        SortKeyAttribute,
+        StringAttribute,
+        ForeignKeyAttribute,
+        Searchable,
+        SearchFilterable,
+        TitanTextEmbedV2,
+        FilterError
+      } = await loadFresh();
+
+      @Table({ name: "fresh-table" })
+      abstract class FreshTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Shop extends FreshTable {
+        declare readonly type: "Shop";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+      }
+
+      // The search types cannot see which of the two the runtime takes as
+      // the HASH, so they keep both filterable and rely on this choice
+      @Entity
+      class ShopNote extends FreshTable {
+        declare readonly type: "ShopNote";
+
+        @Searchable()
+        @StringAttribute({ alias: "Note" })
+        public readonly note: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Shop, { alias: "ShopId" })
+        public readonly shopId: FilterableText<ForeignKey<Shop>>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Shop, { alias: "FormerShopId" })
+        public readonly formerShopId: FilterableText<ForeignKey<Shop>>;
+      }
+
+      const provider = vi.fn(testProvider);
+
+      const { shopIndex } = FreshTable.vectorIndexes({
+        shopIndex: {
+          name: "shop-index",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider,
+          scopedBy: () => Shop,
+          members: [() => ShopNote]
+        }
+      });
+
+      expect(
+        FreshTable.metadata().vectorIndexes?.[0].searchSchema
+      ).toStrictEqual({
+        hash: "ShopId",
+        inlineFilters: ["FormerShopId", "type"]
+      });
+
+      const searching = shopIndex.search("shop-1", "q", {
+        filter: { shopId: "shop-2" }
+      });
+      await expect(searching).rejects.toBeInstanceOf(FilterError);
+      await expect(searching).rejects.toThrow(
+        'Invalid search filter key "shopId": attribute "shopId" is the scope of vector index shop-index and is already constrained by the search\'s scope id'
+      );
+      // The filter is rejected before the query is embedded
+      expect(provider).not.toHaveBeenCalled();
+    });
+
     it("resolves searchSchema for a scoped index declared through members", async () => {
       const {
         default: DynaRecord,

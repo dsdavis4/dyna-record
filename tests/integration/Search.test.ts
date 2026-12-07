@@ -36,7 +36,9 @@ import {
   TitanTextEmbedV2Dim512,
   type EmbeddingModelDescriptor
 } from "../../src/embedding/types.js";
-import Metadata from "../../src/metadata/index.js";
+import Metadata, {
+  type VectorIndexMetadata
+} from "../../src/metadata/index.js";
 import Logger from "../../src/Logger.js";
 import {
   type SearchFilter,
@@ -2092,6 +2094,14 @@ describe("types", () => {
       // scoping foreign key" above)
       const untypedFilter = { shopId: "5", supplierId: "s1" };
       await scopedFilterIndex.search("1", "q", { filter: untypedFilter });
+
+      // A construct typed by hand with two type parameters has no scope
+      // parent to compare against, so the check stays off and the runtime
+      // guard rejects the filter
+      const handTyped: VectorIndexMetadata<ScopedNote | ScopedProduct, true> =
+        scopedFilterIndex;
+      // @ts-expect-no-error: no scope parent in the hand-written type
+      await handTyped.search("1", "q", { filter: { shopId: "5" } });
 
       @Table({ name: "scope-key-types-table", delimiter: "#" })
       abstract class ScopeKeyTable extends DynaRecord {

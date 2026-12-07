@@ -15,7 +15,8 @@ type SearchFilterable<T extends Optional<string | number> = string> =
 
 /**
  * A layered decorator declaring an attribute as an inline filter on the
- * vector indexes containing the entity. Stack it over any attribute
+ * vector index containing the entity (each searchable entity belongs to
+ * exactly one index). Stack it over any attribute
  * decorator; the base decorator continues to own the attribute's alias,
  * nullability, and validation — `@SearchFilterable()` only adds the
  * filterable mark.

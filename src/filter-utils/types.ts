@@ -890,10 +890,7 @@ type ScopeParentForeignKeys<
  * @typeParam E - A member entity of the index.
  * @typeParam ScopeParent - The index's scope parent entity.
  */
-export type ScopingForeignKey<
-  E extends DynaRecord,
-  ScopeParent extends DynaRecord
-> =
+type ScopingForeignKey<E extends DynaRecord, ScopeParent extends DynaRecord> =
   ScopeParentForeignKeys<E, ScopeParent> extends infer K
     ? true extends IsUnion<K>
       ? never
@@ -908,12 +905,15 @@ export type ScopingForeignKey<
 type ScopedSearchFilterableKeysFor<
   Entities extends DynaRecord,
   ScopeParent extends DynaRecord
-> = Entities extends DynaRecord
-  ? Exclude<
-      SearchFilterableKeys<Entities>,
-      ScopingForeignKey<Entities, ScopeParent>
-    >
-  : never;
+> = string extends ScopeParent["type"]
+  ? // No specific scope parent, so nothing to exclude: skip the scan
+    SearchFilterableKeysFor<Entities>
+  : Entities extends DynaRecord
+    ? Exclude<
+        SearchFilterableKeys<Entities>,
+        ScopingForeignKey<Entities, ScopeParent>
+      >
+    : never;
 
 /**
  * Filter conditions accepted by a scoped vector index's search:

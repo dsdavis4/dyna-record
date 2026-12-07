@@ -25,8 +25,7 @@ const MAX_EXPRESSION_LENGTH = 4096;
 /**
  * DynamoDB allows at most 18 inline filters per vector index. dyna-record's
  * count includes the entity type filter the library declares automatically on
- * every index. The HASH element is never an inline filter, so it does not
- * count against this quota even when its foreign key is @SearchFilterable
+ * every index (the HASH element does not count against this quota)
  */
 const MAX_INLINE_FILTERS_PER_INDEX = 18;
 
@@ -527,10 +526,7 @@ class VectorIndexRegistry {
     // The entity type discriminator is auto-declared as an inline filter on
     // every index and counts against the quota. The HASH is never an inline
     // filter, even when its foreign key is @SearchFilterable: DynamoDB
-    // refuses a search schema that names one attribute twice, and the HASH
-    // does not count against the quota. It is removed here, after the
-    // consistency checks, so they still cover the scope key and the search
-    // filter resolver still reports a filter on it as the scope
+    // refuses a search schema that names one attribute twice
     const typeAlias = tableMetadata.defaultAttributes.type.alias;
     const inlineFilterAliases = [
       ...new Set([typeAlias, ...filterAliasByProperty.values()])

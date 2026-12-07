@@ -373,8 +373,7 @@ interface ResolveSearchSchemaParams {
   hashAlias?: string;
   /**
    * Sorted table aliases of the index's inline filters, including the
-   * entity type filter the library declares automatically. Never includes
-   * the `HASH` alias, even when the scoping foreign key is `@SearchFilterable`.
+   * entity type filter the library declares automatically.
    */
   inlineFilterAliases: string[];
 }
@@ -496,8 +495,10 @@ class VectorIndexMetadata<
    * Stable fingerprint of the search-schema configuration (`HASH` alias,
    * sorted inline filter aliases, dimensions, distance function, vector
    * attribute) so IaC can detect that a declaration change implies a
-   * destructive index replacement. Empty until metadata initialization
-   * resolves it. Read-only
+   * destructive index replacement. A changed fingerprint is a signal to diff
+   * the configuration fields, not grounds for replacement on its own: a
+   * release can change it while the provisioned configuration stays the
+   * same. Empty until metadata initialization resolves it. Read-only
    */
   public get fingerprint(): string {
     return this.#fingerprint;

@@ -167,7 +167,9 @@ const EntityMetadataTransform = z
  *   auto-declared entity type filter, and never the `hash` alias, even when
  *   the scoping foreign key is `@SearchFilterable`)
  * - `fingerprint` — stable hash of the search-schema configuration so IaC can
- *   detect that a decorator change implies a destructive index replacement
+ *   detect that a decorator change implies a destructive index replacement;
+ *   diff the configuration fields before replacing, since a release can change
+ *   it while the provisioned configuration stays the same
  * - `scopedBy` — the scope parent's entity class name, when scoped (thunks
  *   serialize as names, the way relationship metadata serializes its target)
  *
