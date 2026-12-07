@@ -1030,6 +1030,90 @@ describe("VectorIndex", () => {
       expect(() => FreshTable.metadata()).not.toThrow();
     });
 
+    it("takes the first declared of two foreign keys to the scope parent as the HASH, keeping the other an inline filter and rejecting a filter on the HASH", async () => {
+      expect.assertions(4);
+
+      const {
+        default: DynaRecord,
+        Table,
+        Entity,
+        PartitionKeyAttribute,
+        SortKeyAttribute,
+        StringAttribute,
+        ForeignKeyAttribute,
+        Searchable,
+        SearchFilterable,
+        TitanTextEmbedV2,
+        FilterError
+      } = await loadFresh();
+
+      @Table({ name: "fresh-table" })
+      abstract class FreshTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Shop extends FreshTable {
+        declare readonly type: "Shop";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+      }
+
+      // The search types cannot see which of the two the runtime takes as
+      // the HASH, so they keep both filterable and rely on this choice
+      @Entity
+      class ShopNote extends FreshTable {
+        declare readonly type: "ShopNote";
+
+        @Searchable()
+        @StringAttribute({ alias: "Note" })
+        public readonly note: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Shop, { alias: "ShopId" })
+        public readonly shopId: FilterableText<ForeignKey<Shop>>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Shop, { alias: "FormerShopId" })
+        public readonly formerShopId: FilterableText<ForeignKey<Shop>>;
+      }
+
+      const provider = vi.fn(testProvider);
+
+      const { shopIndex } = FreshTable.vectorIndexes({
+        shopIndex: {
+          name: "shop-index",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider,
+          scopedBy: () => Shop,
+          members: [() => ShopNote]
+        }
+      });
+
+      expect(
+        FreshTable.metadata().vectorIndexes?.[0].searchSchema
+      ).toStrictEqual({
+        hash: "ShopId",
+        inlineFilters: ["FormerShopId", "type"]
+      });
+
+      const searching = shopIndex.search("shop-1", "q", {
+        filter: { shopId: "shop-2" }
+      });
+      await expect(searching).rejects.toBeInstanceOf(FilterError);
+      await expect(searching).rejects.toThrow(
+        'Invalid search filter key "shopId": attribute "shopId" is the scope of vector index shop-index and is already constrained by the search\'s scope id'
+      );
+      // The filter is rejected before the query is embedded
+      expect(provider).not.toHaveBeenCalled();
+    });
+
     it("resolves searchSchema for a scoped index declared through members", async () => {
       const {
         default: DynaRecord,
@@ -1532,6 +1616,275 @@ describe("VectorIndex", () => {
           vectorAttribute: "__dyna_vector",
           model: TitanTextEmbedV2,
           provider: testProvider,
+          members: [() => WideFilterEntity]
+        }
+      });
+
+      expect(() => FreshTable.metadata()).toThrow(
+        "Vector index fresh-index declares 19 inline filters counting the entity type filter the library adds automatically. DynamoDB supports at most 18 inline filters per index"
+      );
+    });
+
+    it("accepts 18 inline filters on a scoped index whose filterable scope key is its HASH", async () => {
+      expect.assertions(2);
+
+      const {
+        default: DynaRecord,
+        Table,
+        Entity,
+        PartitionKeyAttribute,
+        SortKeyAttribute,
+        StringAttribute,
+        ForeignKeyAttribute,
+        Searchable,
+        SearchFilterable,
+        TitanTextEmbedV2
+      } = await loadFresh();
+
+      @Table({ name: "fresh-table" })
+      abstract class FreshTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Shop extends FreshTable {
+        declare readonly type: "Shop";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+      }
+
+      @Entity
+      class WideFilterEntity extends FreshTable {
+        declare readonly type: "WideFilterEntity";
+
+        @Searchable()
+        @StringAttribute({ alias: "Text" })
+        public readonly text: SearchableText;
+
+        // The scope key is filterable too, but as the index's HASH it is
+        // not an inline filter and does not count toward the limit
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Shop, { alias: "ShopId" })
+        public readonly shopId: FilterableText<ForeignKey<Shop>>;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F01" })
+        public readonly f01: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F02" })
+        public readonly f02: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F03" })
+        public readonly f03: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F04" })
+        public readonly f04: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F05" })
+        public readonly f05: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F06" })
+        public readonly f06: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F07" })
+        public readonly f07: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F08" })
+        public readonly f08: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F09" })
+        public readonly f09: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F10" })
+        public readonly f10: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F11" })
+        public readonly f11: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F12" })
+        public readonly f12: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F13" })
+        public readonly f13: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F14" })
+        public readonly f14: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F15" })
+        public readonly f15: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F16" })
+        public readonly f16: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F17" })
+        public readonly f17: FilterableText;
+      }
+
+      FreshTable.vectorIndexes({
+        freshIndex: {
+          name: "fresh-index",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider: testProvider,
+          scopedBy: () => Shop,
+          members: [() => WideFilterEntity]
+        }
+      });
+
+      const metadata = FreshTable.metadata();
+
+      expect(metadata.vectorIndexes?.[0].searchSchema.hash).toEqual("ShopId");
+      expect(
+        metadata.vectorIndexes?.[0].searchSchema.inlineFilters
+      ).toHaveLength(18);
+    });
+
+    it("rejects 19 inline filters on a scoped index whose filterable scope key is its HASH", async () => {
+      const {
+        default: DynaRecord,
+        Table,
+        Entity,
+        PartitionKeyAttribute,
+        SortKeyAttribute,
+        StringAttribute,
+        ForeignKeyAttribute,
+        Searchable,
+        SearchFilterable,
+        TitanTextEmbedV2
+      } = await loadFresh();
+
+      @Table({ name: "fresh-table" })
+      abstract class FreshTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Shop extends FreshTable {
+        declare readonly type: "Shop";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+      }
+
+      @Entity
+      class WideFilterEntity extends FreshTable {
+        declare readonly type: "WideFilterEntity";
+
+        @Searchable()
+        @StringAttribute({ alias: "Text" })
+        public readonly text: SearchableText;
+
+        // The scope key is filterable too, but as the index's HASH it is
+        // not an inline filter and does not count toward the limit
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Shop, { alias: "ShopId" })
+        public readonly shopId: FilterableText<ForeignKey<Shop>>;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F01" })
+        public readonly f01: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F02" })
+        public readonly f02: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F03" })
+        public readonly f03: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F04" })
+        public readonly f04: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F05" })
+        public readonly f05: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F06" })
+        public readonly f06: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F07" })
+        public readonly f07: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F08" })
+        public readonly f08: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F09" })
+        public readonly f09: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F10" })
+        public readonly f10: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F11" })
+        public readonly f11: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F12" })
+        public readonly f12: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F13" })
+        public readonly f13: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F14" })
+        public readonly f14: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F15" })
+        public readonly f15: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F16" })
+        public readonly f16: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F17" })
+        public readonly f17: FilterableText;
+
+        @SearchFilterable()
+        @StringAttribute({ alias: "F18" })
+        public readonly f18: FilterableText;
+      }
+
+      FreshTable.vectorIndexes({
+        freshIndex: {
+          name: "fresh-index",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider: testProvider,
+          scopedBy: () => Shop,
           members: [() => WideFilterEntity]
         }
       });

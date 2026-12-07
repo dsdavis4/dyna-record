@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import DynaRecord from "../../index.js";
 import {
   GetCommand,
@@ -35,9 +36,14 @@ import {
   TitanTextEmbedV2Dim512,
   type EmbeddingModelDescriptor
 } from "../../src/embedding/types.js";
-import Metadata from "../../src/metadata/index.js";
+import Metadata, {
+  type VectorIndexMetadata
+} from "../../src/metadata/index.js";
 import Logger from "../../src/Logger.js";
-import { type SearchFilter } from "../../src/filter-utils/index.js";
+import {
+  type SearchFilter,
+  type SearchFilterParams
+} from "../../src/filter-utils/index.js";
 import {
   EmbeddingError,
   FilterError,
@@ -905,6 +911,7 @@ describe("Search", () => {
 
       try {
         await scopedFilterIndex.search("123", "products", {
+          // @ts-expect-error: compile-time rejection too; this is the JS backstop
           filter: { shopId: "456" }
         });
       } catch (e: any) {
@@ -914,6 +921,37 @@ describe("Search", () => {
         );
       }
       expect(mockSend).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a filterable scoping foreign key", () => {
+    // ScopedProduct marks shopId @SearchFilterable, and shopId is also the
+    // foreign key that scopes scoped-filter-index. DynamoDB refuses a search
+    // schema that names one attribute twice, so the index's HASH is never
+    // also one of its inline filters
+    it("publishes the scope key as the HASH only, keeping the other filterable foreign key", () => {
+      expect.assertions(2);
+
+      expect(
+        ScopedFilterTable.metadata().vectorIndexes?.[0].searchSchema
+      ).toEqual({ hash: "ShopId", inlineFilters: ["SupplierId", "Type"] });
+      expect(scopedFilterIndex.fingerprint).toEqual(
+        createHash("sha256")
+          .update(
+            "hash=ShopId;filters=SupplierId,Type;dimensions=1024;distance=COSINE;vectorAttribute=__dyna_vector"
+          )
+          .digest("hex")
+      );
+    });
+
+    it("still resolves the scope key as filterable, so filtering on it reports the scope", () => {
+      expect.assertions(1);
+
+      expect(
+        Metadata.getEntity("ScopedProduct").searchFilterableAttributes.map(
+          attrMeta => attrMeta.name
+        )
+      ).toContain("shopId");
     });
   });
 
@@ -1972,8 +2010,12 @@ describe("types", () => {
         filter: { $or: [{ category: "M" }] }
       });
 
-      // @ts-expect-no-error: filterable foreign key equality
+      // @ts-expect-error: shopId is the scope of scoped-filter-index — the
+      // scope id already constrains it on every search
       await scopedFilterIndex.search("1", "q", { filter: { shopId: "5" } });
+
+      // @ts-expect-no-error: a filterable foreign key that is not the scope
+      await scopedFilterIndex.search("1", "q", { filter: { supplierId: "5" } });
 
       // @ts-expect-no-error: NULLABLE filterable foreign key — the brand
       // composes with the optional form; the filter takes a defined value
@@ -2013,10 +2055,158 @@ describe("types", () => {
 
       // @ts-expect-no-error: a foreign key filterable takes a plain string —
       // the library's own brand never reaches the caller
-      await scopedFilterIndex.search("1", "q", { filter: { shopId: "5" } });
+      await scopedFilterIndex.search("1", "q", {
+        filter: { supplierId: "5" }
+      });
 
       // @ts-expect-error: a foreign key filterable is still a string
-      await scopedFilterIndex.search("1", "q", { filter: { shopId: 5 } });
+      await scopedFilterIndex.search("1", "q", { filter: { supplierId: 5 } });
+    };
+
+    expect(_test).toBeDefined();
+  });
+
+  it("a scoped search cannot filter on its scope key", () => {
+    const _test = async (): Promise<void> => {
+      await scopedFilterIndex.search("1", "q", {
+        in: "ScopedProduct",
+        // @ts-expect-error: still the scope when the search narrows by in
+        filter: { shopId: "5" }
+      });
+
+      // @ts-expect-no-error: narrowing by in keeps the other filterables
+      await scopedFilterIndex.search("1", "q", {
+        in: "ScopedProduct",
+        filter: { supplierId: "5" }
+      });
+
+      // @ts-expect-no-error: a variable typed with the entity's filter type
+      // carries the scope key but never sets it — nothing the runtime would
+      // reject, so it still compiles
+      const typedFilter: SearchFilterParams<ScopedProduct> = {
+        supplierId: "5"
+      };
+      await scopedFilterIndex.search("1", "q", { filter: typedFilter });
+
+      // An untyped filter built ahead of time is not an object literal at
+      // the call, so TypeScript's excess-property check does not reach it.
+      // The runtime guard rejects it ("rejects a filter on the index's
+      // scoping foreign key" above)
+      const untypedFilter = { shopId: "5", supplierId: "s1" };
+      await scopedFilterIndex.search("1", "q", { filter: untypedFilter });
+
+      // A construct typed by hand with two type parameters has no scope
+      // parent to compare against, so the check stays off and the runtime
+      // guard rejects the filter
+      const handTyped: VectorIndexMetadata<ScopedNote | ScopedProduct, true> =
+        scopedFilterIndex;
+      // @ts-expect-no-error: no scope parent in the hand-written type
+      await handTyped.search("1", "q", { filter: { shopId: "5" } });
+
+      @Table({ name: "scope-key-types-table", delimiter: "#" })
+      abstract class ScopeKeyTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Mall extends ScopeKeyTable {
+        declare readonly type: "Mall";
+      }
+
+      // Two foreign keys to the scope parent: the runtime takes the first one
+      // declared as the HASH, which the types cannot see, so both stay
+      // filterable and the runtime guard rejects the one it chose
+      @Entity
+      class Shopfront extends ScopeKeyTable {
+        declare readonly type: "Shopfront";
+
+        @Searchable()
+        @StringAttribute({ alias: "Blurb" })
+        public readonly blurb: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Mall, { alias: "MallId" })
+        public readonly mallId: SearchFilterableText<ForeignKey<Mall>>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Mall, { alias: "FormerMallId" })
+        public readonly formerMallId: SearchFilterableText<ForeignKey<Mall>>;
+      }
+
+      // A non-filterable foreign key to the scope parent declared first is
+      // the HASH, so the filterable one after it is an ordinary filter
+      @Entity
+      class Stall extends ScopeKeyTable {
+        declare readonly type: "Stall";
+
+        @Searchable()
+        @StringAttribute({ alias: "Blurb" })
+        public readonly blurb: SearchableText;
+
+        @ForeignKeyAttribute(() => Mall, { alias: "MallId" })
+        public readonly mallId: ForeignKey<Mall>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Mall, { alias: "OverflowMallId" })
+        public readonly overflowMallId: SearchFilterableText<ForeignKey<Mall>>;
+      }
+
+      // A nullable scope key is still the scope
+      @Entity
+      class Cart extends ScopeKeyTable {
+        declare readonly type: "Cart";
+
+        @Searchable()
+        @StringAttribute({ alias: "Blurb" })
+        public readonly blurb: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Mall, { alias: "MallId", nullable: true })
+        public readonly mallId?: SearchFilterableText<NullableForeignKey<Mall>>;
+      }
+
+      const { shopfrontIndex, stallIndex, cartIndex } =
+        ScopeKeyTable.vectorIndexes({
+          shopfrontIndex: {
+            name: "shopfront-index",
+            vectorAttribute: "__dyna_vector",
+            model: TitanTextEmbedV2,
+            provider: mockEmbeddingProvider,
+            scopedBy: () => Mall,
+            members: [() => Shopfront]
+          },
+          stallIndex: {
+            name: "stall-index",
+            vectorAttribute: "__dyna_vector_stalls",
+            model: TitanTextEmbedV2,
+            provider: mockEmbeddingProvider,
+            scopedBy: () => Mall,
+            members: [() => Stall]
+          },
+          cartIndex: {
+            name: "cart-index",
+            vectorAttribute: "__dyna_vector_carts",
+            model: TitanTextEmbedV2,
+            provider: mockEmbeddingProvider,
+            scopedBy: () => Mall,
+            members: [() => Cart]
+          }
+        });
+
+      // @ts-expect-no-error: two foreign keys to the scope parent — either
+      await shopfrontIndex.search("1", "q", { filter: { mallId: "5" } });
+      // @ts-expect-no-error: two foreign keys to the scope parent — either
+      await shopfrontIndex.search("1", "q", { filter: { formerMallId: "5" } });
+
+      // @ts-expect-no-error: the scope is the non-filterable mallId
+      await stallIndex.search("1", "q", { filter: { overflowMallId: "5" } });
+
+      // @ts-expect-error: a nullable scope key is still the scope
+      await cartIndex.search("1", "q", { filter: { mallId: "5" } });
     };
 
     expect(_test).toBeDefined();

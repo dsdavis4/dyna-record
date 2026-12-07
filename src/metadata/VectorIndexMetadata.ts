@@ -112,6 +112,10 @@ export interface VectorIndexOptions {
    * attribute referencing this entity becomes the index `HASH`, making the
    * index queryable only per scope value. Without `scopedBy` the index
    * compiles to no `HASH` and its searches span its whole membership.
+   *
+   * The `HASH` is never also an inline filter, even when its foreign key is
+   * `@SearchFilterable`, and a search of the index cannot filter on it: the
+   * scope id already constrains it.
    */
   scopedBy?: () => EntityClass<DynaRecord>;
   /**
@@ -143,16 +147,31 @@ export type VectorIndexScoped<O extends VectorIndexOptions> = O extends {
   : false;
 
 /**
+ * The scope parent entity of one index declaration: the instance type of the
+ * class its `scopedBy` thunk returns. `DynaRecord` for an unscoped index, or
+ * when `scopedBy` is typed only as some entity class, which leaves a scoped
+ * search's filter keys unrestricted.
+ */
+export type VectorIndexScopeParent<O extends VectorIndexOptions> = O extends {
+  scopedBy: () => abstract new (...args: never[]) => infer E;
+}
+  ? E extends DynaRecord
+    ? E
+    : DynaRecord
+  : DynaRecord;
+
+/**
  * The typed index constructs returned by the static `vectorIndexes` factory,
  * keyed as declared: each entry is a {@link VectorIndexMetadata} whose member
- * union and scopedness are inferred from its own declaration.
+ * union, scopedness and scope parent are inferred from its own declaration.
  */
 export type VectorIndexConstructs<
   T extends Record<string, VectorIndexOptions>
 > = {
   [K in keyof T]: VectorIndexMetadata<
     VectorIndexMembers<T[K]>,
-    VectorIndexScoped<T[K]>
+    VectorIndexScoped<T[K]>,
+    VectorIndexScopeParent<T[K]>
   >;
 };
 
@@ -385,16 +404,19 @@ interface ResolveSearchSchemaParams {
  */
 class VectorIndexMetadata<
   Members extends DynaRecord = DynaRecord,
-  Scoped extends boolean = boolean
+  Scoped extends boolean = boolean,
+  ScopeParent extends DynaRecord = DynaRecord
 > {
   /**
    * Phantom type markers carrying the factory-instantiated type parameters.
    * `declare` emits nothing at runtime — they exist so the overloaded
-   * `search` signatures can select on scopedness and so member typing
+   * `search` signatures can select on scopedness, so a scoped search's filter
+   * can leave out the scope parent's foreign key, and so member typing
    * survives assignment. Never assigned or read
    */
   declare readonly __members?: Members;
   declare readonly __scoped?: Scoped;
+  declare readonly __scopeParent?: ScopeParent;
 
   /**
    * The name of the table class the index is defined on
@@ -461,8 +483,9 @@ class VectorIndexMetadata<
 
   /**
    * Sorted table aliases of the index's inline filters, including the
-   * auto-declared entity type filter. Empty until metadata initialization
-   * resolves it. Read-only: the returned array is frozen
+   * auto-declared entity type filter and never the `HASH` alias, even when
+   * the scoping foreign key is `@SearchFilterable`. Empty until metadata
+   * initialization resolves it. Read-only: the returned array is frozen
    */
   public get inlineFilterAliases(): readonly string[] {
     return this.#inlineFilterAliases;
@@ -472,8 +495,10 @@ class VectorIndexMetadata<
    * Stable fingerprint of the search-schema configuration (`HASH` alias,
    * sorted inline filter aliases, dimensions, distance function, vector
    * attribute) so IaC can detect that a declaration change implies a
-   * destructive index replacement. Empty until metadata initialization
-   * resolves it. Read-only
+   * destructive index replacement. A changed fingerprint is a signal to diff
+   * the configuration fields, not grounds for replacement on its own: a
+   * release can change it while the provisioned configuration stays the
+   * same. Empty until metadata initialization resolves it. Read-only
    */
   public get fingerprint(): string {
     return this.#fingerprint;
@@ -557,10 +582,10 @@ class VectorIndexMetadata<
    * @returns A promise resolving to the typed search results.
    */
   public async search<const In extends Members["type"] = never>(
-    this: VectorIndexMetadata<Members, true>,
+    this: VectorIndexMetadata<Members, true, ScopeParent>,
     scopeId: string,
     query: SearchQuery,
-    options?: IndexSearchOptions<Members, In>
+    options?: IndexSearchOptions<Members, In, ScopeParent>
   ): Promise<InferSearchResults<NarrowMembersByName<Members, In>>>;
 
   public async search<const In extends Members["type"] = never>(

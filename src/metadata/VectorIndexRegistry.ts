@@ -524,11 +524,15 @@ class VectorIndexRegistry {
     }
 
     // The entity type discriminator is auto-declared as an inline filter on
-    // every index and counts against the quota; the HASH does not count
+    // every index and counts against the quota. The HASH is never an inline
+    // filter, even when its foreign key is @SearchFilterable: DynamoDB
+    // refuses a search schema that names one attribute twice
     const typeAlias = tableMetadata.defaultAttributes.type.alias;
     const inlineFilterAliases = [
       ...new Set([typeAlias, ...filterAliasByProperty.values()])
-    ].sort();
+    ]
+      .filter(alias => alias !== hashAlias)
+      .sort();
 
     if (inlineFilterAliases.length > MAX_INLINE_FILTERS_PER_INDEX) {
       throw new Error(
