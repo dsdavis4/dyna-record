@@ -3847,6 +3847,45 @@ describe("Transact", () => {
       }
     });
 
+    it("rejects a prepared update setting the id field when it is prepared, as update does", () => {
+      expect.assertions(2);
+
+      expect(() =>
+        // @ts-expect-error: the id field cannot change; this exercises the runtime backstop
+        Member.prepare().update("a@example.com", { email: "b@example.com" })
+      ).toThrow(
+        new ValidationError(
+          "Member.email is Member's id and cannot change: leave it out of the update"
+        )
+      );
+      expect(mockSend.mock.calls).toEqual([]);
+    });
+
+    it("rejects a prepared instance update setting the id field when it is prepared", () => {
+      expect.assertions(2);
+
+      const member = Member.tableItemToEntity({
+        PK: "Member#a@example.com",
+        SK: "Member",
+        Id: "a@example.com",
+        Type: "Member",
+        Email: "a@example.com",
+        Name: "Jane",
+        CreatedAt: created,
+        UpdatedAt: created
+      });
+
+      expect(() =>
+        // @ts-expect-error: the id field cannot change; this exercises the runtime backstop
+        member.prepare().update({ email: "b@example.com" })
+      ).toThrow(
+        new ValidationError(
+          "Member.email is Member's id and cannot change: leave it out of the update"
+        )
+      );
+      expect(mockSend.mock.calls).toEqual([]);
+    });
+
     it("rejects a call on DynaRecord itself, which the types cannot tell from a table class", async () => {
       expect.assertions(2);
 
@@ -3940,6 +3979,26 @@ describe("Transact", () => {
 
   describe("types", () => {
     const shopperInstance = Shopper.tableItemToEntity(shopper);
+
+    it("never takes the id field in a prepared update", () => {
+      // @ts-expect-no-error: the other attributes of an entity with an id field
+      Member.prepare().update("a@example.com", { name: "Jane" });
+
+      expect(() =>
+        // @ts-expect-error: the id field cannot change
+        Member.prepare().update("a@example.com", { email: "b@example.com" })
+      ).toThrow(ValidationError);
+
+      const member = new Member();
+
+      // @ts-expect-no-error: the other attributes of an entity with an id field
+      member.prepare().update({ name: "Jane" });
+
+      expect(() =>
+        // @ts-expect-error: the id field cannot change
+        member.prepare().update({ email: "b@example.com" })
+      ).toThrow(ValidationError);
+    });
 
     it("takes each table's own writes, of every kind", async () => {
       // @ts-expect-no-error: entity, instance and JoinTable writes on MockTable

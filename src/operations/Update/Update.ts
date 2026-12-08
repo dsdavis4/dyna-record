@@ -281,7 +281,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @returns A promise that resolves to the set of updated attributes as applied to the entity.
    * @throws {TransactionWriteFailedError} Holding an {@link EntityNotFoundError} when the entity does not exist, whether the read finds it missing or the commit does, and a {@link ForeignKeyConstraintError} when a new parent does not exist.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
-   * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not written together, or the type field names an entity the foreign key does not reference.
+   * @throws {ValidationError} Before anything is read or written, when the update sets the entity's id field (or the type field paired with a polymorphic id), or a polymorphic foreign key and its type field are not written together, or the type field names an entity the foreign key does not reference.
    * @throws {TransactionWriteFailedError} With an {@link OptimisticLockError}, when a polymorphic foreign key's stored pair, the entity's own row (for an update that changes a foreign key), a new parent it copies, a copy or link row the update maintains, or the searchable value it embedded changed between the read and the write.
    */
   public async run(
