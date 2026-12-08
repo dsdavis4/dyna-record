@@ -34,10 +34,12 @@ import {
 import type {
   EmbeddingProvider,
   ForeignKey,
+  NullableForeignKey,
   PartitionKey,
   Searchable as SearchableText,
   SearchFilterable as FilterableText,
-  SortKey
+  SortKey,
+  TypeField
 } from "../../src/index.js";
 // Imported as a plain named import on purpose: the entry point exports it
 // with `export type`, so the name resolves for type positions while any
@@ -1030,88 +1032,825 @@ describe("VectorIndex", () => {
       expect(() => FreshTable.metadata()).not.toThrow();
     });
 
-    it("takes the first declared of two foreign keys to the scope parent as the HASH, keeping the other an inline filter and rejecting a filter on the HASH", async () => {
-      expect.assertions(4);
+    describe("the scope key", () => {
+      type FreshModules = Awaited<ReturnType<typeof loadFresh>>;
 
-      const {
-        default: DynaRecord,
-        Table,
-        Entity,
-        PartitionKeyAttribute,
-        SortKeyAttribute,
-        StringAttribute,
-        ForeignKeyAttribute,
-        Searchable,
-        SearchFilterable,
-        TitanTextEmbedV2,
-        FilterError
-      } = await loadFresh();
+      /**
+       * Declares a fresh table with a Store scope parent, and returns
+       * declarers for three searchable entities: Product and Review each have
+       * one foreign key to Store (storeId and shopId), and Transfer has two
+       * (storeId and destinationStoreId, both filterable). A test declares
+       * only the entities it lists as members, since a searchable entity no
+       * index claims fails metadata initialization. With `aliased`, every
+       * member's scope key is stored as StoreId and destinationStoreId as
+       * DestinationStoreId; without, each is stored under its property name
+       */
+      const declareStorefront = (modules: FreshModules, aliased: boolean) => {
+        const {
+          default: DynaRecord,
+          Table,
+          Entity,
+          PartitionKeyAttribute,
+          SortKeyAttribute,
+          StringAttribute,
+          ForeignKeyAttribute,
+          Searchable,
+          SearchFilterable
+        } = modules;
+        const aliasAs = (alias: string) => (aliased ? { alias } : {});
 
-      @Table({ name: "fresh-table" })
-      abstract class FreshTable extends DynaRecord {
-        @PartitionKeyAttribute({ alias: "PK" })
-        public readonly pk: PartitionKey;
+        @Table({ name: "fresh-table" })
+        abstract class FreshTable extends DynaRecord {
+          @PartitionKeyAttribute({ alias: "PK" })
+          public readonly pk: PartitionKey;
 
-        @SortKeyAttribute({ alias: "SK" })
-        public readonly sk: SortKey;
-      }
-
-      @Entity
-      class Shop extends FreshTable {
-        declare readonly type: "Shop";
-
-        @StringAttribute({ alias: "Name" })
-        public readonly name: string;
-      }
-
-      // The search types cannot see which of the two the runtime takes as
-      // the HASH, so they keep both filterable and rely on this choice
-      @Entity
-      class ShopNote extends FreshTable {
-        declare readonly type: "ShopNote";
-
-        @Searchable()
-        @StringAttribute({ alias: "Note" })
-        public readonly note: SearchableText;
-
-        @SearchFilterable()
-        @ForeignKeyAttribute(() => Shop, { alias: "ShopId" })
-        public readonly shopId: FilterableText<ForeignKey<Shop>>;
-
-        @SearchFilterable()
-        @ForeignKeyAttribute(() => Shop, { alias: "FormerShopId" })
-        public readonly formerShopId: FilterableText<ForeignKey<Shop>>;
-      }
-
-      const provider = vi.fn(testProvider);
-
-      const { shopIndex } = FreshTable.vectorIndexes({
-        shopIndex: {
-          name: "shop-index",
-          vectorAttribute: "__dyna_vector",
-          model: TitanTextEmbedV2,
-          provider,
-          scopedBy: () => Shop,
-          members: [() => ShopNote]
+          @SortKeyAttribute({ alias: "SK" })
+          public readonly sk: SortKey;
         }
+
+        @Entity
+        class Store extends FreshTable {
+          declare readonly type: "Store";
+        }
+
+        const declareProduct = () => {
+          @Entity
+          class Product extends FreshTable {
+            declare readonly type: "Product";
+
+            @Searchable()
+            @StringAttribute({ alias: "Description" })
+            public readonly description: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, aliasAs("StoreId"))
+            public readonly storeId: ForeignKey<Store>;
+          }
+          return Product;
+        };
+
+        const declareReview = () => {
+          @Entity
+          class Review extends FreshTable {
+            declare readonly type: "Review";
+
+            @Searchable()
+            @StringAttribute({ alias: "Body" })
+            public readonly body: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, aliasAs("StoreId"))
+            public readonly shopId: ForeignKey<Store>;
+          }
+          return Review;
+        };
+
+        const declareTransfer = () => {
+          @Entity
+          class Transfer extends FreshTable {
+            declare readonly type: "Transfer";
+
+            @Searchable()
+            @StringAttribute({ alias: "Note" })
+            public readonly note: SearchableText;
+
+            @SearchFilterable()
+            @ForeignKeyAttribute(() => Store, aliasAs("StoreId"))
+            public readonly storeId: FilterableText<ForeignKey<Store>>;
+
+            @SearchFilterable()
+            @ForeignKeyAttribute(() => Store, aliasAs("DestinationStoreId"))
+            public readonly destinationStoreId: FilterableText<
+              ForeignKey<Store>
+            >;
+          }
+          return Transfer;
+        };
+
+        return {
+          FreshTable,
+          Store,
+          declareProduct,
+          declareReview,
+          declareTransfer
+        };
+      };
+
+      it("resolves an ambiguous member's HASH through scopeKey, and each single-key member's through its only key whatever it is called, with aliases", async () => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const {
+          FreshTable,
+          Store,
+          declareProduct,
+          declareReview,
+          declareTransfer
+        } = declareStorefront(modules, true);
+        const Product = declareProduct();
+        const Review = declareReview();
+        const Transfer = declareTransfer();
+
+        FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => Store,
+            scopeKey: "storeId",
+            members: [() => Product, () => Review, () => Transfer]
+          }
+        });
+
+        // Transfer's storeId is the HASH, so only destinationStoreId stays an
+        // inline filter
+        expect(FreshTable.metadata().vectorIndexes).toStrictEqual([
+          {
+            name: "store-search",
+            model: "amazon.titan-embed-text-v2:0",
+            vectorAttribute: "__dyna_vector",
+            dimensions: 1024,
+            distanceFunction: "COSINE",
+            projection: "ALL",
+            searchSchema: {
+              hash: "StoreId",
+              inlineFilters: ["DestinationStoreId", "type"]
+            },
+            fingerprint: fingerprintOf(
+              "hash=StoreId;filters=DestinationStoreId,type;dimensions=1024;distance=COSINE;vectorAttribute=__dyna_vector"
+            ),
+            scopedBy: "Store"
+          }
+        ]);
       });
 
-      expect(
-        FreshTable.metadata().vectorIndexes?.[0].searchSchema
-      ).toStrictEqual({
-        hash: "ShopId",
-        inlineFilters: ["FormerShopId", "type"]
+      it("resolves the HASH to the property name when no member uses an alias", async () => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const { FreshTable, Store, declareProduct, declareTransfer } =
+          declareStorefront(modules, false);
+        const Product = declareProduct();
+        const Transfer = declareTransfer();
+
+        FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => Store,
+            scopeKey: "storeId",
+            members: [() => Product, () => Transfer]
+          }
+        });
+
+        expect(FreshTable.metadata().vectorIndexes).toStrictEqual([
+          {
+            name: "store-search",
+            model: "amazon.titan-embed-text-v2:0",
+            vectorAttribute: "__dyna_vector",
+            dimensions: 1024,
+            distanceFunction: "COSINE",
+            projection: "ALL",
+            searchSchema: {
+              hash: "storeId",
+              inlineFilters: ["destinationStoreId", "type"]
+            },
+            fingerprint: fingerprintOf(
+              "hash=storeId;filters=destinationStoreId,type;dimensions=1024;distance=COSINE;vectorAttribute=__dyna_vector"
+            ),
+            scopedBy: "Store"
+          }
+        ]);
       });
 
-      const searching = shopIndex.search("shop-1", "q", {
-        filter: { shopId: "shop-2" }
+      it("rejects a single-key member whose differently named key has no alias, since it is stored under another attribute", async () => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const {
+          FreshTable,
+          Store,
+          declareProduct,
+          declareReview,
+          declareTransfer
+        } = declareStorefront(modules, false);
+        const Product = declareProduct();
+        const Review = declareReview();
+        const Transfer = declareTransfer();
+
+        FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => Store,
+            scopeKey: "storeId",
+            members: [() => Product, () => Review, () => Transfer]
+          }
+        });
+
+        expect(() => FreshTable.metadata()).toThrow(
+          "The foreign key referencing Store resolves to different table aliases (storeId, shopId) across members of vector index store-search. The scoped HASH is one table attribute; align the alias across entities"
+        );
       });
-      await expect(searching).rejects.toBeInstanceOf(FilterError);
-      await expect(searching).rejects.toThrow(
-        'Invalid search filter key "shopId": attribute "shopId" is the scope of vector index shop-index and is already constrained by the search\'s scope id'
+
+      it("rejects a member with two foreign keys to the scope parent when the index sets no scopeKey, naming the key 3.x used", async () => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const {
+          FreshTable,
+          Store,
+          declareProduct,
+          declareReview,
+          declareTransfer
+        } = declareStorefront(modules, true);
+        const Product = declareProduct();
+        const Review = declareReview();
+        const Transfer = declareTransfer();
+
+        FreshTable.vectorIndexes({
+          // @ts-expect-error: Transfer has two foreign keys to Store and no scopeKey names one; this exercises the runtime backstop
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => Store,
+            members: [() => Product, () => Review, () => Transfer]
+          }
+        });
+
+        expect(() => FreshTable.metadata()).toThrow(
+          'Entity Transfer has 2 foreign keys referencing Store (storeId, destinationStoreId), the scope parent of vector index store-search, so which one scopes the index is ambiguous. Set scopeKey on the index to the one that does. Before 4.0.0 the first declared, storeId, was used: scopeKey: "storeId" keeps an index already deployed with it unchanged'
+        );
+      });
+
+      it("rejects members whose keys match scopeKey by name but are stored under different aliases", async () => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const { Entity, StringAttribute, ForeignKeyAttribute, Searchable } =
+          modules;
+        const { FreshTable, Store, declareTransfer } = declareStorefront(
+          modules,
+          true
+        );
+        type Store = InstanceType<typeof Store>;
+        const Transfer = declareTransfer();
+
+        @Entity
+        class Shipment extends FreshTable {
+          declare readonly type: "Shipment";
+
+          @Searchable()
+          @StringAttribute({ alias: "Manifest" })
+          public readonly manifest: SearchableText;
+
+          @ForeignKeyAttribute(() => Store, { alias: "ShipFromStoreId" })
+          public readonly storeId: ForeignKey<Store>;
+
+          @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+          public readonly destinationStoreId: ForeignKey<Store>;
+        }
+
+        FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => Store,
+            scopeKey: "storeId",
+            members: [() => Shipment, () => Transfer]
+          }
+        });
+
+        // Members resolve sorted by entity name, so Shipment is reported first
+        expect(() => FreshTable.metadata()).toThrow(
+          "The foreign key referencing Store resolves to different table aliases (ShipFromStoreId, StoreId) across members of vector index store-search. The scoped HASH is one table attribute; align the alias across entities"
+        );
+      });
+
+      it("rejects a scopeKey that another ambiguous member declares under a different name, even when its alias matches", async () => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const { Entity, StringAttribute, ForeignKeyAttribute, Searchable } =
+          modules;
+        const { FreshTable, Store, declareTransfer } = declareStorefront(
+          modules,
+          true
+        );
+        type Store = InstanceType<typeof Store>;
+        const Transfer = declareTransfer();
+
+        // fromStoreId is stored as StoreId, like Transfer's storeId, but
+        // scopeKey names a property and Shipment has no storeId
+        @Entity
+        class Shipment extends FreshTable {
+          declare readonly type: "Shipment";
+
+          @Searchable()
+          @StringAttribute({ alias: "Manifest" })
+          public readonly manifest: SearchableText;
+
+          @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+          public readonly fromStoreId: ForeignKey<Store>;
+
+          @ForeignKeyAttribute(() => Store, { alias: "ToStoreId" })
+          public readonly toStoreId: ForeignKey<Store>;
+        }
+
+        FreshTable.vectorIndexes({
+          // @ts-expect-error: Shipment has no storeId foreign key to Store; this exercises the runtime backstop
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => Store,
+            scopeKey: "storeId",
+            members: [() => Shipment, () => Transfer]
+          }
+        });
+
+        expect(() => FreshTable.metadata()).toThrow(
+          'scopeKey "storeId" of vector index store-search is not a foreign key referencing Store on Shipment, which has 2 (fromStoreId, toStoreId). Every member with more than one foreign key referencing Store must declare its scope key under that property name'
+        );
+      });
+
+      it.each([
+        ["a foreign key to another entity", "supplierId"],
+        ["a polymorphic foreign key", "originId"],
+        ["an attribute that is not a foreign key", "carrier"],
+        ["a property the member does not declare", "warehouseId"]
+      ])(
+        "rejects a scopeKey naming %s on an ambiguous member",
+        async (_case, scopeKey) => {
+          expect.assertions(1);
+          const modules = await loadFresh();
+          const {
+            Entity,
+            StringAttribute,
+            ForeignKeyAttribute,
+            TypeFieldAttribute,
+            Searchable
+          } = modules;
+          const { FreshTable, Store } = declareStorefront(modules, true);
+          type Store = InstanceType<typeof Store>;
+
+          @Entity
+          class Supplier extends FreshTable {
+            declare readonly type: "Supplier";
+          }
+
+          @Entity
+          class Shipment extends FreshTable {
+            declare readonly type: "Shipment";
+
+            @Searchable()
+            @StringAttribute({ alias: "Manifest" })
+            public readonly manifest: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly storeId: ForeignKey<Store>;
+
+            @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+            public readonly destinationStoreId: ForeignKey<Store>;
+
+            @ForeignKeyAttribute(() => Supplier, { alias: "SupplierId" })
+            public readonly supplierId: ForeignKey<Supplier>;
+
+            @ForeignKeyAttribute(() => [Store, Supplier], { alias: "OriginId" })
+            public readonly originId: ForeignKey<Store | Supplier>;
+
+            @TypeFieldAttribute({ foreignKey: "originId", alias: "OriginType" })
+            public readonly originType: TypeField<Store | Supplier, "originId">;
+
+            @StringAttribute({ alias: "Carrier" })
+            public readonly carrier: string;
+          }
+
+          // A widened scopeKey passes the compile-time check, so the runtime
+          // backstop is what rejects it
+          FreshTable.vectorIndexes({
+            storeSearch: {
+              name: "store-search",
+              vectorAttribute: "__dyna_vector",
+              model: modules.TitanTextEmbedV2,
+              provider: testProvider,
+              scopedBy: () => Store,
+              scopeKey,
+              members: [() => Shipment]
+            }
+          });
+
+          expect(() => FreshTable.metadata()).toThrow(
+            `scopeKey "${scopeKey}" of vector index store-search is not a foreign key referencing Store on Shipment, which has 2 (storeId, destinationStoreId). Every member with more than one foreign key referencing Store must declare its scope key under that property name`
+          );
+        }
       );
-      // The filter is rejected before the query is embedded
-      expect(provider).not.toHaveBeenCalled();
+
+      it("counts a nullable foreign key to the scope parent as a candidate, and resolves it when scopeKey names it", async () => {
+        expect.assertions(2);
+
+        const declareShipment = async () => {
+          const modules = await loadFresh();
+          const { Entity, StringAttribute, ForeignKeyAttribute, Searchable } =
+            modules;
+          const { FreshTable, Store } = declareStorefront(modules, true);
+          type Store = InstanceType<typeof Store>;
+
+          @Entity
+          class Shipment extends FreshTable {
+            declare readonly type: "Shipment";
+
+            @Searchable()
+            @StringAttribute({ alias: "Manifest" })
+            public readonly manifest: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly storeId: ForeignKey<Store>;
+
+            @ForeignKeyAttribute(() => Store, {
+              alias: "ReturnStoreId",
+              nullable: true
+            })
+            public readonly returnStoreId?: NullableForeignKey<Store>;
+          }
+
+          return { modules, FreshTable, Store, Shipment };
+        };
+
+        const unnamed = await declareShipment();
+        unnamed.FreshTable.vectorIndexes({
+          // @ts-expect-error: Shipment has two foreign keys to Store and no scopeKey names one; this exercises the runtime backstop
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: unnamed.modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => unnamed.Store,
+            members: [() => unnamed.Shipment]
+          }
+        });
+        expect(() => unnamed.FreshTable.metadata()).toThrow(
+          'Entity Shipment has 2 foreign keys referencing Store (storeId, returnStoreId), the scope parent of vector index store-search, so which one scopes the index is ambiguous. Set scopeKey on the index to the one that does. Before 4.0.0 the first declared, storeId, was used: scopeKey: "storeId" keeps an index already deployed with it unchanged'
+        );
+
+        const named = await declareShipment();
+        named.FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: named.modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => named.Store,
+            scopeKey: "returnStoreId",
+            members: [() => named.Shipment]
+          }
+        });
+        expect(
+          named.FreshTable.metadata().vectorIndexes?.[0].searchSchema
+        ).toStrictEqual({ hash: "ReturnStoreId", inlineFilters: ["type"] });
+      });
+
+      it("counts an inherited foreign key and a declared one to the scope parent as two candidates", async () => {
+        expect.assertions(2);
+
+        const declareShipment = async () => {
+          const modules = await loadFresh();
+          const { Entity, StringAttribute, ForeignKeyAttribute, Searchable } =
+            modules;
+          const { FreshTable, Store } = declareStorefront(modules, true);
+          type Store = InstanceType<typeof Store>;
+
+          abstract class StoreOwned extends FreshTable {
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly storeId: ForeignKey<Store>;
+          }
+
+          @Entity
+          class Shipment extends StoreOwned {
+            declare readonly type: "Shipment";
+
+            @Searchable()
+            @StringAttribute({ alias: "Manifest" })
+            public readonly manifest: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+            public readonly destinationStoreId: ForeignKey<Store>;
+          }
+
+          return { modules, FreshTable, Store, Shipment };
+        };
+
+        const unnamed = await declareShipment();
+        unnamed.FreshTable.vectorIndexes({
+          // @ts-expect-error: Shipment inherits one foreign key to Store and declares another, and no scopeKey names one; this exercises the runtime backstop
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: unnamed.modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => unnamed.Store,
+            members: [() => unnamed.Shipment]
+          }
+        });
+        expect(() => unnamed.FreshTable.metadata()).toThrow(
+          'Entity Shipment has 2 foreign keys referencing Store (storeId, destinationStoreId), the scope parent of vector index store-search, so which one scopes the index is ambiguous. Set scopeKey on the index to the one that does. Before 4.0.0 the first declared, storeId, was used: scopeKey: "storeId" keeps an index already deployed with it unchanged'
+        );
+
+        const named = await declareShipment();
+        named.FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: named.modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => named.Store,
+            scopeKey: "storeId",
+            members: [() => named.Shipment]
+          }
+        });
+        expect(
+          named.FreshTable.metadata().vectorIndexes?.[0].searchSchema
+        ).toStrictEqual({ hash: "StoreId", inlineFilters: ["type"] });
+      });
+
+      it("publishes the same metadata whichever order an ambiguous member declares its foreign keys in", async () => {
+        expect.assertions(2);
+
+        const publish = async (storeIdFirst: boolean) => {
+          const modules = await loadFresh();
+          const {
+            Entity,
+            StringAttribute,
+            ForeignKeyAttribute,
+            Searchable,
+            SearchFilterable
+          } = modules;
+          const { FreshTable, Store } = declareStorefront(modules, true);
+          type Store = InstanceType<typeof Store>;
+
+          const declareStoreIdFirst = () => {
+            @Entity
+            class Shipment extends FreshTable {
+              declare readonly type: "Shipment";
+
+              @Searchable()
+              @StringAttribute({ alias: "Manifest" })
+              public readonly manifest: SearchableText;
+
+              @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+              public readonly storeId: ForeignKey<Store>;
+
+              @SearchFilterable()
+              @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+              public readonly destinationStoreId: FilterableText<
+                ForeignKey<Store>
+              >;
+            }
+            return Shipment;
+          };
+
+          const declareDestinationFirst = () => {
+            @Entity
+            class Shipment extends FreshTable {
+              declare readonly type: "Shipment";
+
+              @Searchable()
+              @StringAttribute({ alias: "Manifest" })
+              public readonly manifest: SearchableText;
+
+              @SearchFilterable()
+              @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+              public readonly destinationStoreId: FilterableText<
+                ForeignKey<Store>
+              >;
+
+              @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+              public readonly storeId: ForeignKey<Store>;
+            }
+            return Shipment;
+          };
+
+          const Shipment = storeIdFirst
+            ? declareStoreIdFirst()
+            : declareDestinationFirst();
+
+          FreshTable.vectorIndexes({
+            storeSearch: {
+              name: "store-search",
+              vectorAttribute: "__dyna_vector",
+              model: modules.TitanTextEmbedV2,
+              provider: testProvider,
+              scopedBy: () => Store,
+              scopeKey: "storeId",
+              members: [() => Shipment]
+            }
+          });
+
+          return FreshTable.metadata().vectorIndexes;
+        };
+
+        const storeIdFirst = await publish(true);
+
+        expect(await publish(false)).toStrictEqual(storeIdFirst);
+        expect(storeIdFirst).toStrictEqual([
+          {
+            name: "store-search",
+            model: "amazon.titan-embed-text-v2:0",
+            vectorAttribute: "__dyna_vector",
+            dimensions: 1024,
+            distanceFunction: "COSINE",
+            projection: "ALL",
+            searchSchema: {
+              hash: "StoreId",
+              inlineFilters: ["DestinationStoreId", "type"]
+            },
+            fingerprint: fingerprintOf(
+              "hash=StoreId;filters=DestinationStoreId,type;dimensions=1024;distance=COSINE;vectorAttribute=__dyna_vector"
+            ),
+            scopedBy: "Store"
+          }
+        ]);
+      });
+
+      it("publishes byte-identical metadata with and without scopeKey when no member is ambiguous, and never publishes scopeKey", async () => {
+        expect.assertions(3);
+
+        const declareMembers = async () => {
+          const modules = await loadFresh();
+          const { FreshTable, Store, declareProduct, declareReview } =
+            declareStorefront(modules, true);
+          return {
+            modules,
+            FreshTable,
+            Store,
+            Product: declareProduct(),
+            Review: declareReview()
+          };
+        };
+
+        const without = await declareMembers();
+        without.FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: without.modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => without.Store,
+            members: [() => without.Product, () => without.Review]
+          }
+        });
+        const publishedWithout = JSON.stringify(without.FreshTable.metadata());
+
+        // Neither member is ambiguous, so scopeKey changes nothing, even
+        // though Review's only foreign key to Store is not called storeId
+        const withKey = await declareMembers();
+        withKey.FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: withKey.modules.TitanTextEmbedV2,
+            provider: testProvider,
+            scopedBy: () => withKey.Store,
+            scopeKey: "storeId",
+            members: [() => withKey.Product, () => withKey.Review]
+          }
+        });
+        const publishedWith = JSON.stringify(withKey.FreshTable.metadata());
+
+        expect(publishedWith).toBe(publishedWithout);
+        expect(publishedWith).not.toContain("scopeKey");
+        expect(withKey.FreshTable.metadata().vectorIndexes).toStrictEqual([
+          {
+            name: "store-search",
+            model: "amazon.titan-embed-text-v2:0",
+            vectorAttribute: "__dyna_vector",
+            dimensions: 1024,
+            distanceFunction: "COSINE",
+            projection: "ALL",
+            searchSchema: { hash: "StoreId", inlineFilters: ["type"] },
+            fingerprint: fingerprintOf(
+              "hash=StoreId;filters=type;dimensions=1024;distance=COSINE;vectorAttribute=__dyna_vector"
+            ),
+            scopedBy: "Store"
+          }
+        ]);
+      });
+
+      it("publishes the HASH and fingerprint 3.x published when scopeKey names the first declared candidate", async () => {
+        expect.assertions(1);
+
+        // 3.x took the first declared foreign key to the scope parent, so it
+        // published what an index whose only foreign key to Store is storeId
+        // publishes, with destinationStoreId as a plain filterable attribute
+        const publish = async (destinationIsForeignKey: boolean) => {
+          const modules = await loadFresh();
+          const {
+            Entity,
+            StringAttribute,
+            ForeignKeyAttribute,
+            Searchable,
+            SearchFilterable
+          } = modules;
+          const { FreshTable, Store } = declareStorefront(modules, true);
+          type Store = InstanceType<typeof Store>;
+
+          const declareTwoKeys = () => {
+            @Entity
+            class Shipment extends FreshTable {
+              declare readonly type: "Shipment";
+
+              @Searchable()
+              @StringAttribute({ alias: "Manifest" })
+              public readonly manifest: SearchableText;
+
+              @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+              public readonly storeId: ForeignKey<Store>;
+
+              @SearchFilterable()
+              @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+              public readonly destinationStoreId: FilterableText<
+                ForeignKey<Store>
+              >;
+            }
+            return Shipment;
+          };
+
+          const declareOneKey = () => {
+            @Entity
+            class Shipment extends FreshTable {
+              declare readonly type: "Shipment";
+
+              @Searchable()
+              @StringAttribute({ alias: "Manifest" })
+              public readonly manifest: SearchableText;
+
+              @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+              public readonly storeId: ForeignKey<Store>;
+
+              @SearchFilterable()
+              @StringAttribute({ alias: "DestinationStoreId" })
+              public readonly destinationStoreId: FilterableText;
+            }
+            return Shipment;
+          };
+
+          const Shipment = destinationIsForeignKey
+            ? declareTwoKeys()
+            : declareOneKey();
+
+          FreshTable.vectorIndexes({
+            storeSearch: {
+              name: "store-search",
+              vectorAttribute: "__dyna_vector",
+              model: modules.TitanTextEmbedV2,
+              provider: testProvider,
+              scopedBy: () => Store,
+              scopeKey: "storeId",
+              members: [() => Shipment]
+            }
+          });
+
+          return FreshTable.metadata().vectorIndexes;
+        };
+
+        expect(await publish(true)).toStrictEqual(await publish(false));
+      });
+
+      it("rejects a search filter on the key scopeKey names before calling the provider", async () => {
+        expect.assertions(3);
+        const modules = await loadFresh();
+        const { FreshTable, Store, declareProduct, declareTransfer } =
+          declareStorefront(modules, true);
+        const Product = declareProduct();
+        const Transfer = declareTransfer();
+
+        const provider = vi.fn(testProvider);
+
+        const { storeSearch } = FreshTable.vectorIndexes({
+          storeSearch: {
+            name: "store-search",
+            vectorAttribute: "__dyna_vector",
+            model: modules.TitanTextEmbedV2,
+            provider,
+            scopedBy: () => Store,
+            scopeKey: "storeId",
+            members: [() => Product, () => Transfer]
+          }
+        });
+
+        const searching = storeSearch.search("store-1", "q", {
+          // @ts-expect-error: storeId is the scope; this exercises the runtime guard
+          filter: { storeId: "store-2" }
+        });
+        await expect(searching).rejects.toBeInstanceOf(modules.FilterError);
+        await expect(searching).rejects.toThrow(
+          'Invalid search filter key "storeId": attribute "storeId" is the scope of vector index store-search and is already constrained by the search\'s scope id'
+        );
+        // The filter is rejected before the query is embedded
+        expect(provider).not.toHaveBeenCalled();
+      });
     });
 
     it("resolves searchSchema for a scoped index declared through members", async () => {

@@ -68,6 +68,7 @@ const KNOWN_INDEX_OPTIONS = new Set<string>([
   "model",
   "provider",
   "scopedBy",
+  "scopeKey",
   "members"
 ]);
 
@@ -184,6 +185,12 @@ class VectorIndexRegistry {
       if (!hasDeclaredMembers(options.members)) {
         throw new Error(
           `Vector index ${options.name} declares no members. An index's members list is its complete membership — list every searchable entity the index owns`
+        );
+      }
+
+      if (options.scopeKey !== undefined && options.scopedBy === undefined) {
+        throw new Error(
+          `Vector index ${options.name} declares scopeKey "${options.scopeKey}" but no scopedBy. scopeKey names which foreign key to the scope parent scopes the index, so it needs scopedBy`
         );
       }
 
@@ -609,13 +616,31 @@ class VectorIndexRegistry {
     }
 
     const memberScopingFks = members.map(([entityName, entityMetadata]) => {
-      const scopingFk = this.findScopingFk(entityMetadata, scopeParent);
-      if (scopingFk === undefined) {
+      const candidates = this.scopingFkCandidates(entityMetadata, scopeParent);
+      if (candidates.length === 0) {
         throw new Error(
           `Entity ${entityName} is a member of vector index ${index.name} but has no foreign key attribute referencing ${scopeParent.name} on its own record (HasAndBelongsToMany relationships store foreign keys on the join table). Add a @ForeignKeyAttribute referencing ${scopeParent.name} to ${entityName}`
         );
       }
-      return scopingFk;
+      const [firstCandidate] = candidates;
+      if (candidates.length === 1) return firstCandidate;
+
+      const names = candidates.map(candidate => candidate.name).join(", ");
+      if (index.scopeKey === undefined) {
+        throw new Error(
+          `Entity ${entityName} has ${String(candidates.length)} foreign keys referencing ${scopeParent.name} (${names}), the scope parent of vector index ${index.name}, so which one scopes the index is ambiguous. Set scopeKey on the index to the one that does. Before 4.0.0 the first declared, ${firstCandidate.name}, was used: scopeKey: "${firstCandidate.name}" keeps an index already deployed with it unchanged`
+        );
+      }
+
+      const named = candidates.find(
+        candidate => candidate.name === index.scopeKey
+      );
+      if (named === undefined) {
+        throw new Error(
+          `scopeKey "${index.scopeKey}" of vector index ${index.name} is not a foreign key referencing ${scopeParent.name} on ${entityName}, which has ${String(candidates.length)} (${names}). Every member with more than one foreign key referencing ${scopeParent.name} must declare its scope key under that property name`
+        );
+      }
+      return named;
     });
 
     // The scoped search compiles one HASH equality on one table attribute:
@@ -634,17 +659,19 @@ class VectorIndexRegistry {
   }
 
   /**
-   * Returns the entity's foreign key attribute referencing the scope parent,
-   * if one exists on its canonical record
+   * Returns every foreign key attribute on the entity's canonical record that
+   * references the scope parent, in declaration order: the candidates for its
+   * scope key. A polymorphic foreign key names several targets, so it is
+   * never one
    * @param entityMetadata - Metadata of the entity to inspect
    * @param scopeParent - The scope parent entity class
-   * @returns The scoping foreign key attribute metadata, if present
+   * @returns The candidate foreign key attributes
    */
-  private findScopingFk(
+  private scopingFkCandidates(
     entityMetadata: EntityMetadata,
     scopeParent: EntityClass<DynaRecord>
-  ): Optional<ForeignKeyAttributeMetadata> {
-    return entityMetadata.foreignKeyAttributes.find(
+  ): ForeignKeyAttributeMetadata[] {
+    return entityMetadata.foreignKeyAttributes.filter(
       attrMeta => attrMeta.foreignKeyTarget === scopeParent
     );
   }

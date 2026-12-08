@@ -148,11 +148,15 @@ export type NarrowMembersByName<Members extends DynaRecord, Name> = [
  * @typeParam ScopeParent - The scope parent of a scoped index. A scoped
  * index's search cannot filter on the scoping foreign key; with the default,
  * `DynaRecord`, no key is excluded.
+ * @typeParam ScopeKey - The index's `scopeKey`, which names the scoping
+ * foreign key of members with several foreign keys to the scope parent. With
+ * the default, `string`, those members' keys all stay filterable.
  */
 export interface IndexSearchOptions<
   Members extends DynaRecord,
   In extends Members["type"],
-  ScopeParent extends DynaRecord = DynaRecord
+  ScopeParent extends DynaRecord = DynaRecord,
+  ScopeKey extends string = string
 > {
   /**
    * Narrows the search to a single member entity of the index by name.
@@ -175,7 +179,11 @@ export interface IndexSearchOptions<
    */
   filter?: string extends Members["type"]
     ? SearchFilter
-    : ScopedSearchFilterParams<NarrowMembersByName<Members, In>, ScopeParent>;
+    : ScopedSearchFilterParams<
+        NarrowMembersByName<Members, In>,
+        ScopeParent,
+        ScopeKey
+      >;
   /**
    * The number of most similar results to return. Defaults to 10; DynamoDB
    * supports at most 100.

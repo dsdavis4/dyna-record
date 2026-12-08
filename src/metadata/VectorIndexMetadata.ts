@@ -22,8 +22,10 @@ import type {
   DynamoTableItem,
   EntityClass,
   Equals,
+  IsUnion,
   Optional
 } from "../types.js";
+import type { ScopeParentForeignKeys } from "../filter-utils/types.js";
 
 /**
  * Reserved prefix of library-managed vector attribute names. Every index's
@@ -108,9 +110,10 @@ export interface VectorIndexOptions {
    */
   provider: EmbeddingProvider;
   /**
-   * Optional entity thunk selecting the scope parent. The foreign key
-   * attribute referencing this entity becomes the index `HASH`, making the
-   * index queryable only per scope value. Without `scopedBy` the index
+   * Optional entity thunk selecting the scope parent. Each member's foreign
+   * key referencing this entity becomes the index `HASH`, making the index
+   * queryable only per scope value. A member with more than one such foreign
+   * key uses the one `scopeKey` names. Without `scopedBy` the index
    * compiles to no `HASH` and its searches span its whole membership.
    *
    * The `HASH` is never also an inline filter, even when its foreign key is
@@ -118,6 +121,37 @@ export interface VectorIndexOptions {
    * scope id already constrains it.
    */
   scopedBy?: () => EntityClass<DynaRecord>;
+  /**
+   * Which foreign key scopes the index, for members with more than one
+   * foreign key to the `scopedBy` parent. Names a property; each such member
+   * must declare a foreign key to the scope parent under that name. A member
+   * with exactly one foreign key to the scope parent uses it whatever it is
+   * called, so `scopeKey` only matters when a member has two or more, and an
+   * index with such a member and no `scopeKey` fails at metadata
+   * initialization.
+   *
+   * Whatever each member's scope key is called, every member must store it
+   * under the same table attribute: the alias, or the property name when it
+   * has no alias. The index `HASH` is that one attribute.
+   *
+   * @example
+   * ```typescript
+   * // A Transfer ships from one Store to another, so it has two foreign keys
+   * // to Store; storeId is the one its search scope follows
+   * MyTable.vectorIndexes({
+   *   storeSearch: {
+   *     name: "store-search",
+   *     vectorAttribute: "__dyna_vector",
+   *     model: TitanTextEmbedV2,
+   *     provider: embed,
+   *     scopedBy: () => Store,
+   *     scopeKey: "storeId",
+   *     members: [() => Product, () => Transfer]
+   *   }
+   * });
+   * ```
+   */
+  scopeKey?: string;
   /**
    * Entity thunks declaring the index's complete membership. Nothing is
    * derived — the list is the membership, there is no universal membership,
@@ -161,9 +195,20 @@ export type VectorIndexScopeParent<O extends VectorIndexOptions> = O extends {
   : DynaRecord;
 
 /**
+ * The `scopeKey` of one index declaration, or `string` when it names none or
+ * names a value the compiler cannot see.
+ */
+export type VectorIndexScopeKey<O extends VectorIndexOptions> = O extends {
+  scopeKey: infer K extends string;
+}
+  ? K
+  : string;
+
+/**
  * The typed index constructs returned by the static `vectorIndexes` factory,
  * keyed as declared: each entry is a {@link VectorIndexMetadata} whose member
- * union, scopedness and scope parent are inferred from its own declaration.
+ * union, scopedness, scope parent and scope key are inferred from its own
+ * declaration.
  */
 export type VectorIndexConstructs<
   T extends Record<string, VectorIndexOptions>
@@ -171,7 +216,8 @@ export type VectorIndexConstructs<
   [K in keyof T]: VectorIndexMetadata<
     VectorIndexMembers<T[K]>,
     VectorIndexScoped<T[K]>,
-    VectorIndexScopeParent<T[K]>
+    VectorIndexScopeParent<T[K]>,
+    VectorIndexScopeKey<T[K]>
   >;
 };
 
@@ -328,11 +374,120 @@ export interface UnknownVectorIndexOptionError<K> {
 }
 
 /**
+ * The members of one declaration with more than one foreign key to its scope
+ * parent, whose scope key the declaration must name with `scopeKey`.
+ */
+type AmbiguousScopeMembers<O extends VectorIndexOptions> =
+  VectorIndexMembers<O> extends infer E
+    ? E extends DynaRecord
+      ? true extends IsUnion<
+          ScopeParentForeignKeys<E, VectorIndexScopeParent<O>>
+        >
+        ? E
+        : never
+      : never
+    : never;
+
+/**
+ * The type discriminators of the members with more than one foreign key to
+ * the scope parent that do not declare `Key` as one of them.
+ */
+type MembersWithoutScopeKey<O extends VectorIndexOptions, Key extends string> =
+  AmbiguousScopeMembers<O> extends infer E
+    ? E extends DynaRecord
+      ? Key extends ScopeParentForeignKeys<E, VectorIndexScopeParent<O>>
+        ? never
+        : E["type"]
+      : never
+    : never;
+
+/**
+ * The error surface presented when a member has more than one foreign key to
+ * the index's scope parent and the declaration does not say which one scopes
+ * the index.
+ */
+export interface MissingScopeKeyError<E> {
+  __vectorIndexError: "a member has more than one foreign key to the scope parent — set scopeKey to the one that scopes the index";
+  membersWithSeveralScopeKeys: E;
+}
+
+/**
+ * The error surface presented when `scopeKey` is not a foreign key to the
+ * scope parent on every member that has more than one.
+ */
+export interface InvalidScopeKeyError<Key, E> {
+  __vectorIndexError: "scopeKey must name a foreign key to the scope parent on every member that has more than one";
+  scopeKey: Key;
+  membersWithoutIt: E;
+}
+
+/**
+ * The error surface presented when a declaration sets `scopeKey` without
+ * `scopedBy`, which it refines.
+ */
+export interface ScopeKeyWithoutScopedByError<Key> {
+  __vectorIndexError: "scopeKey names which foreign key to the scope parent scopes the index, so it needs scopedBy";
+  scopeKey: Key;
+}
+
+/**
+ * Whether a declaration's `scopeKey` is typed `any`. The key's type is
+ * inferred rather than indexed, because indexing it through the
+ * {@link VectorIndexOptions} constraint loses the `any`
+ */
+type IsAnyScopeKey<O extends VectorIndexOptions> = O extends {
+  readonly scopeKey?: infer Key;
+}
+  ? 0 extends 1 & Key
+    ? true
+    : false
+  : false;
+
+/**
+ * The scope-key problem of one declaration, or `never` when it has none: a
+ * `scopeKey` without `scopedBy`, a member with several foreign keys to the
+ * scope parent and no `scopeKey`, or a `scopeKey` some such member does not
+ * declare. A widened (non-literal) or optional `scopeKey` passes, and the
+ * metadata-initialization backstop checks it; one written as `undefined` is
+ * checked as omitted.
+ */
+type ScopeKeyProblem<O extends VectorIndexOptions> = "scopeKey" extends keyof O
+  ? // A scopeKey typed any is widened and passes; one written as undefined
+    // is known to be unset, so it is checked as an omitted one
+    IsAnyScopeKey<O> extends true
+    ? never
+    : [O["scopeKey"]] extends [undefined]
+      ? AmbiguousScopeProblem<O>
+      : O extends { scopeKey: infer Key extends string }
+        ? VectorIndexScoped<O> extends false
+          ? ScopeKeyWithoutScopedByError<Key>
+          : string extends Key
+            ? never
+            : [MembersWithoutScopeKey<O, Key>] extends [never]
+              ? never
+              : InvalidScopeKeyError<Key, MembersWithoutScopeKey<O, Key>>
+        : // Declared but optional, as a conditional spread types it: whether it
+          // is set is known only at run time, where the backstop checks it
+          never
+  : AmbiguousScopeProblem<O>;
+
+/**
+ * The scope-key problem of a declaration without a `scopeKey`: a member with
+ * several foreign keys to the scope parent, or `never` when there is none.
+ */
+type AmbiguousScopeProblem<O extends VectorIndexOptions> = [
+  AmbiguousScopeMembers<O>
+] extends [never]
+  ? never
+  : MissingScopeKeyError<AmbiguousScopeMembers<O>["type"]>;
+
+/**
  * Compile-time validation of a table's vector index declarations: an entry
  * whose `vectorAttribute` or `name` is also declared by another entry, whose
- * members include a non-searchable entity, or whose members include an entity
- * another entry also claims, resolves to a branded error surface so
- * compilation fails on the offending declaration. Widened (non-literal)
+ * members include a non-searchable entity, whose members include an entity
+ * another entry also claims, or whose `scopeKey` is missing or wrong (see
+ * {@link VectorIndexOptions.scopeKey}), resolves to a branded error surface
+ * so compilation fails on the offending declaration. Widened (non-literal)
  * values pass: a duplicate attribute or name is then caught by the
  * definition-time backstop in `addVectorIndexes`, and a non-searchable or
  * doubly-claimed member at metadata initialization.
@@ -347,7 +502,9 @@ export type ValidateVectorIndexes<
       ? [KeysSharingField<T, K, "name">] extends [never]
         ? [NonSearchableMembers<T[K]>] extends [never]
           ? [MembersClaimedByAnotherIndex<T, K>] extends [never]
-            ? T[K]
+            ? [ScopeKeyProblem<T[K]>] extends [never]
+              ? T[K]
+              : ScopeKeyProblem<T[K]>
             : MemberOfMultipleIndexesError<MembersClaimedByAnotherIndex<T, K>>
           : NonSearchableMemberError<NonSearchableMembers<T[K]>>
         : DuplicateIndexNameError<T[K]["name"]>
@@ -399,13 +556,16 @@ interface ResolveSearchSchemaParams {
  *
  * @template Members - Union of the index's member entity types.
  * @template Scoped - Whether the index is scoped (`scopedBy`).
+ * @template ScopeParent - The scope parent entity, when the index is scoped.
+ * @template ScopeKey - The index's `scopeKey`, or `string` when it names none.
  * @param {string} tableClassName - Name of the table class the index is defined on.
  * @param {VectorIndexOptions} options - Configuration options for the vector index.
  */
 class VectorIndexMetadata<
   Members extends DynaRecord = DynaRecord,
   Scoped extends boolean = boolean,
-  ScopeParent extends DynaRecord = DynaRecord
+  ScopeParent extends DynaRecord = DynaRecord,
+  ScopeKey extends string = string
 > {
   /**
    * Phantom type markers carrying the factory-instantiated type parameters.
@@ -417,6 +577,7 @@ class VectorIndexMetadata<
   declare readonly __members?: Members;
   declare readonly __scoped?: Scoped;
   declare readonly __scopeParent?: ScopeParent;
+  declare readonly __scopeKey?: ScopeKey;
 
   /**
    * The name of the table class the index is defined on
@@ -446,6 +607,11 @@ class VectorIndexMetadata<
    * Entity thunk selecting the scope parent, when the index is scoped
    */
   public readonly scopedBy?: () => EntityClass<DynaRecord>;
+  /**
+   * The property naming the scope key of members with more than one foreign
+   * key to the scope parent, when the index declares one
+   */
+  public readonly scopeKey?: string;
   /**
    * Entity thunks declaring the index's complete membership
    */
@@ -515,6 +681,7 @@ class VectorIndexMetadata<
     this.model = Object.freeze({ ...options.model });
     this.provider = options.provider;
     this.scopedBy = options.scopedBy;
+    this.scopeKey = options.scopeKey;
     // Copied, not aliased: membership is validated at registration, and the
     // caller keeps a reference to the array they passed. Without the copy,
     // mutating that array afterwards would silently rewrite the index's
@@ -582,10 +749,10 @@ class VectorIndexMetadata<
    * @returns A promise resolving to the typed search results.
    */
   public async search<const In extends Members["type"] = never>(
-    this: VectorIndexMetadata<Members, true, ScopeParent>,
+    this: VectorIndexMetadata<Members, true, ScopeParent, ScopeKey>,
     scopeId: string,
     query: SearchQuery,
-    options?: IndexSearchOptions<Members, In, ScopeParent>
+    options?: IndexSearchOptions<Members, In, ScopeParent, ScopeKey>
   ): Promise<InferSearchResults<NarrowMembersByName<Members, In>>>;
 
   public async search<const In extends Members["type"] = never>(
