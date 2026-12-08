@@ -1,6 +1,6 @@
-## 4.1.0 - 2026-12-07
+## 4.0.1 - 2026-12-07
 
-### Changed
+### Fixed
 
 - **`create` rejects a nullable attribute passed as `null`, now rejected because it stored a DynamoDB `NULL`.** The create types already took no `null`, but code that bypasses them (plain JavaScript, or a cast) reached the runtime, which accepted `null` and stored it. dyna-record otherwise never stores `NULL`: `update` removes an attribute set to `null`, and object attributes drop `null` fields. A stored `NULL` broke later writes. A foreign key holding it could never be given a parent, because every such update failed as an `OptimisticLockError`, and a write condition `{ attribute: null }` was false on that row. `create` and a prepared create now throw a `ValidationError` before anything is sent, with one cause per attribute passed as `null`, worded as for any value of the wrong type. Leave an unset attribute out instead. Values read from rows that earlier versions stored with `NULL` come back as `null`, so leave those out when passing them to `create`. A polymorphic foreign key and its type field keep their own error for a `null` pair, and `update` still clears an attribute set to `null`.
 
@@ -8,7 +8,7 @@
   // Before (4.0.0): stored a NULL, and every later update giving the order a customer failed
   await Order.create({ orderDate, customerId: null });
 
-  // After (4.1.0): throws ValidationError (cause: expected string, received null, path ["customerId"])
+  // After (4.0.1): throws ValidationError (cause: expected string, received null, path ["customerId"])
   // Leave the attribute out instead
   await Order.create({ orderDate });
   ```
