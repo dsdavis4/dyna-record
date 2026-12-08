@@ -16,8 +16,11 @@ import {
   Table
 } from "../../../src/decorators/index.js";
 import DynamoClient from "../../../src/dynamo-utils/DynamoClient.js";
-import TransactWriteBuilder from "../../../src/dynamo-utils/TransactWriteBuilder.js";
+import TransactWriteBuilder, {
+  type TransactConditionRow
+} from "../../../src/dynamo-utils/TransactWriteBuilder.js";
 import {
+  OptimisticLockError,
   TransactionWriteFailedError,
   WriteConditionFailedError
 } from "../../../src/dynamo-utils/index.js";
@@ -190,10 +193,12 @@ const orderUpdate = {
  * Queues the library's canonical update of Order o1, as Update would
  */
 const queueOrderUpdate = (builder: TransactWriteBuilder): void => {
-  builder.addUpdate(
-    structuredClone(orderUpdate.Update),
-    "Order with ID 'o1' does not exist"
-  );
+  builder.addUpdate(structuredClone(orderUpdate.Update), {
+    kind: "entityNotFound",
+    entity: "Order",
+    id: "o1",
+    message: "Order with ID 'o1' does not exist"
+  });
 };
 
 const storedOrder = (attributes: Record<string, unknown>): Order =>
@@ -1914,7 +1919,13 @@ describe("writeConditions", () => {
           Key: { PK: "Customer#c2", SK: "Customer" },
           ConditionExpression: "attribute_exists(PK)"
         },
-        "Customer with ID 'c2' does not exist"
+        {
+          kind: "foreignKeyConstraint",
+          entity: "Customer",
+          id: "c2",
+          write: { entity: "Order", id: "o1" },
+          message: "Customer with ID 'c2' does not exist"
+        }
       );
 
       attachWriteCondition({
@@ -1961,7 +1972,13 @@ describe("writeConditions", () => {
           Key: { PK: "Customer#c1", SK: "Customer" },
           ConditionExpression: "attribute_exists(PK)"
         },
-        "Customer with ID 'c1' does not exist"
+        {
+          kind: "foreignKeyConstraint",
+          entity: "Customer",
+          id: "c1",
+          write: { entity: "Order", id: "o1" },
+          message: "Customer with ID 'c1' does not exist"
+        }
       );
 
       attachWriteCondition({ compiled, id: "o1", transactionBuilder: builder });
@@ -2348,10 +2365,15 @@ describe("writeConditions", () => {
     const queuePhotoUpdate = (builder: TransactWriteBuilder): void => {
       builder.addUpdate(photoUpdate.Update);
     };
-    const existingPhotoRow = {
+    const existingPhotoRow: TransactConditionRow = {
       TableName: "gallery-table",
       Key: { PK: "Photo#1", SK: "Photo" },
-      missingRowMessage: "Photo with ID '1' does not exist"
+      missingRowFailure: {
+        kind: "entityNotFound",
+        entity: "Photo",
+        id: "1",
+        message: "Photo with ID '1' does not exist"
+      }
     };
     const storedPhoto = (pair: Record<string, string>) => ({
       id: "1",
@@ -2549,7 +2571,13 @@ describe("writeConditions", () => {
       builder.addPin(existingPhotoRow, {
         attribute: "OwnerType",
         value: "Showroom",
-        failureMessage: "moved"
+        failure: {
+          kind: "optimisticLock",
+          reason: "rowChanged",
+          entity: "Photo",
+          id: "1",
+          message: "moved"
+        }
       });
       attachWriteCondition({
         compiled,
@@ -2569,8 +2597,12 @@ describe("writeConditions", () => {
         await builder.executeTransaction();
       });
 
-      expect(error.errors.map(e => e.message)).toEqual([
-        "ConditionalCheckFailed: moved"
+      expect(error.errors).toEqual([
+        new OptimisticLockError("ConditionalCheckFailed: moved", {
+          entity: "Photo",
+          id: "1",
+          reason: "rowChanged"
+        })
       ]);
     });
 

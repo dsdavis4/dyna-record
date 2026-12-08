@@ -64,7 +64,11 @@ import {
   type CancellationReason
 } from "@aws-sdk/client-dynamodb";
 import {
-  ConditionalCheckFailedError,
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  HasOneConstraintError,
+  OptimisticLockError,
+  RelationshipConstraintError,
   TransactionWriteFailedError,
   WriteConditionFailedError
 } from "../../src/dynamo-utils/index.js";
@@ -97,11 +101,7 @@ import {
   type TypeField,
   type Searchable as SearchableText
 } from "../../src/types.js";
-import {
-  FilterError,
-  NotFoundError,
-  ValidationError
-} from "../../src/index.js";
+import { FilterError, ValidationError } from "../../src/index.js";
 import { createInstance } from "../../src/utils.js";
 import {
   type OtherTableEntityTableItem,
@@ -849,11 +849,21 @@ describe("Update", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Customer with ID 'missing-customer' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Customer with ID 'missing-customer' does not exist",
+            {
+              entity: "Customer",
+              id: "missing-customer",
+              write: { entity: "MyClassWithAllAttributeTypes", id: "123" }
+            }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Customer with ID 'missing-optional-customer' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Customer with ID 'missing-optional-customer' does not exist",
+            {
+              entity: "Customer",
+              id: "missing-optional-customer",
+              write: { entity: "MyClassWithAllAttributeTypes", id: "123" }
+            }
           )
         ]);
         expect(mockTransactWriteCommand.mock.calls).toEqual([
@@ -3130,7 +3140,8 @@ describe("Update", () => {
                     "MLS#": "m1",
                     PersonId: "x"
                   },
-                  ConditionExpression: "attribute_not_exists(PK)"
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                 }
               },
               {
@@ -3409,7 +3420,8 @@ describe("Update", () => {
                           Phone: "555-555-5555",
                           CreatedAt: "2023-01-01T00:00:00.000Z",
                           UpdatedAt: "2023-10-16T03:31:35.918Z"
-                        }
+                        },
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                       }
                     },
                     // Denormalize Customer to ContactInformation partition
@@ -3481,7 +3493,15 @@ describe("Update", () => {
         describe("will throw an error if the entity being updated does not exist at pre fetch", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e).toEqual(
-              new NotFoundError("ContactInformation does not exist: 123")
+              new TransactionWriteFailedError(
+                [
+                  new EntityNotFoundError(
+                    "ContactInformation does not exist: 123",
+                    { entity: "ContactInformation", id: "123" }
+                  )
+                ],
+                "Failed Validations"
+              )
             );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
@@ -3543,8 +3563,9 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: ContactInformation with ID '123' does not exist"
+              new EntityNotFoundError(
+                "ConditionalCheckFailed: ContactInformation with ID '123' does not exist",
+                { entity: "ContactInformation", id: "123" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -3605,7 +3626,19 @@ describe("Update", () => {
         describe("will throw an error if the entity being associated with does not exist at preFetch", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e).toEqual(
-              new NotFoundError("Customer does not exist: 456")
+              new TransactionWriteFailedError(
+                [
+                  new ForeignKeyConstraintError(
+                    "Customer does not exist: 456",
+                    {
+                      entity: "Customer",
+                      id: "456",
+                      write: { entity: "ContactInformation", id: "123" }
+                    }
+                  )
+                ],
+                "Failed Validations"
+              )
             );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
@@ -3664,8 +3697,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Customer with ID '456' does not exist"
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Customer with ID '456' does not exist",
+                {
+                  entity: "Customer",
+                  id: "456",
+                  write: { entity: "ContactInformation", id: "123" }
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -4112,7 +4150,8 @@ describe("Update", () => {
                           Phone: "555-555-5555",
                           CreatedAt: "2023-01-01T00:00:00.000Z",
                           UpdatedAt: "2023-10-16T03:31:35.918Z"
-                        }
+                        },
+                        ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                       }
                     },
                     // Overwrite the existing denormalized link to the Customer in the ContactInformation's partition
@@ -4185,7 +4224,15 @@ describe("Update", () => {
         describe("will throw an error if the entity being updated does not exist at preFetch", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e).toEqual(
-              new NotFoundError("ContactInformation does not exist: 123")
+              new TransactionWriteFailedError(
+                [
+                  new EntityNotFoundError(
+                    "ContactInformation does not exist: 123",
+                    { entity: "ContactInformation", id: "123" }
+                  )
+                ],
+                "Failed Validations"
+              )
             );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
@@ -4248,8 +4295,9 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: ContactInformation with ID '123' does not exist"
+              new EntityNotFoundError(
+                "ConditionalCheckFailed: ContactInformation with ID '123' does not exist",
+                { entity: "ContactInformation", id: "123" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -4311,7 +4359,19 @@ describe("Update", () => {
         describe("will throw an error if the associated entity does not exist at preFetch", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e).toEqual(
-              new NotFoundError("Customer does not exist: 456")
+              new TransactionWriteFailedError(
+                [
+                  new ForeignKeyConstraintError(
+                    "Customer does not exist: 456",
+                    {
+                      entity: "Customer",
+                      id: "456",
+                      write: { entity: "ContactInformation", id: "123" }
+                    }
+                  )
+                ],
+                "Failed Validations"
+              )
             );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
@@ -4374,8 +4434,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Customer with ID '456' does not exist"
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Customer with ID '456' does not exist",
+                {
+                  entity: "Customer",
+                  id: "456",
+                  write: { entity: "ContactInformation", id: "123" }
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -4434,12 +4499,18 @@ describe("Update", () => {
           });
         });
 
-        describe("will throw an error if the entity is already associated with the requested entity", () => {
+        describe("will throw an OptimisticLockError if a concurrent write already associated the entity with the requested entity", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Customer with id: 456 already has an associated ContactInformation"
+              new OptimisticLockError(
+                "ConditionalCheckFailed: Customer with id: 456 already has an associated ContactInformation",
+                {
+                  entity: "Customer",
+                  id: "456",
+                  write: { entity: "ContactInformation", id: "123" },
+                  reason: "rowChanged"
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -4463,8 +4534,264 @@ describe("Update", () => {
                     { Code: "None" },
                     { Code: "None" },
                     { Code: "None" },
-                    { Code: "ConditionalCheckFailed" },
+                    {
+                      Code: "ConditionalCheckFailed",
+                      Item: {
+                        PK: { S: "Customer#456" },
+                        SK: { S: "ContactInformation" },
+                        Id: { S: "123" }
+                      }
+                    },
                     { Code: "None" }
+                  ],
+                  $metadata: {}
+                });
+              });
+          });
+
+          test("static method", async () => {
+            expect.assertions(3);
+
+            try {
+              await ContactInformation.update("123", {
+                email: "new-email@example.com",
+                customerId: "456"
+              });
+            } catch (e: any) {
+              operationSharedAssertions(e);
+            }
+          });
+
+          test("instance method", async () => {
+            expect.assertions(3);
+
+            try {
+              await instance.update({
+                email: "new-email@example.com",
+                customerId: "456"
+              });
+            } catch (e: any) {
+              operationSharedAssertions(e);
+            }
+          });
+        });
+
+        describe("reports both the entity's row and its link as changed when a concurrent update linked it first", () => {
+          const operationSharedAssertions = (e: any): void => {
+            expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+            expect(e.errors).toEqual([
+              new OptimisticLockError(
+                "ConditionalCheckFailed: ContactInformation with ID '123' was changed by a concurrent write after it was read",
+                {
+                  entity: "ContactInformation",
+                  id: "123",
+                  reason: "rowChanged"
+                }
+              ),
+              new OptimisticLockError(
+                "ConditionalCheckFailed: Customer with id: 456 already has an associated ContactInformation",
+                {
+                  entity: "Customer",
+                  id: "456",
+                  write: { entity: "ContactInformation", id: "123" },
+                  reason: "rowChanged"
+                }
+              )
+            ]);
+            expect(mockSend.mock.calls).toEqual([
+              [{ name: "TransactGetCommand" }],
+              [{ name: "QueryCommand" }],
+              [{ name: "TransactWriteCommand" }]
+            ]);
+          };
+
+          beforeEach(() => {
+            mockSend
+              // TransactGet
+              .mockResolvedValueOnce(undefined)
+              // Query
+              .mockResolvedValueOnce(undefined)
+              // TransactWrite
+              .mockImplementationOnce(() => {
+                throw new TransactionCanceledException({
+                  message: "MockMessage",
+                  CancellationReasons: [
+                    // The other update already moved the ContactInformation
+                    // to Customer 456, so its updatedAt no longer matches
+                    {
+                      Code: "ConditionalCheckFailed",
+                      Item: {
+                        PK: { S: "ContactInformation#123" },
+                        SK: { S: "ContactInformation" },
+                        Id: { S: "123" },
+                        CustomerId: { S: "456" },
+                        UpdatedAt: { S: "2023-06-01T00:00:00.000Z" }
+                      }
+                    },
+                    { Code: "None" },
+                    { Code: "None" },
+                    // ...and put the link this update would put
+                    {
+                      Code: "ConditionalCheckFailed",
+                      Item: {
+                        PK: { S: "Customer#456" },
+                        SK: { S: "ContactInformation" },
+                        Id: { S: "123" }
+                      }
+                    },
+                    { Code: "None" }
+                  ],
+                  $metadata: {}
+                });
+              });
+          });
+
+          test("static method", async () => {
+            expect.assertions(3);
+
+            try {
+              await ContactInformation.update("123", {
+                email: "new-email@example.com",
+                customerId: "456"
+              });
+            } catch (e: any) {
+              operationSharedAssertions(e);
+            }
+          });
+
+          test("instance method", async () => {
+            expect.assertions(3);
+
+            try {
+              await instance.update({
+                email: "new-email@example.com",
+                customerId: "456"
+              });
+            } catch (e: any) {
+              operationSharedAssertions(e);
+            }
+          });
+        });
+
+        describe("will throw an error if the requested entity already has a different associated entity", () => {
+          const operationSharedAssertions = (e: any): void => {
+            expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+            expect(e.errors).toEqual([
+              new HasOneConstraintError(
+                "ConditionalCheckFailed: Customer with id: 456 already has an associated ContactInformation",
+                {
+                  entity: "Customer",
+                  id: "456",
+                  write: { entity: "ContactInformation", id: "123" }
+                }
+              )
+            ]);
+            expect(mockSend.mock.calls).toEqual([
+              [{ name: "TransactGetCommand" }],
+              [{ name: "QueryCommand" }],
+              [{ name: "TransactWriteCommand" }]
+            ]);
+          };
+
+          beforeEach(() => {
+            mockSend
+              // TransactGet
+              .mockResolvedValueOnce(undefined)
+              // Query
+              .mockResolvedValueOnce(undefined)
+              // TransactWrite
+              .mockImplementationOnce(() => {
+                throw new TransactionCanceledException({
+                  message: "MockMessage",
+                  CancellationReasons: [
+                    { Code: "None" },
+                    { Code: "None" },
+                    { Code: "None" },
+                    // The link slot in the Customer's partition is held by
+                    // another ContactInformation
+                    {
+                      Code: "ConditionalCheckFailed",
+                      Item: {
+                        PK: { S: "Customer#456" },
+                        SK: { S: "ContactInformation" },
+                        Id: { S: "999" },
+                        Type: { S: "ContactInformation" },
+                        CustomerId: { S: "456" }
+                      }
+                    },
+                    { Code: "None" }
+                  ],
+                  $metadata: {}
+                });
+              });
+          });
+
+          test("static method", async () => {
+            expect.assertions(3);
+
+            try {
+              await ContactInformation.update("123", {
+                email: "new-email@example.com",
+                customerId: "456"
+              });
+            } catch (e: any) {
+              operationSharedAssertions(e);
+            }
+          });
+
+          test("instance method", async () => {
+            expect.assertions(3);
+
+            try {
+              await instance.update({
+                email: "new-email@example.com",
+                customerId: "456"
+              });
+            } catch (e: any) {
+              operationSharedAssertions(e);
+            }
+          });
+        });
+
+        describe("will throw an error if the copy of the previously associated entity was removed from the entity's partition before the transaction was committed", () => {
+          const operationSharedAssertions = (e: any): void => {
+            expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+            expect(e.errors).toEqual([
+              new OptimisticLockError(
+                "ConditionalCheckFailed: ContactInformation with ID '123' no longer holds its copy of Customer: it was changed by a concurrent write",
+                {
+                  entity: "Customer",
+                  id: "456",
+                  write: { entity: "ContactInformation", id: "123" },
+                  reason: "rowChanged"
+                }
+              )
+            ]);
+            expect(mockSend.mock.calls).toEqual([
+              [{ name: "TransactGetCommand" }],
+              [{ name: "QueryCommand" }],
+              [{ name: "TransactWriteCommand" }]
+            ]);
+          };
+
+          beforeEach(() => {
+            mockSend
+              // TransactGet
+              .mockResolvedValueOnce(undefined)
+              // Query
+              .mockResolvedValueOnce(undefined)
+              // TransactWrite
+              .mockImplementationOnce(() => {
+                throw new TransactionCanceledException({
+                  message: "MockMessage",
+                  CancellationReasons: [
+                    { Code: "None" },
+                    { Code: "None" },
+                    { Code: "None" },
+                    { Code: "None" },
+                    // The Put replacing the copy of Customer 001 in the
+                    // ContactInformation's partition finds no copy
+                    { Code: "ConditionalCheckFailed" }
                   ],
                   $metadata: {}
                 });
@@ -4639,11 +4966,21 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"ContactInformation#123","SK":"Customer"}'
+              new OptimisticLockError(
+                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"ContactInformation#123","SK":"Customer"}',
+                {
+                  entity: "ContactInformation",
+                  id: "123",
+                  reason: "rowChanged"
+                }
               ),
-              new ConditionalCheckFailedError(
-                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Customer#001","SK":"ContactInformation"}'
+              new OptimisticLockError(
+                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Customer#001","SK":"ContactInformation"}',
+                {
+                  entity: "ContactInformation",
+                  id: "123",
+                  reason: "rowChanged"
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -5002,7 +5339,17 @@ describe("Update", () => {
 
         describe("will throw an error if the entity being updated does not exist at pre fetch", () => {
           const operationSharedAssertions = (e: any): void => {
-            expect(e).toEqual(new NotFoundError("Pet does not exist: 123"));
+            expect(e).toEqual(
+              new TransactionWriteFailedError(
+                [
+                  new EntityNotFoundError("Pet does not exist: 123", {
+                    entity: "Pet",
+                    id: "123"
+                  })
+                ],
+                "Failed Validations"
+              )
+            );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
               [{ name: "QueryCommand" }]
@@ -5062,8 +5409,9 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Pet with ID '123' does not exist"
+              new EntityNotFoundError(
+                "ConditionalCheckFailed: Pet with ID '123' does not exist",
+                { entity: "Pet", id: "123" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -5123,7 +5471,18 @@ describe("Update", () => {
 
         describe("will throw an error if the entity being associated with does not exist at pre fetch", () => {
           const operationSharedAssertions = (e: any): void => {
-            expect(e).toEqual(new NotFoundError("Person does not exist: 456"));
+            expect(e).toEqual(
+              new TransactionWriteFailedError(
+                [
+                  new ForeignKeyConstraintError("Person does not exist: 456", {
+                    entity: "Person",
+                    id: "456",
+                    write: { entity: "Pet", id: "123" }
+                  })
+                ],
+                "Failed Validations"
+              )
+            );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
               [{ name: "QueryCommand" }]
@@ -5181,8 +5540,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Person with ID '456' does not exist"
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Person with ID '456' does not exist",
+                {
+                  entity: "Person",
+                  id: "456",
+                  write: { entity: "Pet", id: "123" }
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -5691,7 +6055,17 @@ describe("Update", () => {
 
         describe("will throw an error if the entity being updated does not exist at preFetch", () => {
           const operationSharedAssertions = (e: any): void => {
-            expect(e).toEqual(new NotFoundError("Pet does not exist: 123"));
+            expect(e).toEqual(
+              new TransactionWriteFailedError(
+                [
+                  new EntityNotFoundError("Pet does not exist: 123", {
+                    entity: "Pet",
+                    id: "123"
+                  })
+                ],
+                "Failed Validations"
+              )
+            );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
               [{ name: "QueryCommand" }]
@@ -5753,8 +6127,9 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Pet with ID '123' does not exist"
+              new EntityNotFoundError(
+                "ConditionalCheckFailed: Pet with ID '123' does not exist",
+                { entity: "Pet", id: "123" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -5815,7 +6190,18 @@ describe("Update", () => {
 
         describe("will throw an error if the entity being associated with does not exist at preFetch", () => {
           const operationSharedAssertions = (e: any): void => {
-            expect(e).toEqual(new NotFoundError("Person does not exist: 456"));
+            expect(e).toEqual(
+              new TransactionWriteFailedError(
+                [
+                  new ForeignKeyConstraintError("Person does not exist: 456", {
+                    entity: "Person",
+                    id: "456",
+                    write: { entity: "Pet", id: "123" }
+                  })
+                ],
+                "Failed Validations"
+              )
+            );
             expect(mockSend.mock.calls).toEqual([
               [{ name: "TransactGetCommand" }],
               [{ name: "QueryCommand" }]
@@ -5877,8 +6263,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Person with ID '456' does not exist"
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Person with ID '456' does not exist",
+                {
+                  entity: "Person",
+                  id: "456",
+                  write: { entity: "Pet", id: "123" }
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -5937,12 +6328,18 @@ describe("Update", () => {
           });
         });
 
-        describe("will throw an error if the entity is already associated with the requested entity", () => {
+        describe("will throw an OptimisticLockError if a concurrent write already associated the entity with the requested entity", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Person with id: 456 already has an associated Pet"
+              new OptimisticLockError(
+                "ConditionalCheckFailed: Person with id: 456 already has an associated Pet",
+                {
+                  entity: "Person",
+                  id: "456",
+                  write: { entity: "Pet", id: "123" },
+                  reason: "rowChanged"
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -6148,11 +6545,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Pet#123","SK":"Person"}'
+              new OptimisticLockError(
+                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Pet#123","SK":"Person"}',
+                { entity: "Pet", id: "123", reason: "rowChanged" }
               ),
-              new ConditionalCheckFailedError(
-                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#001","SK":"Pet#123"}'
+              new OptimisticLockError(
+                'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#001","SK":"Pet#123"}',
+                { entity: "Pet", id: "123", reason: "rowChanged" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -6464,7 +6863,15 @@ describe("Update", () => {
         describe("will throw an error if the entity being updated does not exist at pre fetch", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e).toEqual(
-              new NotFoundError("Employee does not exist: 123")
+              new TransactionWriteFailedError(
+                [
+                  new EntityNotFoundError("Employee does not exist: 123", {
+                    entity: "Employee",
+                    id: "123"
+                  })
+                ],
+                "Failed Validations"
+              )
             );
             expect(mockSend.mock.calls).toEqual([[{ name: "QueryCommand" }]]);
           };
@@ -6519,8 +6926,9 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Employee with ID '123' does not exist"
+              new EntityNotFoundError(
+                "ConditionalCheckFailed: Employee with ID '123' does not exist",
+                { entity: "Employee", id: "123" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -6578,8 +6986,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Organization with ID '456' does not exist"
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Organization with ID '456' does not exist",
+                {
+                  entity: "Organization",
+                  id: "456",
+                  write: { entity: "Employee", id: "123" }
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -7038,7 +7451,15 @@ describe("Update", () => {
         describe("will throw an error if the entity being updated does not exist at preFetch", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e).toEqual(
-              new NotFoundError("Employee does not exist: 123")
+              new TransactionWriteFailedError(
+                [
+                  new EntityNotFoundError("Employee does not exist: 123", {
+                    entity: "Employee",
+                    id: "123"
+                  })
+                ],
+                "Failed Validations"
+              )
             );
             expect(mockSend.mock.calls).toEqual([[{ name: "QueryCommand" }]]);
           };
@@ -7095,8 +7516,9 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Employee with ID '123' does not exist"
+              new EntityNotFoundError(
+                "ConditionalCheckFailed: Employee with ID '123' does not exist",
+                { entity: "Employee", id: "123" }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -7155,8 +7577,13 @@ describe("Update", () => {
           const operationSharedAssertions = (e: any): void => {
             expect(e.constructor.name).toEqual("TransactionWriteFailedError");
             expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Organization with ID '456' does not exist"
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Organization with ID '456' does not exist",
+                {
+                  entity: "Organization",
+                  id: "456",
+                  write: { entity: "Employee", id: "123" }
+                }
               )
             ]);
             expect(mockSend.mock.calls).toEqual([
@@ -7212,12 +7639,18 @@ describe("Update", () => {
         });
       });
 
-      describe("will throw an error if the entity is already associated with the requested entity", () => {
+      describe("will throw an OptimisticLockError if a concurrent write already associated the entity with the requested entity", () => {
         const operationSharedAssertions = (e: any): void => {
           expect(e.constructor.name).toEqual("TransactionWriteFailedError");
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Organization with id: 456 already has an associated Employee"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Organization with id: 456 already has an associated Employee",
+              {
+                entity: "Organization",
+                id: "456",
+                write: { entity: "Employee", id: "123" },
+                reason: "rowChanged"
+              }
             )
           ]);
           expect(mockSend.mock.calls).toEqual([
@@ -7408,8 +7841,9 @@ describe("Update", () => {
         const operationSharedAssertions = (e: any): void => {
           expect(e.constructor.name).toEqual("TransactionWriteFailedError");
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Organization#001","SK":"Employee#123"}'
+            new OptimisticLockError(
+              'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Organization#001","SK":"Employee#123"}',
+              { entity: "Employee", id: "123", reason: "rowChanged" }
             )
           ]);
           expect(mockSend.mock.calls).toEqual([
@@ -7731,7 +8165,8 @@ describe("Update", () => {
                       Name: "newName",
                       CreatedAt: "2023-01-01T00:00:00.000Z",
                       UpdatedAt: "2023-10-16T03:31:35.918Z"
-                    }
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 // Denormalize Model1 entity to the Model3 partition that is being updated
@@ -8024,7 +8459,8 @@ describe("Update", () => {
                       Name: "newName",
                       CreatedAt: "2023-01-01T00:00:00.000Z",
                       UpdatedAt: "2023-10-16T03:31:35.918Z"
-                    }
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 // Denormalize Model1 entity to the Model3 partition that is being updated
@@ -8326,7 +8762,8 @@ describe("Update", () => {
                       studentId: "789",
                       createdAt: "2023-10-01T03:31:35.918Z",
                       updatedAt: "2023-10-16T03:31:35.918Z"
-                    }
+                    },
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 // Denormalize Assignment entity to the Grade partition that is being updated
@@ -8710,11 +9147,13 @@ describe("Update", () => {
       const operationSharedAssertions = (e: any): void => {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Address (456) is not associated with PhoneBook (123)"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Address (456) is not associated with PhoneBook (123)",
+            { entity: "PhoneBook", id: "123", reason: "rowChanged" }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Address (789) is not associated with PhoneBook (123)"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Address (789) is not associated with PhoneBook (123)",
+            { entity: "PhoneBook", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(mockSend.mock.calls).toEqual([
@@ -8925,8 +9364,9 @@ describe("Update", () => {
       const operationSharedAssertions = (e: any): void => {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: User (456) is not associated with Desk (123)"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: User (456) is not associated with Desk (123)",
+            { entity: "Desk", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(mockSend.mock.calls).toEqual([
@@ -9168,11 +9608,13 @@ describe("Update", () => {
       const operationSharedAssertions = (e: any): void => {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: User (456) is not associated with Website (123)"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: User (456) is not associated with Website (123)",
+            { entity: "Website", id: "123", reason: "rowChanged" }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: User (789) is not associated with Website (123)"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: User (789) is not associated with Website (123)",
+            { entity: "Website", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(mockSend.mock.calls).toEqual([
@@ -11796,6 +12238,7 @@ describe("Update", () => {
                     OwnerType: "Showroom",
                     Url: "a.png"
                   },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   ConditionExpression: "attribute_not_exists(PK)"
                 }
               },
@@ -12150,6 +12593,7 @@ describe("Update", () => {
                     OwnerType: "Showroom",
                     Url: "a.png"
                   },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   ConditionExpression: "attribute_not_exists(PK)"
                 }
               },
@@ -12651,8 +13095,9 @@ describe("Update", () => {
 
       expect(e).toBeInstanceOf(TransactionWriteFailedError);
       expect((e as TransactionWriteFailedError).errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Photo with ID '1' no longer references Showroom with ID 's1': its foreign key 'ownerId' was changed by a concurrent write"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Photo with ID '1' no longer references Showroom with ID 's1': its foreign key 'ownerId' was changed by a concurrent write",
+          { entity: "Photo", id: "1", reason: "rowChanged" }
         )
       ]);
     });
@@ -12693,8 +13138,9 @@ describe("Update", () => {
       }).catch((error: unknown) => error);
 
       expect((e as TransactionWriteFailedError).errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Poster with ID '1' was given a parent through its foreign key 'placementId' by a concurrent write"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Poster with ID '1' was given a parent through its foreign key 'placementId' by a concurrent write",
+          { entity: "Poster", id: "1", reason: "rowChanged" }
         )
       ]);
     });
@@ -24356,7 +24802,9 @@ describe("Update searchable entities (vector write path)", () => {
                 Key: { PK: "Listing#123", SK: "Listing" },
                 ConditionExpression:
                   "attribute_exists(PK) AND #Description = :Description",
-                ...expression
+                ...expression,
+                // The old row tells a missing row from a changed value
+                ReturnValuesOnConditionCheckFailure: "ALL_OLD"
               }
             },
             {
@@ -24439,13 +24887,105 @@ describe("Update searchable entities (vector write path)", () => {
   });
 
   it("fails loudly with a retryable error when the pinned stored hash was cleared by a concurrent write", async () => {
-    expect.assertions(2);
+    expect.assertions(3);
 
     mockQuery.mockResolvedValueOnce({ Items: [listingTableItem] });
 
     // The prefetch query passes through; the transaction is canceled because
     // the canonical row's pinned hash condition no longer holds — a
-    // concurrent write cleared the searchable value in the window
+    // concurrent write cleared the searchable value in the window, so the
+    // row DynamoDB returns no longer holds it
+    mockSend
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => {
+        throw new TransactionCanceledException({
+          message: "MockMessage",
+          CancellationReasons: [
+            {
+              Code: "ConditionalCheckFailed",
+              Item: {
+                PK: { S: "Listing#123" },
+                SK: { S: "Listing" },
+                Id: { S: "123" },
+                Type: { S: "Listing" },
+                Category: { S: "Mugs" },
+                StoreId: { S: "456" },
+                UpdatedAt: { S: "2023-10-03T00:00:00.000Z" }
+              }
+            },
+            { Code: "None" }
+          ],
+          $metadata: {}
+        });
+      });
+
+    try {
+      await Listing.update("123", {
+        description: "The very same description"
+      });
+    } catch (e: any) {
+      expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+      expect(e.errors).toEqual([
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update",
+          { entity: "Listing", id: "123", reason: "searchableValueChanged" }
+        )
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "search-table",
+                  Key: { PK: "Listing#123", SK: "Listing" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND #Description = :Description",
+                  UpdateExpression:
+                    "SET #Description = :Description, #UpdatedAt = :UpdatedAt",
+                  ExpressionAttributeNames: {
+                    "#Description": "Description",
+                    "#UpdatedAt": "UpdatedAt"
+                  },
+                  ExpressionAttributeValues: {
+                    ":Description": "The very same description",
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                  },
+                  // The old row tells a changed value from a missing row
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Update: {
+                  TableName: "search-table",
+                  Key: { PK: "Store#456", SK: "Listing#123" },
+                  ConditionExpression: "attribute_exists(PK)",
+                  UpdateExpression:
+                    "SET #Description = :Description, #UpdatedAt = :UpdatedAt",
+                  ExpressionAttributeNames: {
+                    "#Description": "Description",
+                    "#UpdatedAt": "UpdatedAt"
+                  },
+                  ExpressionAttributeValues: {
+                    ":Description": "The very same description",
+                    ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    }
+  });
+
+  it("reports the entity as not found when the row skipped for an unchanged searchable value was deleted by a concurrent write", async () => {
+    expect.assertions(2);
+
+    mockQuery.mockResolvedValueOnce({ Items: [listingTableItem] });
+
+    // The row is gone at commit, so DynamoDB returns no old row for the
+    // canonical update's failed condition
     mockSend
       .mockImplementationOnce(() => undefined)
       .mockImplementationOnce(() => {
@@ -24466,8 +25006,9 @@ describe("Update searchable entities (vector write path)", () => {
     } catch (e: any) {
       expect(e.constructor.name).toEqual("TransactionWriteFailedError");
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update"
+        new EntityNotFoundError(
+          "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update",
+          { entity: "Listing", id: "123" }
         )
       ]);
     }
@@ -24923,6 +25464,191 @@ describe("Update searchable entities (vector write path)", () => {
       ]
     ]);
   });
+
+  describe("an unchanged searchable value on an update that also moves the foreign key", () => {
+    const newStore = {
+      PK: "Store#789",
+      SK: "Store",
+      Id: "789",
+      Type: "Store",
+      Name: "New Store",
+      CreatedAt: "2024-01-01T00:00:00.000Z",
+      UpdatedAt: "2024-01-02T00:00:00.000Z"
+    };
+
+    /**
+     * Cancels the transaction on the canonical row, returning the row as a
+     * concurrent write left it
+     */
+    const cancelOnCanonicalRow = (description: string): void => {
+      mockSend
+        // TransactGet
+        .mockImplementationOnce(() => undefined)
+        // Query
+        .mockImplementationOnce(() => undefined)
+        // TransactWrite
+        .mockImplementationOnce(() => {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Listing#123" },
+                  SK: { S: "Listing" },
+                  Id: { S: "123" },
+                  Type: { S: "Listing" },
+                  Description: { S: description },
+                  Category: { S: "Plates" },
+                  StoreId: { S: "456" },
+                  // Every concurrent write moves updatedAt on
+                  UpdatedAt: { S: "2023-10-03T00:00:00.000Z" }
+                }
+              },
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        });
+    };
+
+    const update = async (): Promise<unknown> =>
+      await Listing.update("123", {
+        description: "The very same description",
+        storeId: "789"
+      });
+
+    beforeEach(() => {
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [{ Item: newStore }]
+      });
+      mockQuery.mockResolvedValueOnce({ Items: [listingTableItem] });
+    });
+
+    it("reports a concurrently changed searchable value ahead of the updatedAt pin", async () => {
+      expect.assertions(3);
+
+      cancelOnCanonicalRow("A newer description");
+
+      try {
+        await update();
+      } catch (e: any) {
+        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+        expect(e.errors).toEqual([
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update",
+            { entity: "Listing", id: "123", reason: "searchableValueChanged" }
+          )
+        ]);
+        // The searchable-value check is merged as a pin ahead of the updatedAt
+        // pin, rather than ANDed on bare, so the returned row is compared
+        // against it first
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [
+            {
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: "search-table",
+                    Key: { PK: "Listing#123", SK: "Listing" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#Description = :wc1_Description) AND (#UpdatedAt = :wc2_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    UpdateExpression:
+                      "SET #Description = :Description, #StoreId = :StoreId, #UpdatedAt = :UpdatedAt",
+                    ExpressionAttributeNames: {
+                      "#Description": "Description",
+                      "#StoreId": "StoreId",
+                      "#UpdatedAt": "UpdatedAt"
+                    },
+                    ExpressionAttributeValues: {
+                      ":Description": "The very same description",
+                      ":StoreId": "789",
+                      ":UpdatedAt": "2023-10-16T03:31:35.918Z",
+                      ":wc1_Description": "The very same description",
+                      ":wc2_UpdatedAt": "2023-10-02T00:00:00.000Z"
+                    }
+                  }
+                },
+                {
+                  Delete: {
+                    TableName: "search-table",
+                    Key: { PK: "Store#456", SK: "Listing#123" }
+                  }
+                },
+                {
+                  ConditionCheck: {
+                    TableName: "search-table",
+                    Key: { PK: "Store#789", SK: "Store" },
+                    ConditionExpression:
+                      "attribute_exists(PK) AND (#UpdatedAt = :wc3_UpdatedAt)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                    ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                    ExpressionAttributeValues: {
+                      ":wc3_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                    }
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "search-table",
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    Item: {
+                      PK: "Store#789",
+                      SK: "Listing#123",
+                      Id: "123",
+                      Type: "Listing",
+                      Description: "The very same description",
+                      Category: "Mugs",
+                      StoreId: "789",
+                      CreatedAt: "2023-10-01T00:00:00.000Z",
+                      UpdatedAt: "2023-10-16T03:31:35.918Z"
+                    }
+                  }
+                },
+                {
+                  Put: {
+                    TableName: "search-table",
+                    ConditionExpression: "attribute_exists(PK)",
+                    Item: {
+                      PK: "Listing#123",
+                      SK: "Store",
+                      Id: "789",
+                      Type: "Store",
+                      Name: "New Store",
+                      CreatedAt: "2024-01-01T00:00:00.000Z",
+                      UpdatedAt: "2024-01-02T00:00:00.000Z"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        ]);
+      }
+    });
+
+    it("reports a concurrent change to another attribute as a changed row", async () => {
+      expect.assertions(2);
+
+      cancelOnCanonicalRow("The very same description");
+
+      try {
+        await update();
+      } catch (e: any) {
+        expect(e.constructor.name).toEqual("TransactionWriteFailedError");
+        expect(e.errors).toEqual([
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Listing with ID '123' was changed by a concurrent write after it was read",
+            { entity: "Listing", id: "123", reason: "rowChanged" }
+          )
+        ]);
+      }
+    });
+  });
 });
 
 // Two attributes whose aliases collide with each other's numbered value
@@ -25110,8 +25836,9 @@ describe("Update with write conditions", () => {
       );
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: MockInformation with ID '123' does not exist"
+        new EntityNotFoundError(
+          "ConditionalCheckFailed: MockInformation with ID '123' does not exist",
+          { entity: "MockInformation", id: "123" }
         )
       ]);
       expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -26432,8 +27159,9 @@ describe("Update with write conditions", () => {
         const e = await failureOf(update);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Pet with ID '123' no longer references Person with ID '456': its foreign key 'ownerId' was changed by a concurrent write"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Pet with ID '123' no longer references Person with ID '456': its foreign key 'ownerId' was changed by a concurrent write",
+            { entity: "Pet", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -26454,8 +27182,9 @@ describe("Update with write conditions", () => {
         const e = await failureOf(update);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Person with ID '456' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Person with ID '456' does not exist",
+            { entity: "Person", id: "456", write: { entity: "Pet", id: "123" } }
           )
         ]);
       });
@@ -26679,8 +27408,9 @@ describe("Update with write conditions", () => {
         });
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Person with ID '789' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Person with ID '789' does not exist",
+            { entity: "Person", id: "789", write: { entity: "Pet", id: "123" } }
           )
         ]);
         expect(mockTransactWriteCommand.mock.calls).toEqual([
@@ -26750,8 +27480,9 @@ describe("Update with write conditions", () => {
           });
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Pet with ID '123' was changed by a concurrent write after it was read"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Pet with ID '123' was changed by a concurrent write after it was read",
+              { entity: "Pet", id: "123", reason: "rowChanged" }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -26776,8 +27507,14 @@ describe("Update with write conditions", () => {
           });
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Person with ID '789' was changed by a concurrent write after it was read"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Person with ID '789' was changed by a concurrent write after it was read",
+              {
+                entity: "Person",
+                id: "789",
+                write: { entity: "Pet", id: "123" },
+                reason: "rowChanged"
+              }
             )
           ]);
         });
@@ -26801,8 +27538,14 @@ describe("Update with write conditions", () => {
           });
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Person with ID '789' was changed by a concurrent write after it was read"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Person with ID '789' was changed by a concurrent write after it was read",
+              {
+                entity: "Person",
+                id: "789",
+                write: { entity: "Pet", id: "123" },
+                reason: "rowChanged"
+              }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -27116,8 +27859,14 @@ describe("Update with write conditions", () => {
       const e = await failureOf(update);
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: ContactInformation with ID 'ci1' is not associated with Customer with ID '123' through 'contactInformation'"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: ContactInformation with ID 'ci1' is not associated with Customer with ID '123' through 'contactInformation'",
+          {
+            entity: "ContactInformation",
+            id: "ci1",
+            write: { entity: "Customer", id: "123" },
+            reason: "rowChanged"
+          }
         )
       ]);
     });
@@ -27241,8 +27990,13 @@ describe("Update with write conditions", () => {
       const e = await failureOf(update);
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Order with ID 'o1' is not associated with Customer with ID '123' through 'orders'"
+        new RelationshipConstraintError(
+          "ConditionalCheckFailed: Order with ID 'o1' is not associated with Customer with ID '123' through 'orders'",
+          {
+            entity: "Order",
+            id: "o1",
+            write: { entity: "Customer", id: "123" }
+          }
         )
       ]);
       expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -27500,8 +28254,9 @@ describe("Update with write conditions", () => {
       });
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Book with ID 'b2' is not linked to Author with ID '123' through 'books'"
+        new RelationshipConstraintError(
+          "ConditionalCheckFailed: Book with ID 'b2' is not linked to Author with ID '123' through 'books'",
+          { entity: "Book", id: "b2", write: { entity: "Author", id: "123" } }
         )
       ]);
       expect(mockTransactWriteCommand.mock.calls).toEqual([
@@ -27743,10 +28498,110 @@ describe("Update with write conditions", () => {
       const e = await failureOf(update);
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Category with ID 'c1' does not exist"
+        new EntityNotFoundError(
+          "ConditionalCheckFailed: Category with ID 'c1' does not exist",
+          { entity: "Category", id: "c1" }
         )
       ]);
+    });
+  });
+
+  describe("two foreign keys set to the same parent", () => {
+    const updateItem = (
+      foreignKeyAttribute: string,
+      nullableForeignKeyAttribute: string
+    ): Record<string, unknown> => ({
+      Update: {
+        TableName: "mock-table",
+        Key: {
+          PK: "MyClassWithAllAttributeTypes#123",
+          SK: "MyClassWithAllAttributeTypes"
+        },
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":foreignKeyAttribute": foreignKeyAttribute,
+          ":nullableForeignKeyAttribute": nullableForeignKeyAttribute,
+          ":UpdatedAt": "2023-10-16T03:31:35.918Z"
+        },
+        ExpressionAttributeNames: {
+          "#foreignKeyAttribute": "foreignKeyAttribute",
+          "#nullableForeignKeyAttribute": "nullableForeignKeyAttribute",
+          "#UpdatedAt": "UpdatedAt"
+        },
+        UpdateExpression:
+          "SET #foreignKeyAttribute = :foreignKeyAttribute, #nullableForeignKeyAttribute = :nullableForeignKeyAttribute, #UpdatedAt = :UpdatedAt"
+      }
+    });
+    const customerExists = (id: string): Record<string, unknown> => ({
+      ConditionCheck: {
+        TableName: "mock-table",
+        Key: { PK: `Customer#${id}`, SK: "Customer" },
+        ConditionExpression: "attribute_exists(PK)"
+      }
+    });
+
+    it("checks the shared parent's existence once, since DynamoDB rejects two checks on one row", async () => {
+      expect.assertions(1);
+
+      await MyClassWithAllAttributeTypes.update("123", {
+        foreignKeyAttribute: "c9",
+        nullableForeignKeyAttribute: "c9"
+      });
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [{ TransactItems: [updateItem("c9", "c9"), customerExists("c9")] }]
+      ]);
+    });
+
+    it("still checks each parent when the two keys reference different rows", async () => {
+      expect.assertions(1);
+
+      await MyClassWithAllAttributeTypes.update("123", {
+        foreignKeyAttribute: "c8",
+        nullableForeignKeyAttribute: "c9"
+      });
+
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              updateItem("c8", "c9"),
+              customerExists("c8"),
+              customerExists("c9")
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("reports a missing shared parent once, naming the update", async () => {
+      expect.assertions(1);
+
+      cancelTransactWrite([
+        { Code: "None" },
+        { Code: "ConditionalCheckFailed" }
+      ]);
+
+      const e = await MyClassWithAllAttributeTypes.update("123", {
+        foreignKeyAttribute: "c9",
+        nullableForeignKeyAttribute: "c9"
+      }).catch((error: unknown) => error);
+
+      expect(e).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Customer with ID 'c9' does not exist",
+              {
+                entity: "Customer",
+                id: "c9",
+                write: { entity: "MyClassWithAllAttributeTypes", id: "123" }
+              }
+            )
+          ],
+          "Failed Conditional Checks"
+        )
+      );
     });
   });
 
@@ -28104,11 +28959,154 @@ describe("Update with write conditions", () => {
       const e = await failureOf(update);
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update",
+          { entity: "Listing", id: "123", reason: "searchableValueChanged" }
         )
       ]);
       expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+    });
+
+    it("reports a changed searchable value with the pin's message when the update also moves the foreign key", async () => {
+      expect.assertions(3);
+
+      mockTransactGetItems.mockResolvedValueOnce({
+        Responses: [
+          {
+            Item: {
+              PK: "Store#789",
+              SK: "Store",
+              Id: "789",
+              Type: "Store",
+              Name: "New Store",
+              CreatedAt: "2024-01-01T00:00:00.000Z",
+              UpdatedAt: "2024-01-02T00:00:00.000Z"
+            }
+          }
+        ]
+      });
+      // The concurrent write changed the searchable value, the guarded
+      // attribute and so updatedAt: the searchable-value pin is compared
+      // ahead of the updatedAt pin and the condition
+      cancelTransactWrite([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: {
+            PK: { S: "Listing#123" },
+            SK: { S: "Listing" },
+            Description: { S: "A newer description" },
+            Category: { S: "Plates" },
+            StoreId: { S: "456" },
+            UpdatedAt: { S: "2023-10-03T00:00:00.000Z" }
+          }
+        },
+        { Code: "None" },
+        { Code: "None" },
+        { Code: "None" },
+        { Code: "None" }
+      ]);
+
+      const e = await failureOf(async () => {
+        await Listing.update(
+          "123",
+          { description: "The very same description", storeId: "789" },
+          { condition: { category: "Mugs" } }
+        );
+      });
+
+      expect(e.errors).toEqual([
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Listing with ID '123' does not exist or its searchable value was changed by a concurrent write — retry the update",
+          { entity: "Listing", id: "123", reason: "searchableValueChanged" }
+        )
+      ]);
+      expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
+      // The searchable-value pin sits ahead of the updatedAt pin, and both
+      // ahead of the consumer condition
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Update: {
+                  TableName: "search-table",
+                  Key: { PK: "Listing#123", SK: "Listing" },
+                  UpdateExpression:
+                    "SET #Description = :Description, #StoreId = :StoreId, #UpdatedAt = :UpdatedAt",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#Description = :wc2_Description) AND (#UpdatedAt = :wc3_UpdatedAt) AND (#Category = :wc1_Category1)",
+                  ExpressionAttributeNames: {
+                    "#Category": "Category",
+                    "#Description": "Description",
+                    "#StoreId": "StoreId",
+                    "#UpdatedAt": "UpdatedAt"
+                  },
+                  ExpressionAttributeValues: {
+                    ":Description": "The very same description",
+                    ":StoreId": "789",
+                    ":UpdatedAt": now,
+                    ":wc1_Category1": "Mugs",
+                    ":wc2_Description": "The very same description",
+                    ":wc3_UpdatedAt": "2023-10-02T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "search-table",
+                  Key: { PK: "Store#456", SK: "Listing#123" }
+                }
+              },
+              {
+                ConditionCheck: {
+                  TableName: "search-table",
+                  Key: { PK: "Store#789", SK: "Store" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#UpdatedAt = :wc4_UpdatedAt)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+                  ExpressionAttributeNames: { "#UpdatedAt": "UpdatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc4_UpdatedAt": "2024-01-02T00:00:00.000Z"
+                  }
+                }
+              },
+              {
+                Put: {
+                  TableName: "search-table",
+                  ConditionExpression: "attribute_not_exists(PK)",
+                  Item: {
+                    PK: "Store#789",
+                    SK: "Listing#123",
+                    Id: "123",
+                    Type: "Listing",
+                    Description: "The very same description",
+                    Category: "Mugs",
+                    StoreId: "789",
+                    CreatedAt: "2023-10-01T00:00:00.000Z",
+                    UpdatedAt: now
+                  }
+                }
+              },
+              {
+                Put: {
+                  TableName: "search-table",
+                  ConditionExpression: "attribute_exists(PK)",
+                  Item: {
+                    PK: "Listing#123",
+                    SK: "Store",
+                    Id: "789",
+                    Type: "Store",
+                    Name: "New Store",
+                    CreatedAt: "2024-01-01T00:00:00.000Z",
+                    UpdatedAt: "2024-01-02T00:00:00.000Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
     });
 
     it("reports a failed condition when the searchable value still holds", async () => {

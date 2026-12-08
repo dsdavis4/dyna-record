@@ -1,8 +1,11 @@
 import type DynaRecord from "../../DynaRecord.js";
 import {
-  type ConditionCheck,
+  type CheckFailureSpec,
+  type WriteIdentity,
   TransactGetBuilder,
-  TransactWriteBuilder
+  TransactWriteBuilder,
+  failedBeforeSending,
+  rowChanged
 } from "../../dynamo-utils/index.js";
 import type {
   SingleTargetBelongsToOrOwnedBy,
@@ -23,9 +26,10 @@ import {
   type UpdateExpressionClauses,
   type DocumentPathOperation,
   type CompiledWriteCondition,
-  type RowPin,
   attachWriteCondition,
+  belongsToLinkCondition,
   buildBelongsToLinkKey,
+  foreignKeyExistsCheck,
   compileWriteCondition,
   existingEntityRow,
   expressionBuilder,
@@ -51,7 +55,6 @@ import {
   type EntityAttributesInstance,
   type EntityAttributesOnly
 } from "../types.js";
-import { NotFoundError } from "../../errors.js";
 import { embedSearchableValue } from "../../embedding/embed.js";
 import {
   isBelongsToRelationship,
@@ -164,6 +167,29 @@ interface UpdateMetadata<T extends DynaRecord> {
 }
 
 /**
+ * The searchable value an update skipped embedding for, recorded so the
+ * check on it is added once every library item is queued
+ */
+interface SearchableValueCheck {
+  /**
+   * The canonical row's queued update item
+   */
+  canonicalUpdate: CanonicalUpdateItem;
+  /**
+   * The searchable attribute's table alias
+   */
+  alias: string;
+  /**
+   * The searchable value the skip matched against
+   */
+  value: string;
+  /**
+   * The entity's id
+   */
+  id: string;
+}
+
+/**
  * Represents an update operation for a DynaRecord-backed entity, handling both attribute updates and relationship consistency via denormalization.
  *
  * This class supports updating an existing entity and managing its relational links, specifically:
@@ -198,16 +224,23 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
   #writeCondition?: CompiledWriteCondition;
 
   /**
-   * The searchable-value pin of an update carrying a write condition, merged
-   * with the condition's guards once every library item is queued
+   * The searchable value an update skipped embedding for, checked on the
+   * canonical row once every library item is queued
    */
-  #searchableValuePin?: RowPin;
+  #searchableValueCheck?: SearchableValueCheck;
 
   /**
    * Whether the update adds, moves or clears a stored foreign key, so the
    * links it deletes and the copies it writes are chosen from its read
    */
   #changesForeignKey = false;
+
+  /**
+   * The referenced rows whose existence the update already checks, by type
+   * and id. Two foreign keys can reference the same row (EX: a transfer from
+   * a store to itself), and one transaction cannot hold two checks on it
+   */
+  readonly #checkedRows = new Set<string>();
 
   /**
    * The new parents the update copies into the entity's partition, by type
@@ -246,10 +279,10 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @param attributes - Partial set of entity attributes to update. Must be defined on the entity's model.
    * @param options - Optional operation options: the referentialIntegrityCheck flag, forceEmbed and a write condition.
    * @returns A promise that resolves to the set of updated attributes as applied to the entity.
-   * @throws If the entity does not exist, an error is thrown.
+   * @throws {TransactionWriteFailedError} Holding an {@link EntityNotFoundError} when the entity does not exist, whether the read finds it missing or the commit does, and a {@link ForeignKeyConstraintError} when a new parent does not exist.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
    * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not written together, or the type field names an entity the foreign key does not reference.
-   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when a polymorphic foreign key's stored pair, the entity's own row (for an update that changes a foreign key), or a new parent it copies changed between the read and the write.
+   * @throws {TransactionWriteFailedError} With an {@link OptimisticLockError}, when a polymorphic foreign key's stored pair, the entity's own row (for an update that changes a foreign key), a new parent it copies, a copy or link row the update maintains, or the searchable value it embedded changed between the read and the write.
    */
   public async run(
     id: string,
@@ -281,10 +314,12 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     const canonicalUpdate = this.buildUpdateItemTransaction(id, expression);
     this.#canonicalClauses = clauses;
     this.addStandaloneForeignKeyConditionChecks(
+      id,
       entityAttrs,
       referentialIntegrityCheck
     );
     this.addUnlinkedPolymorphicConditionChecks(
+      id,
       entityAttrs,
       referentialIntegrityCheck
     );
@@ -334,7 +369,15 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       pinPolymorphicForeignKeys(
         this.EntityClass,
         preFetch.entityPreUpdate,
-        this.transactionBuilder
+        this.transactionBuilder,
+        {
+          ...existingEntityRow(this.EntityClass, id),
+          missingRowFailure: this.ownRowMissing(
+            id,
+            `${this.EntityClass.name} with ID '${id}' does not exist`
+          )
+        },
+        this.ownRowWrite()
       );
     } else {
       // Relationship-free entities have no prefetch and therefore no stored
@@ -352,12 +395,8 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     // Guards and pins merge only once every library item is queued. The pins
     // on rows the update read come after the library's other pins, so those
     // keep reporting their own failures first
-    if (
-      this.#writeCondition !== undefined &&
-      this.#searchableValuePin !== undefined
-    ) {
-      const { row, pin } = this.#searchableValuePin;
-      this.transactionBuilder.addPin(row, pin);
+    if (this.#searchableValueCheck !== undefined) {
+      this.checkSearchableValue(this.#searchableValueCheck);
     }
 
     if (preFetch !== undefined) {
@@ -450,7 +489,10 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         parentId,
         preFetch.newParentItems[newParentKey(target.name, parentId)],
         this.transactionBuilder,
-        { allowMissingRow: !referentialIntegrityCheck }
+        {
+          allowMissingRow: !referentialIntegrityCheck,
+          write: { entity: this.EntityClass.name, id }
+        }
       );
     }
   }
@@ -483,11 +525,13 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
   /**
    * Adds condition checks for standalone foreign keys present in the update payload to ensure the referenced records exist.
    *
+   * @param id - The id of the entity being updated, the write each check names.
    * @param attributes - Partial entity attributes supplied to the update call.
    * @param referentialIntegrityCheck - Whether to perform referential integrity checks.
    * @private
    */
   private addStandaloneForeignKeyConditionChecks(
+    id: string,
     attributes: Partial<EntityAttributesOnly<DynaRecord>>,
     referentialIntegrityCheck: boolean
   ): void {
@@ -507,19 +551,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
       if (!isString(foreignKeyValue)) continue;
 
-      const foreignKey = foreignKeyValue;
-      const errMsg = `${target.name} with ID '${foreignKey}' does not exist`;
-
-      const conditionCheck: ConditionCheck = {
-        TableName: this.tableMetadata.name,
-        Key: {
-          [this.partitionKeyAlias]: target.partitionKeyValue(foreignKey),
-          [this.sortKeyAlias]: target.name
-        },
-        ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-      };
-
-      this.transactionBuilder.addConditionCheck(conditionCheck, errMsg);
+      this.buildEntityExistsCondition(target, foreignKeyValue, id);
     }
   }
 
@@ -529,11 +561,13 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * target's existence is checked with its new link; an uncovered one gets no
    * link, so it is checked here, as a standalone foreign key is.
    *
+   * @param entityId - The id of the entity being updated, the write each check names.
    * @param attributes - Partial entity attributes supplied to the update call.
    * @param referentialIntegrityCheck - Whether to perform referential integrity checks.
    * @private
    */
   private addUnlinkedPolymorphicConditionChecks(
+    entityId: string,
     attributes: Partial<EntityAttributesOnly<DynaRecord>>,
     referentialIntegrityCheck: boolean
   ): void {
@@ -542,7 +576,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     for (const { target, id } of this.entityMetadata.unlinkedPolymorphicParents(
       attributes
     )) {
-      this.buildEntityExistsCondition(target, id);
+      this.buildEntityExistsCondition(target, id, entityId);
     }
   }
 
@@ -559,7 +593,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @returns A promise that resolves to an object containing:
    *   - `entityPreUpdate`: The current state of the entity before updates.
    *   - `relatedEntities`: An array of related link entities.
-   * @throws If the entity does not exist, it throws a NotFoundError.
+   * @throws {TransactionWriteFailedError} Holding an {@link EntityNotFoundError} when the entity does not exist.
    * @private
    */
   private async preFetch(
@@ -666,7 +700,15 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     });
 
     if (self === undefined) {
-      throw new NotFoundError(`${this.EntityClass.name} does not exist: ${id}`);
+      throw failedBeforeSending(
+        [
+          this.ownRowMissing(
+            id,
+            `${this.EntityClass.name} does not exist: ${id}`
+          )
+        ],
+        this.transactionBuilder.transactWrite
+      );
     }
 
     return {
@@ -779,10 +821,50 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
 
     this.transactionBuilder.addUpdate(
       updateItem,
-      `${this.EntityClass.name} with ID '${id}' does not exist`
+      this.ownRowMissing(
+        id,
+        `${this.EntityClass.name} with ID '${id}' does not exist`
+      )
     );
 
     return updateItem;
+  }
+
+  /**
+   * What the update reports when the entity's row is missing, at its read or
+   * at commit: the write's own row is gone. Overridden by {@link UpdateDryRun},
+   * whose row is a child a parent delete clears rather than the write's own
+   * @param id - The id of the entity being updated
+   * @param message - The message, worded for where the row was found missing
+   * @returns The failure
+   */
+  protected ownRowMissing(id: string, message: string): CheckFailureSpec {
+    return {
+      kind: "entityNotFound",
+      entity: this.EntityClass.name,
+      id,
+      message
+    };
+  }
+
+  /**
+   * The write the update's checks on the entity's row are reported under when
+   * that row is not the write's own. Overridden by {@link UpdateDryRun}, whose
+   * row is a child a parent delete clears
+   * @returns The write, or undefined for the entity's own update
+   */
+  protected ownRowWrite(): WriteIdentity | undefined {
+    return undefined;
+  }
+
+  /**
+   * The `write` field of a failure on a row the update maintains for the
+   * entity: present only when the entity's row is not the write's own
+   * @returns The field to spread into the failure spec
+   */
+  private ownRowWriteField(): { write?: WriteIdentity } {
+    const write = this.ownRowWrite();
+    return write === undefined ? {} : { write };
   }
 
   /**
@@ -883,14 +965,9 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * condition fails this write loudly instead; a retry re-reads, sees the
    * changed value, and embeds.
    *
-   * The update expression already SETs the searchable attribute to the very
-   * value the skip matched against, so the condition reuses that expression
-   * name and value — the pin adds no request bytes.
-   *
-   * An update carrying a write condition registers the pin with the
-   * transaction instead, merged with the condition's guards, so a cancellation whose returned row holds another
-   * searchable value is reported with this pin's message rather than as a
-   * failed write condition. An unconditioned update's command is unchanged.
+   * The check is recorded here and added once every library item is queued,
+   * when it is known whether the canonical row carries other pins; see
+   * {@link checkSearchableValue}.
    *
    * @param canonicalUpdate - The canonical row's queued update item.
    * @param alias - The searchable attribute's table alias.
@@ -904,17 +981,49 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     value: string,
     id: string
   ): void {
-    const failureMessage = `${this.EntityClass.name} with ID '${id}' does not exist or its searchable value was changed by a concurrent write — retry the update`;
+    this.#searchableValueCheck = { canonicalUpdate, alias, value, id };
+  }
 
-    if (this.#writeCondition !== undefined) {
-      this.#searchableValuePin = {
-        row: existingEntityRow(this.EntityClass, id),
-        pin: { attribute: alias, value, failureMessage }
-      };
-      this.transactionBuilder.overrideConditionFailedMsg(
-        canonicalUpdate,
-        failureMessage
-      );
+  /**
+   * Adds the searchable-value check recorded by
+   * {@link pinSearchableValueCondition} to the canonical row.
+   *
+   * When the canonical row carries a write condition or an `updatedAt` pin,
+   * the check is merged as a pin ahead of the `updatedAt` pin: a concurrent
+   * change to the searchable value also changes `updatedAt`, so a cancellation
+   * is reported as the searchable change only if this pin is compared first.
+   * Otherwise the check is ANDed onto the canonical update, which asks for the
+   * old row on failure so a missing row can be told from a changed value.
+   * @param check - The canonical update, the searchable attribute's alias, the value matched against, and the entity id
+   * @private
+   */
+  private checkSearchableValue(check: SearchableValueCheck): void {
+    const { canonicalUpdate, alias, value, id } = check;
+    const message = `${this.EntityClass.name} with ID '${id}' does not exist or its searchable value was changed by a concurrent write — retry the update`;
+    const entity = this.EntityClass.name;
+
+    this.transactionBuilder.overrideConditionFailure(canonicalUpdate, {
+      kind: "searchableValue",
+      entity,
+      id,
+      message
+    });
+
+    const pinsOwnRow =
+      this.#writeCondition !== undefined ||
+      (this.#changesForeignKey && this.pinsOwnRowWhenForeignKeyChanges());
+    if (pinsOwnRow) {
+      this.transactionBuilder.addPin(existingEntityRow(this.EntityClass, id), {
+        attribute: alias,
+        value,
+        failure: {
+          kind: "optimisticLock",
+          reason: "searchableValueChanged",
+          entity,
+          id,
+          message
+        }
+      });
       return;
     }
 
@@ -925,11 +1034,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       canonicalUpdate.ConditionExpression === undefined
         ? `${attrName} = ${attrValue}`
         : `${canonicalUpdate.ConditionExpression} AND ${attrName} = ${attrValue}`;
-
-    this.transactionBuilder.overrideConditionFailedMsg(
-      canonicalUpdate,
-      failureMessage
-    );
+    canonicalUpdate.ReturnValuesOnConditionCheckFailure = "ALL_OLD";
   }
 
   /**
@@ -1055,7 +1160,6 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
             foreignKey,
             newBelongsToEntityLookup,
             "attribute_not_exists",
-            `${this.EntityClass.name} already has an associated ${relMeta.target.name}`,
             referentialIntegrityCheck
           );
         } else if (isRemovingForeignKey) {
@@ -1147,7 +1251,6 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
             plan.add.foreignKey,
             newBelongsToEntityLookup,
             "attribute_not_exists",
-            `${this.EntityClass.name} already has an associated ${plan.add.rel.target.name}`,
             referentialIntegrityCheck
           );
         }
@@ -1182,12 +1285,20 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       foreignKey
     );
 
-    this.transactionBuilder.addUpdate({
-      TableName: tableName,
-      Key: newKey,
-      ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`,
-      ...updateExpression
-    });
+    this.transactionBuilder.addUpdate(
+      {
+        TableName: tableName,
+        Key: newKey,
+        ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`,
+        ...updateExpression
+      },
+      rowChanged({
+        entity: this.EntityClass.name,
+        id: entityId,
+        ...this.ownRowWriteField(),
+        message: `${relMeta.target.name} with ID '${foreignKey}' no longer holds its link to ${this.EntityClass.name} with ID '${entityId}': it was changed by a concurrent write`
+      })
+    );
   }
 
   /**
@@ -1198,8 +1309,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @param relMeta
    * @param foreignKey
    * @param newBelongsToEntityLookup
-   * @param persistToSelfCondition
-   * @param persistToSelfConditionErrMessage
+   * @param persistToSelfCondition - Whether the copy in the entity's own partition must be absent (a parent added) or present (a parent replaced)
    * @param referentialIntegrityCheck - Whether to perform referential integrity checks.
    * @private
    */
@@ -1209,14 +1319,17 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     foreignKey: string,
     newBelongsToEntityLookup: BelongsToEntityLookup,
     persistToSelfCondition: "attribute_not_exists" | "attribute_exists",
-    persistToSelfConditionErrMessage?: string,
     referentialIntegrityCheck: boolean = true
   ): void {
     this.#changesForeignKey = true;
 
     // Ensure that the new foreign key is valid and exists
     if (referentialIntegrityCheck) {
-      this.buildEntityExistsCondition(relMeta.target, foreignKey);
+      this.buildEntityExistsCondition(
+        relMeta.target,
+        foreignKey,
+        updatedEntity.id
+      );
     }
 
     // Denormalize entity being updated to foreign partition
@@ -1233,8 +1346,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         relMeta,
         foreignKey,
         newBelongsToEntityLookup,
-        persistToSelfCondition,
-        persistToSelfConditionErrMessage
+        persistToSelfCondition
       );
     }
   }
@@ -1243,23 +1355,22 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * Builds a condition check that an entity exists
    * @param target - The entity's class
    * @param id - The entity's id
+   * @param entityId - The id of the entity being updated, the write the check names
    */
   private buildEntityExistsCondition(
     target: EntityClass<DynaRecord>,
-    id: string
+    id: string,
+    entityId: string
   ): void {
-    const errMsg = `${target.name} with ID '${id}' does not exist`;
+    const row = `${target.name}#${id}`;
+    if (this.#checkedRows.has(row)) return;
+    this.#checkedRows.add(row);
 
-    const conditionCheck: ConditionCheck = {
-      TableName: this.tableMetadata.name,
-      Key: {
-        [this.partitionKeyAlias]: target.partitionKeyValue(id),
-        [this.sortKeyAlias]: target.name
-      },
-      ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-    };
-
-    this.transactionBuilder.addConditionCheck(conditionCheck, errMsg);
+    const { conditionCheck, failure } = foreignKeyExistsCheck(target, id, {
+      entity: this.EntityClass.name,
+      id: entityId
+    });
+    this.transactionBuilder.addConditionCheck(conditionCheck, failure);
   }
 
   /**
@@ -1280,13 +1391,20 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       foreignKey
     );
     const tableItem = entityToTableItem(this.EntityClass, updatedEntity);
+    const { condition, failure } = belongsToLinkCondition(
+      this.EntityClass,
+      updatedEntity.id,
+      relMeta,
+      foreignKey,
+      "update"
+    );
     this.transactionBuilder.addPut(
       {
         TableName: this.tableMetadata.name,
         Item: { ...tableItem, ...key },
-        ConditionExpression: `attribute_not_exists(${this.partitionKeyAlias})`
+        ...condition
       },
-      `${relMeta.target.name} with id: ${foreignKey} already has an associated ${this.EntityClass.name}`
+      failure
     );
   }
 
@@ -1296,21 +1414,28 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
    * @param relMeta
    * @param foreignKey
    * @param newBelongsToEntityLookup
-   * @param persistToSelfCondition
-   * @param persistToSelfConditionErrMessage
+   * @param persistToSelfCondition - Whether the copy must be absent (a parent added) or present (a parent replaced). Either failing means another writer changed the entity's parent after the read
    */
   private buildAddForeignEntityToSelfTransaction(
     updatedEntity: PartialEntityWithId,
     relMeta: BelongsToRelationship,
     foreignKey: string,
     newBelongsToEntityLookup: BelongsToEntityLookup,
-    persistToSelfCondition: "attribute_not_exists" | "attribute_exists",
-    persistToSelfConditionErrMessage?: string
+    persistToSelfCondition: "attribute_not_exists" | "attribute_exists"
   ): void {
     const lookupKey = newParentKey(relMeta.target.name, foreignKey);
     if (!(lookupKey in newBelongsToEntityLookup)) {
-      throw new NotFoundError(
-        `${relMeta.target.name} does not exist: ${foreignKey}`
+      throw failedBeforeSending(
+        [
+          {
+            kind: "foreignKeyConstraint",
+            entity: relMeta.target.name,
+            id: foreignKey,
+            write: { entity: this.EntityClass.name, id: updatedEntity.id },
+            message: `${relMeta.target.name} does not exist: ${foreignKey}`
+          }
+        ],
+        this.transactionBuilder.transactWrite
       );
     }
 
@@ -1334,7 +1459,18 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         Item: { ...linkedRecordTableItem, ...key },
         ConditionExpression: `${persistToSelfCondition}(${this.partitionKeyAlias})`
       },
-      persistToSelfConditionErrMessage
+      rowChanged({
+        entity: relMeta.target.name,
+        id: foreignKey,
+        write: this.ownRowWrite() ?? {
+          entity: this.EntityClass.name,
+          id: updatedEntity.id
+        },
+        message:
+          persistToSelfCondition === "attribute_not_exists"
+            ? `${this.EntityClass.name} already has an associated ${relMeta.target.name}`
+            : `${this.EntityClass.name} with ID '${updatedEntity.id}' no longer holds its copy of ${relMeta.target.name}: it was changed by a concurrent write`
+      })
     );
   }
 
@@ -1377,7 +1513,12 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
           TableName: this.tableMetadata.name,
           Key: oldKeysToSelf
         },
-        `Failed to delete denormalized record with keys: ${JSON.stringify(oldKeysToSelf)}`
+        rowChanged({
+          entity: this.EntityClass.name,
+          id: entityId,
+          ...this.ownRowWriteField(),
+          message: `Failed to delete denormalized record with keys: ${JSON.stringify(oldKeysToSelf)}`
+        })
       );
     }
 
@@ -1386,7 +1527,12 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
         TableName: this.tableMetadata.name,
         Key: oldKeysToForeignEntity
       },
-      `Failed to delete denormalized record with keys: ${JSON.stringify(oldKeysToForeignEntity)}`
+      rowChanged({
+        entity: this.EntityClass.name,
+        id: entityId,
+        ...this.ownRowWriteField(),
+        message: `Failed to delete denormalized record with keys: ${JSON.stringify(oldKeysToForeignEntity)}`
+      })
     );
   }
 
@@ -1427,7 +1573,6 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
       newForeignKey,
       newBelongsToEntityLookup,
       "attribute_exists",
-      undefined,
       referentialIntegrityCheck
     );
   }
@@ -1462,7 +1607,12 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
           ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`,
           ...expression
         },
-        `${entity.constructor.name} (${entity.id}) is not associated with ${this.EntityClass.name} (${entityId})`
+        rowChanged({
+          entity: this.EntityClass.name,
+          id: entityId,
+          ...this.ownRowWriteField(),
+          message: `${entity.constructor.name} (${entity.id}) is not associated with ${this.EntityClass.name} (${entityId})`
+        })
       );
     });
   }

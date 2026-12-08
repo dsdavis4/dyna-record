@@ -13,12 +13,12 @@ import {
   StringAttribute
 } from "../../src/decorators/index.js";
 import {
-  ConditionalCheckFailedError,
+  ForeignKeyConstraintError,
+  OptimisticLockError,
   TransactionWriteFailedError,
   WriteConditionFailedError
 } from "../../src/dynamo-utils/index.js";
 import {
-  NotFoundError,
   NullConstraintViolationError,
   ValidationError
 } from "../../src/index.js";
@@ -552,6 +552,49 @@ describe("Transact", () => {
     });
   });
 
+  describe("a write condition whose target is missing before sending", () => {
+    it("names the failing write's position, as a failure found at commit does", async () => {
+      expect.assertions(3);
+
+      mockQuery
+        .mockResolvedValueOnce({ Items: [basket("b1")] })
+        .mockResolvedValueOnce({
+          Items: [{ ...basket("b9"), ShopperId: undefined }]
+        });
+
+      const e = await MockTable.transact([
+        Basket.prepare().update("b1", { label: "monthly" }),
+        Basket.prepare().update(
+          "b9",
+          { label: "gifts" },
+          { condition: { shopper: { status: "active" } } }
+        )
+      ]).catch((error: unknown) => error);
+
+      expect(e).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new WriteConditionFailedError(
+              "Write condition failed on Basket with ID 'b9': relationship 'shopper' references no Shopper",
+              {
+                entity: "Basket",
+                id: "b9",
+                guards: [{ kind: "relationship", name: "shopper" }],
+                transactWrites: [{ index: 1, label: "Basket.update" }]
+              }
+            )
+          ],
+          "Failed Validations"
+        )
+      );
+      expect(mockSend.mock.calls.map(([command]) => command.name)).toEqual([
+        "QueryCommand",
+        "QueryCommand"
+      ]);
+      expect(mockTransactWriteItems.mock.calls).toEqual([]);
+    });
+  });
+
   describe("merging the checks the library adds", () => {
     it("sends one existence check and one pin on a parent two creates both copy (AE2)", async () => {
       expect.assertions(2);
@@ -890,8 +933,18 @@ describe("Transact", () => {
       expect(error).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Shopper with ID 's1' was changed by a concurrent write after it was read"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Shopper with ID 's1' was changed by a concurrent write after it was read",
+              {
+                entity: "Shopper",
+                id: "s1",
+                write: { entity: "GiftCard", id: "g2" },
+                transactWrites: [
+                  { index: 0, label: "GiftCard.create" },
+                  { index: 1, label: "GiftCard.create" }
+                ],
+                reason: "rowChanged"
+              }
             )
           ],
           "Failed Conditional Checks"
@@ -1606,7 +1659,8 @@ describe("Transact", () => {
               {
                 entity: "Order",
                 id: "o1",
-                guards: [{ kind: "relationship", name: "customer" }]
+                guards: [{ kind: "relationship", name: "customer" }],
+                transactWrites: [{ index: 0, label: "Order.update" }]
               }
             ),
             new WriteConditionFailedError(
@@ -1614,7 +1668,8 @@ describe("Transact", () => {
               {
                 entity: "PaymentMethod",
                 id: "pm2",
-                guards: [{ kind: "relationship", name: "customer" }]
+                guards: [{ kind: "relationship", name: "customer" }],
+                transactWrites: [{ index: 1, label: "PaymentMethod.update" }]
               }
             )
           ],
@@ -3491,7 +3546,23 @@ describe("Transact", () => {
       ]).catch((e: unknown) => e);
 
       expect(error).toEqual(
-        new NotFoundError("Entities not found: (Member: ann@example.com)")
+        new TransactionWriteFailedError(
+          [
+            new ForeignKeyConstraintError(
+              "Member with ID 'ann@example.com' does not exist",
+              {
+                entity: "Member",
+                id: "ann@example.com",
+                write: {
+                  entity: "MemberBrand",
+                  id: "brandId=br1, memberId=ann@example.com"
+                },
+                transactWrites: [{ index: 1, label: "MemberBrand.create" }]
+              }
+            )
+          ],
+          "Failed Validations"
+        )
       );
       // Only the link's read was sent; the transaction never was
       expect(mockSend.mock.calls).toEqual([
@@ -3574,7 +3645,8 @@ describe("Transact", () => {
           {
             entity: "Basket",
             id: "b1",
-            guards: [{ kind: "relationship", name: "shopper" }]
+            guards: [{ kind: "relationship", name: "shopper" }],
+            transactWrites: [{ index: 0, label: "Basket.update" }]
           }
         ),
         new WriteConditionFailedError(
@@ -3582,7 +3654,8 @@ describe("Transact", () => {
           {
             entity: "GiftCard",
             id: "g1",
-            guards: [{ kind: "relationship", name: "shopper" }]
+            guards: [{ kind: "relationship", name: "shopper" }],
+            transactWrites: [{ index: 1, label: "GiftCard.update" }]
           }
         )
       ],
@@ -3638,8 +3711,17 @@ describe("Transact", () => {
       expect(error).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Shopper with ID 's1' does not exist"
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Shopper with ID 's1' does not exist",
+              {
+                entity: "Shopper",
+                id: "s1",
+                write: { entity: "Basket", id: "b1" },
+                transactWrites: [
+                  { index: 0, label: "Basket.update" },
+                  { index: 1, label: "GiftCard.update" }
+                ]
+              }
             )
           ],
           "Failed Conditional Checks"
@@ -3676,8 +3758,18 @@ describe("Transact", () => {
       expect(error).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Shopper with ID 's1' was changed by a concurrent write after it was read"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Shopper with ID 's1' was changed by a concurrent write after it was read",
+              {
+                entity: "Shopper",
+                id: "s1",
+                write: { entity: "GiftCard", id: "g2" },
+                transactWrites: [
+                  { index: 0, label: "GiftCard.create" },
+                  { index: 1, label: "Basket.update" }
+                ],
+                reason: "rowChanged"
+              }
             )
           ],
           "Failed Conditional Checks"
@@ -3719,7 +3811,8 @@ describe("Transact", () => {
               {
                 entity: "ShopperBrand",
                 id: "brandId=br1, shopperId=s1",
-                guards: [{ kind: "foreignKey", name: "brandId" }]
+                guards: [{ kind: "foreignKey", name: "brandId" }],
+                transactWrites: [{ index: 1, label: "ShopperBrand.create" }]
               }
             )
           ],

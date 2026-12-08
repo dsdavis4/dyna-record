@@ -38,6 +38,11 @@ import type {
   UpdateOperationOptions,
   WriteCondition,
   WriteConditionFailure,
+  WriteIdentity,
+  TransactWritePosition,
+  CheckFailure,
+  OptimisticLockFailure,
+  OptimisticLockReason,
   WriteConditionGuard
 } from "../index.js";
 import type { EntityClass } from "../src/types.js";
@@ -86,13 +91,18 @@ const publicRuntimeExports = [
   "reservedVectorAttributePrefix",
   "isValidVectorAttributeName",
   // Errors a consumer catches
-  "NotFoundError",
   "ValidationError",
   "FilterError",
   "EmbeddingError",
   "NullConstraintViolationError",
   "ConditionalCheckFailedError",
   "WriteConditionFailedError",
+  "UniqueConstraintError",
+  "HasOneConstraintError",
+  "EntityNotFoundError",
+  "ForeignKeyConstraintError",
+  "OptimisticLockError",
+  "RelationshipConstraintError",
   "TransactionWriteFailedError"
 ];
 
@@ -121,6 +131,18 @@ type PublicWriteConditionTypes = [
   JoinTableDeleteOptions<JoinTable<DynaRecord, DynaRecord>>,
   WriteConditionGuard,
   WriteConditionFailure
+];
+
+/**
+ * The type-only exports of failed-check errors, which a consumer names when
+ * classifying a failure. Named here for the same reason as the list above.
+ */
+type PublicCheckFailureTypes = [
+  WriteIdentity,
+  TransactWritePosition,
+  CheckFailure,
+  OptimisticLockFailure,
+  OptimisticLockReason
 ];
 
 /**
@@ -177,6 +199,14 @@ describe("the public entry point", () => {
     expect.assertions(1);
 
     const types: PublicWriteConditionTypes | undefined = undefined;
+
+    expect(types).toBeUndefined();
+  });
+
+  it("exports the failed-check error types", () => {
+    expect.assertions(1);
+
+    const types: PublicCheckFailureTypes | undefined = undefined;
 
     expect(types).toBeUndefined();
   });

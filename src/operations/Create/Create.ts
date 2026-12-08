@@ -6,7 +6,6 @@ import type {
   EntityClass
 } from "../../types.js";
 import {
-  type ConditionCheck,
   TransactGetBuilder,
   TransactWriteBuilder
 } from "../../dynamo-utils/index.js";
@@ -15,7 +14,9 @@ import { ValidationError } from "../../errors.js";
 import OperationBase from "../OperationBase.js";
 import {
   extractForeignKeyFromEntity,
+  belongsToLinkCondition,
   buildBelongsToLinkKey,
+  foreignKeyExistsCheck,
   attachWriteCondition,
   compileWriteCondition,
   pinUpdatedAt
@@ -71,6 +72,13 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
   readonly #transactionBuilder: TransactWriteBuilder;
 
   /**
+   * The referenced rows whose existence the create already checks, by type
+   * and id. Two foreign keys can reference the same row (EX: a transfer from
+   * a store to itself), and one transaction cannot hold two checks on it
+   */
+  readonly #checkedRows = new Set<string>();
+
+  /**
    * @param Entity - The entity being created
    * @param transactionBuilder - The transaction to queue the create into. Defaults to a transaction of its own
    */
@@ -101,11 +109,11 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * @param attributes - Attributes to initialize the new entity. Must be defined on the model and valid per schema constraints.
    * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition.
    * @returns A promise that resolves to the newly created entity with all attributes, including automatically set fields.
-   * @throws If the entity already exists, a uniqueness violation error is raised.
-   * @throws If a required foreign key does not correspond to an existing entity, an error is raised (unless referentialIntegrityCheck is false). A polymorphic foreign key's parent is checked under the type its type field names.
+   * @throws {TransactionWriteFailedError} With a {@link UniqueConstraintError} when the entity already exists, or when a has-one parent's link is already held by this entity, and a {@link HasOneConstraintError} when it is held by a different child.
+   * @throws {TransactionWriteFailedError} With a {@link ForeignKeyConstraintError} when a required foreign key does not correspond to an existing entity (unless referentialIntegrityCheck is false). A polymorphic foreign key's parent is checked under the type its type field names.
    * @throws {ValidationError} Before anything is read or written, when a polymorphic foreign key and its type field are not set together, are passed as `null` (leave both out for no parent), or the type field names an entity the foreign key does not reference.
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
-   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when a parent copied into the new entity's partition changed between the read and the write.
+   * @throws {TransactionWriteFailedError} With an {@link OptimisticLockError}, when a parent copied into the new entity's partition changed between the read and the write.
    */
   public async run(
     attributes: CreateOptions<T>,
@@ -170,11 +178,12 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
 
     // If there are any belongs-to relationships, add the inverse link records into the new entity's partition
     if (parents.length > 0) {
-      this.buildAddBelongsToLinkToSelfTransactions(
+      this.buildAddBelongsToLinkToSelfTransactions(reservedAttrs.id, parents);
+      this.pinCopiedParents(
         reservedAttrs.id,
-        parents.map(({ item }) => item)
+        parents,
+        referentialIntegrityCheck
       );
-      this.pinCopiedParents(parents, referentialIntegrityCheck);
     }
 
     // Patch the vector onto the canonical Put item only, under the owning
@@ -323,10 +332,12 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
       Item: tableItem,
       ConditionExpression: `attribute_not_exists(${this.partitionKeyAlias})`
     };
-    this.#transactionBuilder.addPut(
-      putExpression,
-      `${this.EntityClass.name} with id: ${id} already exists`
-    );
+    this.#transactionBuilder.addPut(putExpression, {
+      kind: "uniqueConstraint",
+      entity: this.EntityClass.name,
+      id,
+      message: `${this.EntityClass.name} with id: ${id} already exists`
+    });
   }
 
   /**
@@ -358,7 +369,8 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
         if (referentialIntegrityCheck) {
           this.buildRelationshipExistsConditionTransaction(
             relMeta.target,
-            foreignKey
+            foreignKey,
+            entityData.id
           );
         }
 
@@ -368,14 +380,20 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
           relMeta,
           foreignKey
         );
-
+        const { condition, failure } = belongsToLinkCondition(
+          this.EntityClass,
+          entityData.id,
+          relMeta,
+          foreignKey,
+          "create"
+        );
         this.#transactionBuilder.addPut(
           {
             TableName: tableName,
             Item: { ...tableItem, ...key },
-            ConditionExpression: `attribute_not_exists(${this.partitionKeyAlias})`
+            ...condition
           },
-          `${relMeta.target.name} with id: ${foreignKey} already has an associated ${this.EntityClass.name}`
+          failure
         );
       }
     }
@@ -407,19 +425,11 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
 
       if (!isString(foreignKeyValue)) continue;
 
-      const foreignKey = foreignKeyValue;
-      const errMsg = `${target.name} with ID '${foreignKey}' does not exist`;
-
-      const conditionCheck: ConditionCheck = {
-        TableName: this.tableMetadata.name,
-        Key: {
-          [this.partitionKeyAlias]: target.partitionKeyValue(foreignKey),
-          [this.sortKeyAlias]: target.name
-        },
-        ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-      };
-
-      this.#transactionBuilder.addConditionCheck(conditionCheck, errMsg);
+      this.buildRelationshipExistsConditionTransaction(
+        target,
+        foreignKeyValue,
+        entityData.id
+      );
     }
   }
 
@@ -442,7 +452,11 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
     for (const { target, id } of this.entityMetadata.unlinkedPolymorphicParents(
       entityData
     )) {
-      this.buildRelationshipExistsConditionTransaction(target, id);
+      this.buildRelationshipExistsConditionTransaction(
+        target,
+        id,
+        entityData.id
+      );
     }
   }
 
@@ -533,25 +547,24 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    *
    * @param target - The entity the foreign key references.
    * @param relationshipId - The foreign key value referencing the related entity.
+   * @param entityId - The id of the entity being created, the write the check names.
    * @private
    */
   private buildRelationshipExistsConditionTransaction(
     target: EntityClass<DynaRecord>,
-    relationshipId: string
+    relationshipId: string,
+    entityId: string
   ): void {
-    const { name: tableName } = this.tableMetadata;
-    const errMsg = `${target.name} with ID '${relationshipId}' does not exist`;
+    const row = `${target.name}#${relationshipId}`;
+    if (this.#checkedRows.has(row)) return;
+    this.#checkedRows.add(row);
 
-    const conditionCheck: ConditionCheck = {
-      TableName: tableName,
-      Key: {
-        [this.partitionKeyAlias]: target.partitionKeyValue(relationshipId),
-        [this.sortKeyAlias]: target.name
-      },
-      ConditionExpression: `attribute_exists(${this.partitionKeyAlias})`
-    };
-
-    this.#transactionBuilder.addConditionCheck(conditionCheck, errMsg);
+    const { conditionCheck, failure } = foreignKeyExistsCheck(
+      target,
+      relationshipId,
+      { entity: this.EntityClass.name, id: entityId }
+    );
+    this.#transactionBuilder.addConditionCheck(conditionCheck, failure);
   }
 
   /**
@@ -562,17 +575,21 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * Without the referential integrity check a parent is never required to
    * exist, so its pin also holds when the parent was deleted since it was
    * read. A parent missing at read time was not copied, and is not pinned.
+   * @param entityId - The id of the entity being created, the write each pin names
    * @param parents - The parents as read, which were copied
    * @param referentialIntegrityCheck - Whether the create requires its parents to exist
    * @private
    */
   private pinCopiedParents(
+    entityId: string,
     parents: ReadParent[],
     referentialIntegrityCheck: boolean
   ): void {
+    const write = { entity: this.EntityClass.name, id: entityId };
     parents.forEach(({ target, id, item }) => {
       pinUpdatedAt(target, id, item, this.#transactionBuilder, {
-        allowMissingRow: !referentialIntegrityCheck
+        allowMissingRow: !referentialIntegrityCheck,
+        write
       });
     });
   }
@@ -586,17 +603,17 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
    * - Ensures these link records don't already exist.
    *
    * @param entityId - The newly created entity's ID.
-   * @param belongsToTableItems - The table items representing each related "BelongsTo" entity.
+   * @param parents - Each related "BelongsTo" entity as read, with its id and its row.
    * @private
    */
   private buildAddBelongsToLinkToSelfTransactions(
     entityId: string,
-    belongsToTableItems: DynamoTableItem[]
+    parents: ReadParent[]
   ): void {
     const pk = this.EntityClass.partitionKeyValue(entityId);
     const typeAlias = this.tableMetadata.defaultAttributes.type.alias;
 
-    belongsToTableItems.forEach(tableItem => {
+    parents.forEach(({ id: parentId, item: tableItem }) => {
       const relationshipType = tableItem[typeAlias] as string;
 
       const key: DynamoTableItem = {
@@ -615,8 +632,13 @@ class Create<T extends DynaRecord> extends OperationBase<T> {
           Item: { ...denormalizedItem, ...key },
           ConditionExpression: `attribute_not_exists(${this.partitionKeyAlias})`
         },
-
-        `${this.EntityClass.name} already has an associated ${relationshipType}`
+        {
+          kind: "uniqueConstraint",
+          entity: relationshipType,
+          id: parentId,
+          write: { entity: this.EntityClass.name, id: entityId },
+          message: `${this.EntityClass.name} already has an associated ${relationshipType}`
+        }
       );
     });
   }

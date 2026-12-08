@@ -1,7 +1,10 @@
 import type DynaRecord from "../../DynaRecord.js";
-import type {
-  TransactConditionRow,
-  TransactWriteBuilder
+import {
+  type CheckFailureSpec,
+  type TransactConditionRow,
+  type TransactWriteBuilder,
+  type WriteIdentity,
+  rowChanged
 } from "../../dynamo-utils/index.js";
 import Metadata from "../../metadata/index.js";
 import type { DynamoTableItem, EntityClass } from "../../types.js";
@@ -12,11 +15,13 @@ import { existingEntityRow } from "./writeConditions.js";
  * How {@link pinUpdatedAt} pins a row
  *
  * @property {boolean} [allowMissingRow] - The pin also holds when the row no longer exists. Set for a parent read with `referentialIntegrityCheck: false`, which never requires the parent to exist
- * @property {TransactConditionRow} [row] - The row to pin, with the message reported when it is missing at commit. Defaults to the entity's own row with a not-found message
+ * @property {TransactConditionRow} [row] - The row to pin, with what it reports when it is missing at commit. Defaults to the entity's row, reported as not found, or as a broken foreign key when `write` is set
+ * @property {WriteIdentity} [write] - The write that read the row, when the row is not that write's own, such as a parent it copies
  */
 export interface UpdatedAtPinOptions {
   allowMissingRow?: boolean;
   row?: TransactConditionRow;
+  write?: WriteIdentity;
 }
 
 /**
@@ -55,12 +60,20 @@ export const pinUpdatedAt = (
 
   if (storedUpdatedAt !== undefined && !isString(storedUpdatedAt)) return;
 
-  transactionBuilder.addPin(options.row ?? existingEntityRow(Target, id), {
-    attribute: alias,
-    ...(isString(storedUpdatedAt) && { value: storedUpdatedAt }),
-    ...(options.allowMissingRow === true && { allowMissingRow: true }),
-    failureMessage: `${Target.name} with ID '${id}' was changed by a concurrent write after it was read`
-  });
+  transactionBuilder.addPin(
+    options.row ?? existingEntityRow(Target, id, options.write),
+    {
+      attribute: alias,
+      ...(isString(storedUpdatedAt) && { value: storedUpdatedAt }),
+      ...(options.allowMissingRow === true && { allowMissingRow: true }),
+      failure: rowChanged({
+        entity: Target.name,
+        id,
+        ...(options.write !== undefined && { write: options.write }),
+        message: `${Target.name} with ID '${id}' was changed by a concurrent write after it was read`
+      })
+    }
+  );
 };
 
 /**
@@ -77,13 +90,21 @@ export const concurrentlyDeletedRow = (
   id: string
 ): TransactConditionRow => ({
   ...existingEntityRow(Target, id),
-  missingRowMessage: `${Target.name} with ID '${id}' was deleted by a concurrent write after it was read`
+  missingRowFailure: {
+    kind: "entityNotFound",
+    entity: Target.name,
+    id,
+    message: `${Target.name} with ID '${id}' was deleted by a concurrent write after it was read`
+  }
 });
 
 /**
  * Pins, on a child's row, that the child still references the parent being
  * deleted: its foreign key holds the parent's id, and for a polymorphic
  * foreign key its type field holds the parent's type.
+ *
+ * Either failure, the child having moved or the child being gone, is a
+ * concurrent change: running the delete again reads the children anew.
  *
  * A parent delete clears each child it found in its own partition, and the
  * clear reads the child again just before it is built. A child that moved to
@@ -108,20 +129,31 @@ export const pinParentReference = (
 ): void => {
   const { attributes } = Metadata.getEntity(Child.name);
   const foreignKeyMeta = attributes[foreignKey];
-  const row = existingEntityRow(Child, childId);
-  const failureMessage = `${Child.name} with ID '${childId}' no longer references ${Parent.name} with ID '${parentId}': it was changed by a concurrent write`;
+  const failure: CheckFailureSpec = rowChanged({
+    entity: Child.name,
+    id: childId,
+    write: { entity: Parent.name, id: parentId },
+    message: `${Child.name} with ID '${childId}' no longer references ${Parent.name} with ID '${parentId}': it was changed by a concurrent write`
+  });
+  const row = {
+    ...existingEntityRow(Child, childId),
+    missingRowFailure: {
+      ...failure,
+      message: `${Child.name} with ID '${childId}' does not exist`
+    }
+  };
 
   transactionBuilder.addPin(row, {
     attribute: foreignKeyMeta.alias,
     value: parentId,
-    failureMessage
+    failure
   });
 
   if (foreignKeyMeta.typeField !== undefined) {
     transactionBuilder.addPin(row, {
       attribute: attributes[foreignKeyMeta.typeField].alias,
       value: Parent.name,
-      failureMessage
+      failure
     });
   }
 };

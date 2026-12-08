@@ -10,3 +10,4 @@ export * from "./TransactWriteBuilder.js";
 export * from "./TransactGetBuilder.js";
 export * from "./errors.js";
 export * from "./types.js";
+export * from "./checkFailure.js";

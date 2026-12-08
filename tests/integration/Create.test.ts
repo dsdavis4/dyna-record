@@ -51,8 +51,11 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { generateId } from "../../src/id.js";
 import {
-  ConditionalCheckFailedError,
+  ForeignKeyConstraintError,
+  HasOneConstraintError,
+  OptimisticLockError,
   TransactionWriteFailedError,
+  UniqueConstraintError,
   WriteConditionFailedError
 } from "../../src/dynamo-utils/index.js";
 import { FilterError } from "../../src/errors.js";
@@ -712,11 +715,21 @@ describe("Create", () => {
     } catch (e: any) {
       expect(e.constructor.name).toEqual("TransactionWriteFailedError");
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Customer with ID 'missing-customer' does not exist"
+        new ForeignKeyConstraintError(
+          "ConditionalCheckFailed: Customer with ID 'missing-customer' does not exist",
+          {
+            entity: "Customer",
+            id: "missing-customer",
+            write: { entity: "MyClassWithAllAttributeTypes", id: "uuid1" }
+          }
         ),
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Customer with ID 'missing-optional-customer' does not exist"
+        new ForeignKeyConstraintError(
+          "ConditionalCheckFailed: Customer with ID 'missing-optional-customer' does not exist",
+          {
+            entity: "Customer",
+            id: "missing-optional-customer",
+            write: { entity: "MyClassWithAllAttributeTypes", id: "uuid1" }
+          }
         )
       ]);
       expect(mockTransactWriteCommand.mock.calls).toEqual([
@@ -1844,6 +1857,7 @@ describe("Create", () => {
                 Put: {
                   TableName: "mock-table",
                   ConditionExpression: "attribute_not_exists(PK)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   Item: {
                     PK: "PaymentMethod#123",
                     SK: "PaymentMethodProvider",
@@ -1977,6 +1991,7 @@ describe("Create", () => {
                 Put: {
                   TableName: "mock-table",
                   ConditionExpression: "attribute_not_exists(PK)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   Item: {
                     PK: "Desk#123",
                     SK: "User",
@@ -2041,7 +2056,15 @@ describe("Create", () => {
             CancellationReasons: [
               { Code: "None" },
               { Code: "None" },
-              { Code: "ConditionalCheckFailed" }
+              // The link row names the provider PaymentMethod 123 already has
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "PaymentMethod#123" },
+                  SK: { S: "PaymentMethodProvider" },
+                  Id: { S: "existing-provider" }
+                }
+              }
             ],
             $metadata: {}
           });
@@ -2055,11 +2078,112 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: PaymentMethod with id: 123 already has an associated PaymentMethodProvider"
+          new HasOneConstraintError(
+            "ConditionalCheckFailed: PaymentMethod with id: 123 already has an associated PaymentMethodProvider",
+            {
+              entity: "PaymentMethod",
+              id: "123",
+              write: { entity: "PaymentMethodProvider", id: "uuid1" }
+            }
           )
         ]);
       }
+    });
+
+    describe("when the cancellation returns the link row", () => {
+      /**
+       * Creates a PaymentMethodProvider for PaymentMethod 123 whose has-one
+       * link Put is cancelled, returning the link row DynamoDB found
+       * @param linkedProviderId - The id of the PaymentMethodProvider the returned link row names
+       * @returns The error the create rejected with
+       */
+      const failLinkHeldBy = async (linkedProviderId: string): Promise<any> => {
+        vi.setSystemTime(new Date("2023-10-16T03:31:35.918Z"));
+        mockedGenerateId.mockReturnValueOnce("uuid1");
+
+        const paymentMethod: MockTableEntityTableItem<PaymentMethod> = {
+          PK: "PaymentMethod#123",
+          SK: "PaymentMethod",
+          Id: "123",
+          Type: "PaymentMethod",
+          LastFour: "1234",
+          CustomerId: "456",
+          CreatedAt: "2024-02-01T00:00:00.000Z",
+          UpdatedAt: "2024-02-02T00:00:00.000Z"
+        };
+
+        mockTransactGetItems.mockResolvedValueOnce({
+          Responses: [{ Item: paymentMethod }]
+        });
+
+        mockSend
+          .mockResolvedValueOnce("Prefetch data")
+          .mockImplementationOnce(() => {
+            throw new TransactionCanceledException({
+              message: "MockMessage",
+              CancellationReasons: [
+                { Code: "None" },
+                { Code: "None" },
+                {
+                  Code: "ConditionalCheckFailed",
+                  Item: {
+                    PK: { S: "PaymentMethod#123" },
+                    SK: { S: "PaymentMethodProvider" },
+                    Id: { S: linkedProviderId },
+                    Type: { S: "PaymentMethodProvider" },
+                    Name: { S: "provider-0" },
+                    PaymentMethodId: { S: "123" },
+                    CreatedAt: { S: "2023-01-01T00:00:00.000Z" },
+                    UpdatedAt: { S: "2023-01-01T00:00:00.000Z" }
+                  }
+                },
+                { Code: "None" }
+              ],
+              $metadata: {}
+            });
+          });
+
+        return PaymentMethodProvider.create({
+          name: "provider-1",
+          paymentMethodId: "123"
+        }).catch((e: unknown) => e);
+      };
+
+      it("reports a link held by another child as a HasOneConstraintError", async () => {
+        expect.assertions(2);
+
+        const e = await failLinkHeldBy("other-provider");
+
+        expect(e).toBeInstanceOf(TransactionWriteFailedError);
+        expect(e.errors).toEqual([
+          new HasOneConstraintError(
+            "ConditionalCheckFailed: PaymentMethod with id: 123 already has an associated PaymentMethodProvider",
+            {
+              entity: "PaymentMethod",
+              id: "123",
+              write: { entity: "PaymentMethodProvider", id: "uuid1" }
+            }
+          )
+        ]);
+      });
+
+      it("reports a link naming the created child, as on a retry, as a UniqueConstraintError", async () => {
+        expect.assertions(2);
+
+        const e = await failLinkHeldBy("uuid1");
+
+        expect(e).toBeInstanceOf(TransactionWriteFailedError);
+        expect(e.errors).toEqual([
+          new UniqueConstraintError(
+            "ConditionalCheckFailed: PaymentMethod with id: 123 already has an associated PaymentMethodProvider",
+            {
+              entity: "PaymentMethod",
+              id: "123",
+              write: { entity: "PaymentMethodProvider", id: "uuid1" }
+            }
+          )
+        ]);
+      });
     });
   });
 
@@ -2181,6 +2305,7 @@ describe("Create", () => {
                 Put: {
                   TableName: "other-table",
                   ConditionExpression: "attribute_not_exists(myPk)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   Item: {
                     myPk: "Assignment|123",
                     mySk: "Grade",
@@ -2430,6 +2555,7 @@ describe("Create", () => {
                 Put: {
                   TableName: "mock-table",
                   ConditionExpression: "attribute_not_exists(PK)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   Item: {
                     PK: "Desk#456",
                     SK: "User",
@@ -2521,7 +2647,15 @@ describe("Create", () => {
             CancellationReasons: [
               { Code: "None" },
               { Code: "None" },
-              { Code: "ConditionalCheckFailed" },
+              // The link row names the Grade Assignment 123 already has
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  myPk: { S: "Assignment|123" },
+                  mySk: { S: "Grade" },
+                  id: { S: "existing-grade" }
+                }
+              },
               { Code: "ConditionalCheckFailed" },
               { Code: "None" }
             ],
@@ -2538,11 +2672,21 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Assignment with id: 123 already has an associated Grade"
+          new HasOneConstraintError(
+            "ConditionalCheckFailed: Assignment with id: 123 already has an associated Grade",
+            {
+              entity: "Assignment",
+              id: "123",
+              write: { entity: "Grade", id: "uuid1" }
+            }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Student with ID '456' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Student with ID '456' does not exist",
+            {
+              entity: "Student",
+              id: "456",
+              write: { entity: "Grade", id: "uuid1" }
+            }
           )
         ]);
       }
@@ -2660,8 +2804,9 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Employee with id: uuid1 already exists"
+          new UniqueConstraintError(
+            "ConditionalCheckFailed: Employee with id: uuid1 already exists",
+            { entity: "Employee", id: "uuid1" }
           )
         ]);
       }
@@ -2696,8 +2841,13 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Organization with ID '123' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Organization with ID '123' does not exist",
+            {
+              entity: "Organization",
+              id: "123",
+              write: { entity: "Employee", id: "uuid1" }
+            }
           )
         ]);
       }
@@ -2732,8 +2882,13 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Organization with id: 123 already has an associated Employee"
+          new UniqueConstraintError(
+            "ConditionalCheckFailed: Organization with id: 123 already has an associated Employee",
+            {
+              entity: "Organization",
+              id: "123",
+              write: { entity: "Employee", id: "uuid1" }
+            }
           )
         ]);
       }
@@ -2894,8 +3049,9 @@ describe("Create", () => {
         } catch (e: any) {
           expect(e.constructor.name).toEqual("TransactionWriteFailedError");
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Person with id: uuid1 already exists"
+            new UniqueConstraintError(
+              "ConditionalCheckFailed: Person with id: uuid1 already exists",
+              { entity: "Person", id: "uuid1" }
             )
           ]);
         }
@@ -2920,8 +3076,9 @@ describe("Create", () => {
         } catch (e: any) {
           expect(e.constructor.name).toEqual("TransactionWriteFailedError");
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Teacher with id: uuid1 already exists"
+            new UniqueConstraintError(
+              "ConditionalCheckFailed: Teacher with id: uuid1 already exists",
+              { entity: "Teacher", id: "uuid1" }
             )
           ]);
         }
@@ -2946,8 +3103,9 @@ describe("Create", () => {
         } catch (e: any) {
           expect(e.constructor.name).toEqual("TransactionWriteFailedError");
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: User with id: email@email.com already exists"
+            new UniqueConstraintError(
+              "ConditionalCheckFailed: User with id: email@email.com already exists",
+              { entity: "User", id: "email@email.com" }
             )
           ]);
         }
@@ -3011,8 +3169,13 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Customer with ID '123' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Customer with ID '123' does not exist",
+            {
+              entity: "Customer",
+              id: "123",
+              write: { entity: "Order", id: "uuid1" }
+            }
           )
         ]);
       }
@@ -3075,11 +3238,21 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Customer with ID '123' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Customer with ID '123' does not exist",
+            {
+              entity: "Customer",
+              id: "123",
+              write: { entity: "Order", id: "uuid1" }
+            }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: PaymentMethod with ID '456' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: PaymentMethod with ID '456' does not exist",
+            {
+              entity: "PaymentMethod",
+              id: "456",
+              write: { entity: "Order", id: "uuid1" }
+            }
           )
         ]);
       }
@@ -3698,7 +3871,8 @@ describe("Create", () => {
                       OwnerType: "Showroom",
                       Url: "a.png"
                     },
-                    ConditionExpression: "attribute_not_exists(PK)"
+                    ConditionExpression: "attribute_not_exists(PK)",
+                    ReturnValuesOnConditionCheckFailure: "ALL_OLD"
                   }
                 },
                 {
@@ -3905,6 +4079,7 @@ describe("Create", () => {
                 Put: {
                   TableName: "gallery-table",
                   ConditionExpression: "attribute_not_exists(PK)",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD",
                   Item: { PK: "Showroom#s1", SK: "Photo", ...photoAttributes }
                 }
               },
@@ -4115,7 +4290,15 @@ describe("Create", () => {
             CancellationReasons: [
               { Code: "None" },
               { Code: "None" },
-              { Code: "ConditionalCheckFailed" },
+              // The link row names the Photo Showroom s1 already has
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Showroom#s1" },
+                  SK: { S: "Photo" },
+                  id: { S: "existing-photo" }
+                }
+              },
               { Code: "None" }
             ],
             $metadata: {}
@@ -4131,8 +4314,13 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Showroom with id: s1 already has an associated Photo"
+          new HasOneConstraintError(
+            "ConditionalCheckFailed: Showroom with id: s1 already has an associated Photo",
+            {
+              entity: "Showroom",
+              id: "s1",
+              write: { entity: "Photo", id: "uuid1" }
+            }
           )
         ]);
       }
@@ -4355,8 +4543,9 @@ describe("Create", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Thumbnail with id: main already exists"
+          new UniqueConstraintError(
+            "ConditionalCheckFailed: Thumbnail with id: main already exists",
+            { entity: "Thumbnail", id: "main" }
           )
         ]);
       }
@@ -5033,6 +5222,31 @@ describe("Create", () => {
 
       // @ts-expect-error relationships are not part of return value
       Logger.log(res.paymentMethod);
+    });
+
+    it("narrows a caught failure with instanceof to read the checked row and the write", async () => {
+      try {
+        await PaymentMethodProvider.create({
+          name: "provider-1",
+          paymentMethodId: "123"
+        });
+      } catch (e) {
+        if (e instanceof TransactionWriteFailedError) {
+          e.errors.forEach((error: unknown) => {
+            // @ts-expect-error: a failure's fields are read only after narrowing it
+            Logger.log(error.entity);
+
+            if (error instanceof HasOneConstraintError) {
+              // @ts-expect-no-error: a has-one failure names the parent row the check is on
+              Logger.log(error.entity, error.id);
+              // @ts-expect-no-error: and the write that added the check
+              Logger.log(error.write?.entity, error.write?.id);
+              // @ts-expect-error: write is absent when the row is the write's own, so it must be checked
+              Logger.log(error.write.entity);
+            }
+          });
+        }
+      }
     });
 
     it("will accept referentialIntegrityCheck option", async () => {
@@ -10345,6 +10559,7 @@ describe("Create with write conditions", () => {
   });
 
   describe("on an entity with BelongsTo relationships", () => {
+    const orderWrite = { entity: "Order", id: "uuid1" };
     const customer: MockTableEntityTableItem<Customer> = {
       PK: "Customer#c1",
       SK: "Customer",
@@ -10471,8 +10686,15 @@ describe("Create with write conditions", () => {
     };
 
     describe("pinning the parents it copies", () => {
-      const customerChanged =
-        "ConditionalCheckFailed: Customer with ID 'c1' was changed by a concurrent write after it was read";
+      const customerChanged = new OptimisticLockError(
+        "ConditionalCheckFailed: Customer with ID 'c1' was changed by a concurrent write after it was read",
+        {
+          entity: "Customer",
+          id: "c1",
+          write: orderWrite,
+          reason: "rowChanged"
+        }
+      );
 
       it("fails as a concurrent change when a copied parent changed after it was read", async () => {
         expect.assertions(2);
@@ -10502,9 +10724,7 @@ describe("Create with write conditions", () => {
           async () => await Order.create(orderAttributes)
         );
 
-        expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(customerChanged)
-        ]);
+        expect(e.errors).toEqual([customerChanged]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
       });
 
@@ -10659,9 +10879,7 @@ describe("Create with write conditions", () => {
               })
           );
 
-          expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(customerChanged)
-          ]);
+          expect(e.errors).toEqual([customerChanged]);
         });
       });
     });
@@ -10858,8 +11076,14 @@ describe("Create with write conditions", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Customer with ID 'c1' was changed by a concurrent write after it was read"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Customer with ID 'c1' was changed by a concurrent write after it was read",
+              {
+                entity: "Customer",
+                id: "c1",
+                write: orderWrite,
+                reason: "rowChanged"
+              }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -10881,8 +11105,9 @@ describe("Create with write conditions", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Customer with ID 'c1' does not exist"
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Customer with ID 'c1' does not exist",
+              { entity: "Customer", id: "c1", write: orderWrite }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -10904,8 +11129,9 @@ describe("Create with write conditions", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Order with id: uuid1 already exists"
+            new UniqueConstraintError(
+              "ConditionalCheckFailed: Order with id: uuid1 already exists",
+              { entity: "Order", id: "uuid1" }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -11127,8 +11353,9 @@ describe("Create with write conditions", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Customer with ID 'c1' does not exist"
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Customer with ID 'c1' does not exist",
+              { entity: "Customer", id: "c1", write: orderWrite }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -11538,7 +11765,7 @@ describe("Create with write conditions", () => {
         nullableForeignKeyAttribute: "c1"
       });
 
-      it("sends exactly today's command when unconditioned, duplicate checks included (KTD4 invariant 3)", async () => {
+      it("checks the shared parent's existence once when unconditioned, since DynamoDB rejects two checks on one row", async () => {
         expect.assertions(1);
 
         await MyClassWithAllAttributeTypes.create(sameParent);
@@ -11546,13 +11773,50 @@ describe("Create with write conditions", () => {
         expect(mockTransactWriteCommand.mock.calls).toEqual([
           [
             {
-              TransactItems: [
-                samePut,
-                existenceCheck("c1"),
-                existenceCheck("c1")
-              ]
+              TransactItems: [samePut, existenceCheck("c1")]
             }
           ]
+        ]);
+      });
+
+      it("reports a missing shared parent once, naming the create", async () => {
+        expect.assertions(1);
+
+        cancelTransactWrite([
+          { Code: "None" },
+          { Code: "ConditionalCheckFailed" }
+        ]);
+
+        const e = await failureOf(async () => {
+          await MyClassWithAllAttributeTypes.create(sameParent);
+        });
+
+        expect(e).toEqual(
+          new TransactionWriteFailedError(
+            [
+              new ForeignKeyConstraintError(
+                "ConditionalCheckFailed: Customer with ID 'c1' does not exist",
+                {
+                  entity: "Customer",
+                  id: "c1",
+                  write: { entity: "MyClassWithAllAttributeTypes", id: "uuid1" }
+                }
+              )
+            ],
+            "Failed Conditional Checks"
+          )
+        );
+      });
+
+      it("sends no existence check for the shared parent with referentialIntegrityCheck: false", async () => {
+        expect.assertions(1);
+
+        await MyClassWithAllAttributeTypes.create(sameParent, {
+          referentialIntegrityCheck: false
+        });
+
+        expect(mockTransactWriteCommand.mock.calls).toEqual([
+          [{ TransactItems: [samePut] }]
         ]);
       });
 

@@ -1,7 +1,10 @@
 import type DynaRecord from "../../DynaRecord.js";
-import type {
-  TransactConditionRow,
-  TransactWriteBuilder
+import {
+  type CheckFailureSpec,
+  type TransactConditionRow,
+  type TransactWriteBuilder,
+  type WriteIdentity,
+  rowChanged
 } from "../../dynamo-utils/index.js";
 import Metadata from "../../metadata/index.js";
 import type { EntityClass } from "../../types.js";
@@ -23,12 +26,14 @@ import { existingEntityRow } from "./writeConditions.js";
  * @param stored - The entity as read before the write.
  * @param transactionBuilder - The transaction holding the write on the entity's own row.
  * @param row - The entity's own row, with the message reported when it is missing at commit. Defaults to a not-found message
+ * @param write - The write that adds the pins, when the row is not that write's own (EX: a parent delete clearing the entity)
  */
 export const pinPolymorphicForeignKeys = (
   EntityClass: EntityClass<DynaRecord>,
   stored: EntityAttributesOnly<DynaRecord>,
   transactionBuilder: TransactWriteBuilder,
-  row: TransactConditionRow = existingEntityRow(EntityClass, stored.id)
+  row: TransactConditionRow = existingEntityRow(EntityClass, stored.id),
+  write?: WriteIdentity
 ): void => {
   const entityMetadata = Metadata.getEntity(EntityClass.name);
   const entityName = EntityClass.name;
@@ -39,19 +44,24 @@ export const pinPolymorphicForeignKeys = (
     const storedForeignKey = entityMetadata.attributeValue(stored, name);
     const storedType = entityMetadata.attributeValue(stored, typeField);
 
-    const failureMessage = isString(storedForeignKey)
-      ? `${entityName} with ID '${id}' no longer references ${String(storedType)} with ID '${storedForeignKey}': its foreign key '${name}' was changed by a concurrent write`
-      : `${entityName} with ID '${id}' was given a parent through its foreign key '${name}' by a concurrent write`;
+    const failure: CheckFailureSpec = rowChanged({
+      entity: entityName,
+      id,
+      ...(write !== undefined && { write }),
+      message: isString(storedForeignKey)
+        ? `${entityName} with ID '${id}' no longer references ${String(storedType)} with ID '${storedForeignKey}': its foreign key '${name}' was changed by a concurrent write`
+        : `${entityName} with ID '${id}' was given a parent through its foreign key '${name}' by a concurrent write`
+    });
 
     transactionBuilder.addPin(row, {
       attribute: attrMeta.alias,
       ...(isString(storedForeignKey) && { value: storedForeignKey }),
-      failureMessage
+      failure
     });
     transactionBuilder.addPin(row, {
       attribute: entityMetadata.attributes[typeField].alias,
       ...(isString(storedType) && { value: storedType }),
-      failureMessage
+      failure
     });
   }
 };

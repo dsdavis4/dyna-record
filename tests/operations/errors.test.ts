@@ -1,6 +1,8 @@
 import {
   NullConstraintViolationError,
-  NotFoundError
+  FilterError,
+  ValidationError,
+  EmbeddingError
 } from "../../src/errors.js";
 
 describe("errors", () => {
@@ -14,11 +16,21 @@ describe("errors", () => {
     });
   });
 
-  describe("NotFoundError", () => {
-    it("has a 'NotFoundError' code", () => {
-      expect.assertions(1);
+  describe("name", () => {
+    it.each([
+      ["NullConstraintViolationError", new NullConstraintViolationError("m")],
+      ["FilterError", new FilterError("m")],
+      ["ValidationError", new ValidationError("m")],
+      ["EmbeddingError", new EmbeddingError("m")]
+    ])(
+      "reports %s as its name, from the start of its stack trace",
+      (name, error) => {
+        expect.assertions(3);
 
-      expect(new NotFoundError("some error").code).toEqual("NotFoundError");
-    });
+        expect(error.name).toEqual(name);
+        expect(error.stack?.startsWith(`${name}: m`)).toBe(true);
+        expect(Object.hasOwn(error, "name")).toBe(false);
+      }
+    );
   });
 });

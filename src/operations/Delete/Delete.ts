@@ -2,9 +2,12 @@ import type DynaRecord from "../../DynaRecord.js";
 import {
   TransactWriteBuilder,
   TransactionWriteFailedError,
-  type TransactConditionRow
+  failedBeforeSending,
+  type CheckFailureSpec,
+  type TransactConditionRow,
+  rowChanged
 } from "../../dynamo-utils/index.js";
-import { NotFoundError, NullConstraintViolationError } from "../../errors.js";
+import { NullConstraintViolationError } from "../../errors.js";
 import Metadata from "../../metadata/index.js";
 import {
   isRelationshipMetadataWithForeignKey,
@@ -134,7 +137,8 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
    * @param id
    * @param options - Optional operation options: a write condition
    * @throws {FilterError} Before anything is read or written, when the write condition is invalid.
-   * @throws {TransactionWriteFailedError} With a concurrent-change `ConditionalCheckFailedError`, when the entity's own row (for an entity with relationships) changed or was deleted between the read and the write, or a child whose foreign key it clears no longer references it.
+   * @throws {TransactionWriteFailedError} With an {@link EntityNotFoundError} when the entity does not exist, whether the read finds it missing or, for an entity with relationships or a delete with a write condition, the commit does, including when it was deleted between the read and the write. A relationship-free delete with no write condition is sent unconditioned, so it succeeds when the row is deleted after its read.
+   * @throws {TransactionWriteFailedError} With an {@link OptimisticLockError}, when the entity's own row (for an entity with relationships) changed between the read and the write, a link or copy it removes was changed or removed, or a child whose foreign key it clears no longer references it or no longer exists.
    */
   public async run(
     id: string,
@@ -159,11 +163,12 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
 
     preFetchRes.linkedEntities.forEach(item => {
       this.buildDeleteEntityTransaction(item, {
-        errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
+        failure: this.denormalizedRecordRemoved(
+          id,
           this.buildKeyObject(item, this.#partitionKeyField, this.#sortKeyField)
-        )}`
+        )
       });
-      this.buildDeleteJoinTableLinkTransaction(item);
+      this.buildDeleteJoinTableLinkTransaction(id, item);
     });
 
     this.buildDeleteOwnedByRelationships(preFetchRes.self);
@@ -185,6 +190,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
     await Promise.all(
       preFetchRes.linkedEntitiesWithFkRef.map(async entity => {
         const clear = this.buildNullifyForeignKeyTransaction(
+          id,
           entity,
           previousClear
         );
@@ -318,7 +324,17 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       prefetchResult.self === undefined ||
       prefetchResult.storedSelf === undefined
     ) {
-      throw new NotFoundError(`Item does not exist: ${id}`);
+      throw failedBeforeSending(
+        [
+          {
+            kind: "entityNotFound",
+            entity: this.EntityClass.name,
+            id,
+            message: `Item does not exist: ${id}`
+          }
+        ],
+        this.#transactionBuilder.transactWrite
+      );
     }
 
     return {
@@ -369,14 +385,37 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       self,
       this.guardsAnything() || this.pinsOwnRow()
         ? {
-            errorMessage: this.ownRow(self.id).missingRowMessage,
+            failure: this.ownRow(self.id).missingRowFailure,
             conditionExpression: `attribute_exists(${this.partitionKeyAlias})`
           }
         : {
-            errorMessage: `Failed to delete ${this.EntityClass.name} with Id: ${self.id}`
+            failure: {
+              kind: "entityNotFound",
+              entity: this.EntityClass.name,
+              id: self.id,
+              message: `Failed to delete ${this.EntityClass.name} with Id: ${self.id}`
+            }
           }
     );
     this.buildDeleteAssociatedBelongsTransaction(self.id, self);
+  }
+
+  /**
+   * What a delete of a link or copy the library keeps for the entity reports
+   * if it fails: another writer changed the relationship after the read
+   * @param id - The id of the entity being deleted
+   * @param keys - The keys of the link or copy
+   * @returns The failure
+   */
+  private denormalizedRecordRemoved(
+    id: string,
+    keys: object
+  ): CheckFailureSpec {
+    return rowChanged({
+      entity: this.EntityClass.name,
+      id,
+      message: `Failed to delete denormalized record with keys: ${JSON.stringify(keys)}`
+    });
   }
 
   /**
@@ -431,7 +470,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           ConditionExpression: options.conditionExpression
         })
       },
-      options.errorMessage
+      options.failure
     );
   }
 
@@ -460,10 +499,12 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
   /**
    * If the item being deleted has a foreign key reference, nullify the associated relationship's ForeignKey attribute
    * If the ForeignKey is non nullable than it throws a NullConstraintViolationError
+   * @param parentId - The id of the entity being deleted, which the clear's failures name as the write
    * @param item
    * @param buildAfter - Resolves when the clear before this one has queued its items
    */
   private async buildNullifyForeignKeyTransaction(
+    parentId: string,
     item: Entity,
     buildAfter: Promise<void>
   ): Promise<void> {
@@ -491,6 +532,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
         const op = new UpdateDryRun<typeof item>(
           relMeta.target,
           this.#transactionBuilder,
+          { entity: this.EntityClass.name, id: parentId },
           buildAfter
         );
 
@@ -538,9 +580,10 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           );
 
           this.buildDeleteItemTransaction(belongsToLinksKeys, {
-            errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
+            failure: this.denormalizedRecordRemoved(
+              entityId,
               belongsToLinksKeys
-            )}`
+            )
           });
         }
       });
@@ -548,9 +591,10 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
 
   /**
    * If the item has a JoinTable entry (is part of HasAndBelongsToMany relationship) then delete both JoinTable entries
+   * @param id - The id of the entity being deleted
    * @param item - Denormalized record from HasAndBelongsToMany relationship
    */
-  private buildDeleteJoinTableLinkTransaction(item: Entity): void {
+  private buildDeleteJoinTableLinkTransaction(id: string, item: Entity): void {
     const relMeta = this.#relationsLookup[item.type];
 
     if (isHasAndBelongsToManyRelationship(relMeta)) {
@@ -560,9 +604,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
         this.#partitionKeyField
       );
       this.buildDeleteEntityTransaction(belongsToLinksKeys, {
-        errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
-          belongsToLinksKeys
-        )}`
+        failure: this.denormalizedRecordRemoved(id, belongsToLinksKeys)
       });
     }
   }
@@ -587,9 +629,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
           );
 
           this.buildDeleteItemTransaction(keys, {
-            errorMessage: `Failed to delete denormalized record with keys: ${JSON.stringify(
-              keys
-            )}`
+            failure: this.denormalizedRecordRemoved(self.id, keys)
           });
         }
       });

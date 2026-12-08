@@ -1,4 +1,10 @@
 import type DynaRecord from "../../DynaRecord.js";
+import {
+  type CheckFailureSpec,
+  type ConditionCheck,
+  type WriteIdentity,
+  rowChanged
+} from "../../dynamo-utils/index.js";
 import type {
   RelationshipMetadata,
   SingleTargetBelongsToOrOwnedBy
@@ -91,6 +97,105 @@ export const buildBelongsToLinkKey = (
   }
 
   throw new Error("Failed to build BelongsTo key for linked record");
+};
+
+/**
+ * The condition and failure of a BelongsTo link put into the parent's
+ * partition, which requires the link to be absent.
+ *
+ * A HasOne link is keyed by the child's type, so another child's link takes
+ * the same key: the put asks for the row it collided with, so a retry of this
+ * child is told from a slot another child holds. A HasMany link is keyed by
+ * the child's id, so only this child's own link can be in the way.
+ *
+ * This child's own link means the write was already done for a create, but a
+ * concurrent link for an update: an update puts the link only when the child
+ * held another parent at its read
+ * @param entityClass - The child entity being linked
+ * @param entityId - The child's id
+ * @param relMeta - The BelongsTo relationship
+ * @param foreignKey - The parent's id
+ * @param linkedBy - The operation putting the link
+ * @returns The put's condition fields and what its failure reports
+ */
+export const belongsToLinkCondition = (
+  entityClass: EntityClass<DynaRecord>,
+  entityId: string,
+  relMeta: SingleTargetBelongsToOrOwnedBy,
+  foreignKey: string,
+  linkedBy: "create" | "update"
+): {
+  condition: {
+    ConditionExpression: string;
+    ReturnValuesOnConditionCheckFailure?: "ALL_OLD";
+  };
+  failure: CheckFailureSpec;
+} => {
+  const tableMeta = Metadata.getEntityTable(entityClass.name);
+  const linked = {
+    entity: relMeta.target.name,
+    id: foreignKey,
+    write: { entity: entityClass.name, id: entityId },
+    message: `${relMeta.target.name} with id: ${foreignKey} already has an associated ${entityClass.name}`
+  };
+  const ConditionExpression = `attribute_not_exists(${tableMeta.partitionKeyAttribute.alias})`;
+
+  return doesEntityBelongToRelAsHasOne(entityClass, relMeta)
+    ? {
+        condition: {
+          ConditionExpression,
+          ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+        },
+        failure: {
+          ...linked,
+          kind: "hasOneLink",
+          childId: entityId,
+          childIdAttribute: tableMeta.defaultAttributes.id.alias,
+          ownLink: linkedBy === "create" ? "uniqueConstraint" : "rowChanged"
+        }
+      }
+    : {
+        condition: { ConditionExpression },
+        failure:
+          linkedBy === "create"
+            ? { ...linked, kind: "uniqueConstraint" }
+            : rowChanged(linked)
+      };
+};
+
+/**
+ * The check that an entity a write references through a foreign key exists,
+ * and what its failure reports
+ * @param target - The referenced entity
+ * @param id - The foreign key's value
+ * @param write - The write that references it
+ * @returns The ConditionCheck and its failure
+ */
+export const foreignKeyExistsCheck = (
+  target: EntityClass<DynaRecord>,
+  id: string,
+  write: WriteIdentity
+): { conditionCheck: ConditionCheck; failure: CheckFailureSpec } => {
+  const tableMeta = Metadata.getEntityTable(target.name);
+  const partitionKeyAlias = tableMeta.partitionKeyAttribute.alias;
+
+  return {
+    conditionCheck: {
+      TableName: tableMeta.name,
+      Key: {
+        [partitionKeyAlias]: target.partitionKeyValue(id),
+        [tableMeta.sortKeyAttribute.alias]: target.name
+      },
+      ConditionExpression: `attribute_exists(${partitionKeyAlias})`
+    },
+    failure: {
+      kind: "foreignKeyConstraint",
+      entity: target.name,
+      id,
+      write,
+      message: `${target.name} with ID '${id}' does not exist`
+    }
+  };
 };
 
 /**
