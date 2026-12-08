@@ -3823,6 +3823,30 @@ describe("Transact", () => {
   });
 
   describe("runtime backstop", () => {
+    it("rejects a prepared create passing null for a nullable attribute when it is prepared, as create does", () => {
+      expect.assertions(4);
+
+      try {
+        Basket.prepare().create({
+          label: "weekly",
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          shopperId: null
+        });
+      } catch (e: any) {
+        expect(e).toBeInstanceOf(ValidationError);
+        expect(e.message).toEqual("Validation errors");
+        expect(e.cause).toEqual([
+          {
+            code: "invalid_type",
+            expected: "string",
+            message: "Invalid input: expected string, received null",
+            path: ["shopperId"]
+          }
+        ]);
+        expect(mockSend.mock.calls).toEqual([]);
+      }
+    });
+
     it("rejects a call on DynaRecord itself, which the types cannot tell from a table class", async () => {
       expect.assertions(2);
 

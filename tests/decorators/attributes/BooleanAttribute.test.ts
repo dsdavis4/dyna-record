@@ -27,7 +27,8 @@ describe("BooleanAttribute", () => {
       alias: "MyBoolean",
       nullable: false,
       kind: "boolean",
-      type: expect.any(ZodBoolean)
+      type: expect.any(ZodBoolean),
+      createType: expect.any(ZodBoolean)
     });
   });
 
@@ -39,7 +40,8 @@ describe("BooleanAttribute", () => {
       alias: "myOtherBoolean",
       nullable: false,
       kind: "boolean",
-      type: expect.any(ZodBoolean)
+      type: expect.any(ZodBoolean),
+      createType: expect.any(ZodBoolean)
     });
   });
 
@@ -52,7 +54,8 @@ describe("BooleanAttribute", () => {
       alias: "MyNullableBoolean",
       nullable: true,
       kind: "boolean",
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
     expect(attr.type).toBeInstanceOf(ZodNullable);
     expect((attr.type as ZodNullable).unwrap()).toBeInstanceOf(ZodOptional);

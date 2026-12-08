@@ -27,7 +27,8 @@ describe("NumberAttribute", () => {
       alias: "MyNumber",
       nullable: false,
       kind: "number",
-      type: expect.any(ZodNumber)
+      type: expect.any(ZodNumber),
+      createType: expect.any(ZodNumber)
     });
   });
 
@@ -39,7 +40,8 @@ describe("NumberAttribute", () => {
       alias: "myOtherNumber",
       nullable: false,
       kind: "number",
-      type: expect.any(ZodNumber)
+      type: expect.any(ZodNumber),
+      createType: expect.any(ZodNumber)
     });
   });
 
@@ -52,7 +54,8 @@ describe("NumberAttribute", () => {
       alias: "MyNullableNumber",
       nullable: true,
       kind: "number",
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
     expect(attr.type).toBeInstanceOf(ZodNullable);
     expect((attr.type as ZodNullable).unwrap()).toBeInstanceOf(ZodOptional);

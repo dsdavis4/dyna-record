@@ -22,7 +22,8 @@ describe("StringAttribute", () => {
       alias: "Name",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -34,7 +35,8 @@ describe("StringAttribute", () => {
       alias: "name",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -47,7 +49,8 @@ describe("StringAttribute", () => {
       alias: "alternateEmail",
       nullable: true,
       kind: "string",
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
     expect(attr.type).toBeInstanceOf(ZodNullable);
     expect((attr.type as ZodNullable).unwrap()).toBeInstanceOf(ZodOptional);

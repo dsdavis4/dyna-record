@@ -1289,6 +1289,9 @@ class Poster extends GalleryTable {
 
   @StringAttribute({ alias: "Caption" })
   public readonly caption: string;
+
+  @StringAttribute({ alias: "Note", nullable: true })
+  public readonly note?: string;
 }
 
 // A Swatch samples a Product or a Showroom through a foreign key alone; both

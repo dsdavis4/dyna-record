@@ -18,6 +18,7 @@ import type { ObjectSchema } from "../decorators/attributes/types.js";
  * @property {boolean} nullable - Indicates whether the attribute can be `null`, defining the attribute's nullability constraint within the database.
  * @property {Serializers | undefined} serializers - Optional serialization strategies for converting the attribute between its database representation and its entity representation. This is particularly useful for custom data types not natively supported by DynamoDB.
  * @property {ZodType} type - Zod validator to run on the attribute
+ * @property {ZodType} createType - Zod validator for the attribute on `create`: like `type`, except that a nullable attribute may be left out but not set to `null`
  * @property {EntityClass | undefined} foreignKeyTarget - When present, identifies the entity referenced by a foreign key attribute, enabling referential integrity enforcement.
  * @property {EntityClass[] | undefined} foreignKeyTargets - When present, the entities a polymorphic foreign key can reference.
  * @property {string | undefined} typeField - When present, the attribute recording which target a polymorphic foreign key references.
@@ -32,6 +33,7 @@ class AttributeMetadata {
   public readonly nullable: boolean;
   public readonly serializers?: Serializers;
   public readonly type: ZodType;
+  public readonly createType: ZodType;
   public readonly foreignKeyTarget?: EntityClass<DynaRecord>;
   public readonly foreignKeyTargets?: ReadonlyArray<EntityClass<DynaRecord>>;
   public readonly typeField?: string;
@@ -54,9 +56,11 @@ class AttributeMetadata {
     this.enumValues = options.enumValues;
     if (options.nullable === true) {
       this.type = options.type.optional().nullable();
+      this.createType = options.type.optional();
       this.partialType = options.partialType?.optional().nullable();
     } else {
       this.type = options.type;
+      this.createType = options.type;
       this.partialType = options.partialType;
     }
   }

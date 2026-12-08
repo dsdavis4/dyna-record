@@ -22,7 +22,8 @@ describe("DateAttribute", () => {
       nullable: false,
       kind: "date",
       serializers: dateSerializer,
-      type: expect.any(ZodDate)
+      type: expect.any(ZodDate),
+      createType: expect.any(ZodDate)
     });
   });
 
@@ -35,7 +36,8 @@ describe("DateAttribute", () => {
       nullable: false,
       kind: "date",
       serializers: dateSerializer,
-      type: expect.any(ZodDate)
+      type: expect.any(ZodDate),
+      createType: expect.any(ZodDate)
     });
   });
 
@@ -49,7 +51,8 @@ describe("DateAttribute", () => {
       nullable: true,
       kind: "date",
       serializers: dateSerializer,
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
     expect(attr.type).toBeInstanceOf(ZodNullable);
     expect((attr.type as ZodNullable).unwrap()).toBeInstanceOf(ZodOptional);

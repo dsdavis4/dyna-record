@@ -14,7 +14,8 @@ describe("SortKeyAttribute", () => {
       alias: "SK",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -26,7 +27,8 @@ describe("SortKeyAttribute", () => {
       alias: "mySk",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 

@@ -54,7 +54,8 @@ describe("TypeFieldAttribute", () => {
       objectSchema: undefined,
       partialType: undefined,
       serializers: undefined,
-      type: expect.any(ZodEnum)
+      type: expect.any(ZodEnum),
+      createType: expect.any(ZodEnum)
     });
     expect(typeField.type.safeParse("Order").success).toBe(false);
     expect(Metadata.getEntityTableAttributes(Photo.name).OwnerType.name).toBe(
@@ -78,7 +79,8 @@ describe("TypeFieldAttribute", () => {
       objectSchema: undefined,
       partialType: undefined,
       serializers: undefined,
-      type: expect.anything()
+      type: expect.anything(),
+      createType: expect.anything()
     });
   });
 

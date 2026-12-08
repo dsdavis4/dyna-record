@@ -139,11 +139,12 @@ class EntityMetadata {
   ): EntityAttributeValues {
     if (this.#schema === undefined) {
       const tableMeta = Metadata.getTable(this.tableClassName);
+      const createAttributes = this.createZodAttributes();
       const omitKeys = this.filterReservedKeys(
         tableMeta.reservedKeys,
-        this.#zodAttributes
+        createAttributes
       );
-      this.#schema = z.object(this.#zodAttributes).omit(omitKeys);
+      this.#schema = z.object(createAttributes).omit(omitKeys);
     }
 
     try {
@@ -190,6 +191,31 @@ class EntityMetadata {
     } catch (error) {
       throw this.buildValidationError(error);
     }
+  }
+
+  /**
+   * The zod attributes `create` validates against: each attribute's create
+   * type, which leaves no room for `null` on a nullable attribute. A
+   * polymorphic foreign key and its type field keep accepting `null` here,
+   * because {@link assertPolymorphicPairs} rejects a `null` pair after the
+   * schema, with its own message. Resolved when the schema is first built,
+   * after metadata initialization has paired each type field with its
+   * foreign key
+   * @returns The zod attributes, keyed by attribute name
+   */
+  private createZodAttributes(): Record<string, ZodType> {
+    return Object.fromEntries(
+      Object.keys(this.#zodAttributes).map(name => {
+        const attrMeta = this.attributes[name];
+        const isPolymorphicPair =
+          attrMeta.foreignKeyTargets !== undefined ||
+          attrMeta.typeFieldFor !== undefined;
+        return [
+          name,
+          isPolymorphicPair ? this.#zodAttributes[name] : attrMeta.createType
+        ];
+      })
+    );
   }
 
   /**

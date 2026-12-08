@@ -1195,6 +1195,141 @@ describe("Create", () => {
     }
   });
 
+  describe("a nullable attribute passed as null", () => {
+    const required = {
+      stringAttribute: "val",
+      dateAttribute: new Date("2024-01-01T00:00:00.000Z"),
+      foreignKeyAttribute: "123",
+      boolAttribute: true,
+      numberAttribute: 1,
+      enumAttribute: "val-1",
+      objectAttribute: {
+        name: "John",
+        email: "john@example.com",
+        tags: ["work"],
+        status: "active",
+        createdDate: new Date("2024-01-01T00:00:00.000Z")
+      },
+      addressAttribute: {
+        street: "123 Main St",
+        city: "Springfield",
+        geo: { lat: 1, lng: 2, accuracy: "precise" },
+        scores: [95]
+      }
+    } as const;
+
+    it("rejects a nullable foreign key passed as null before anything is sent, since create leaves an unset attribute out", async () => {
+      expect.assertions(4);
+
+      try {
+        await MyClassWithAllAttributeTypes.create({
+          ...required,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableForeignKeyAttribute: null
+        });
+      } catch (e: any) {
+        expect(e).toBeInstanceOf(ValidationError);
+        expect(e.message).toEqual("Validation errors");
+        expect(e.cause).toEqual([
+          {
+            code: "invalid_type",
+            expected: "string",
+            message: "Invalid input: expected string, received null",
+            path: ["nullableForeignKeyAttribute"]
+          }
+        ]);
+        expect(mockSend.mock.calls).toEqual([]);
+      }
+    });
+
+    it("names every nullable attribute passed as null in one error, whatever its type", async () => {
+      expect.assertions(4);
+
+      try {
+        await MyClassWithAllAttributeTypes.create({
+          ...required,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableStringAttribute: null,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableDateAttribute: null,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableBoolAttribute: null,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableNumberAttribute: null,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableEnumAttribute: null
+        });
+      } catch (e: any) {
+        expect(e).toBeInstanceOf(ValidationError);
+        expect(e.message).toEqual("Validation errors");
+        expect(e.cause).toEqual([
+          {
+            code: "invalid_type",
+            expected: "string",
+            message: "Invalid input: expected string, received null",
+            path: ["nullableStringAttribute"]
+          },
+          {
+            code: "invalid_type",
+            expected: "date",
+            message: "Invalid input: expected date, received null",
+            path: ["nullableDateAttribute"]
+          },
+          {
+            code: "invalid_type",
+            expected: "boolean",
+            message: "Invalid input: expected boolean, received null",
+            path: ["nullableBoolAttribute"]
+          },
+          {
+            code: "invalid_type",
+            expected: "number",
+            message: "Invalid input: expected number, received null",
+            path: ["nullableNumberAttribute"]
+          },
+          {
+            code: "invalid_value",
+            values: ["val-1", "val-2"],
+            path: ["nullableEnumAttribute"],
+            message: 'Invalid option: expected one of "val-1"|"val-2"'
+          }
+        ]);
+        expect(mockSend.mock.calls).toEqual([]);
+      }
+    });
+
+    it("lists a null beside another invalid attribute in the same error", async () => {
+      expect.assertions(3);
+
+      try {
+        await MyClassWithAllAttributeTypes.create({
+          ...required,
+          // @ts-expect-error: a number is not a string; this exercises the runtime backstop
+          stringAttribute: 1,
+          // @ts-expect-error: create takes no null; this exercises the runtime backstop
+          nullableStringAttribute: null
+        });
+      } catch (e: any) {
+        expect(e).toBeInstanceOf(ValidationError);
+        expect(e.cause).toEqual([
+          {
+            code: "invalid_type",
+            expected: "string",
+            message: "Invalid input: expected string, received number",
+            path: ["stringAttribute"]
+          },
+          {
+            code: "invalid_type",
+            expected: "string",
+            message: "Invalid input: expected string, received null",
+            path: ["nullableStringAttribute"]
+          }
+        ]);
+        expect(mockSend.mock.calls).toEqual([]);
+      }
+    });
+  });
+
   it("will error if non-nullable nested fields within addressAttribute are set to null", async () => {
     expect.assertions(5);
 
@@ -4619,6 +4754,48 @@ describe("Create", () => {
         expect(mockSend).not.toHaveBeenCalled();
       });
 
+      it("reports another nullable attribute passed as null before a null pair, which its own rule reports once the rest is valid", async () => {
+        expect.assertions(4);
+
+        await expect(
+          Poster.create({
+            caption: "Sale",
+            // @ts-expect-error: create takes no null; this exercises the runtime backstop
+            note: null,
+            // @ts-expect-error: create takes no null pair; this exercises the runtime backstop
+            placementId: null,
+            // @ts-expect-error: create takes no null pair; this exercises the runtime backstop
+            placementType: null
+          })
+        ).rejects.toThrow(
+          new ValidationError("Validation errors", {
+            cause: [
+              {
+                code: "invalid_type",
+                expected: "string",
+                message: "Invalid input: expected string, received null",
+                path: ["note"]
+              }
+            ]
+          })
+        );
+        await expect(
+          Poster.create({
+            caption: "Sale",
+            // @ts-expect-error: create takes no null pair; this exercises the runtime backstop
+            placementId: null,
+            // @ts-expect-error: create takes no null pair; this exercises the runtime backstop
+            placementType: null
+          })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Poster.placementId and Poster.placementType cannot be null on create: leave both out to create the entity with no parent"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+        expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+      });
+
       it("rejects a type field without its nullable foreign key before anything is sent", async () => {
         expect.assertions(2);
 
@@ -5205,10 +5382,14 @@ describe("Create", () => {
     });
 
     it("will not allow nullable attributes to be set to null (they should be left undefined)", async () => {
-      await MyModelNullableAttribute.create({
-        // @ts-expect-error nullable fields cannot be set to null (they should be left undefined)
-        myAttribute: null
-      });
+      expect.assertions(1);
+
+      await expect(
+        MyModelNullableAttribute.create({
+          // @ts-expect-error nullable fields cannot be set to null (they should be left undefined)
+          myAttribute: null
+        })
+      ).rejects.toThrow(ValidationError);
     });
 
     it("relationships are not part of return value", async () => {
