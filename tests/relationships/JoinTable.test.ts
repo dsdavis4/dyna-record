@@ -23,15 +23,17 @@ import {
   type CancellationReason
 } from "@aws-sdk/client-dynamodb";
 import {
-  ConditionalCheckFailedError,
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  OptimisticLockError,
   TransactionWriteFailedError,
+  UniqueConstraintError,
   WriteConditionFailedError
 } from "../../src/dynamo-utils/index.js";
 import {
   type MockTableEntityTableItem,
   type OtherTableEntityTableItem
 } from "../integration/utils.js";
-import { NotFoundError } from "../../src/index.js";
 import { FilterError } from "../../src/errors.js";
 import {
   Entity,
@@ -796,17 +798,24 @@ describe("JoinTable", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Author with ID '1' is already linked to Book with ID '2'"
+          new UniqueConstraintError(
+            "ConditionalCheckFailed: Author with ID '1' is already linked to Book with ID '2'",
+            { entity: "AuthorBook", id: "authorId=1, bookId=2" }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Book with ID '2' is already linked to Author with ID '1'"
+          new UniqueConstraintError(
+            "ConditionalCheckFailed: Book with ID '2' is already linked to Author with ID '1'",
+            { entity: "AuthorBook", id: "authorId=1, bookId=2" }
           )
         ]);
       }
     });
 
-    describe("NotFoundError - when either of the entities are missing at pre fetch", () => {
+    describe("ForeignKeyConstraintError - when either of the entities are missing at pre fetch", () => {
+      const authorBookWrite = {
+        entity: "AuthorBook",
+        id: "authorId=1, bookId=2"
+      };
+
       it("first entity of join table missing", async () => {
         expect.assertions(2);
 
@@ -827,7 +836,21 @@ describe("JoinTable", () => {
         try {
           await AuthorBook.create({ authorId: "1", bookId: "2" });
         } catch (e) {
-          expect(e).toEqual(new NotFoundError("Entities not found: (Book: 2)"));
+          expect(e).toEqual(
+            new TransactionWriteFailedError(
+              [
+                new ForeignKeyConstraintError(
+                  "Book with ID '2' does not exist",
+                  {
+                    entity: "Book",
+                    id: "2",
+                    write: authorBookWrite
+                  }
+                )
+              ],
+              "Failed Validations"
+            )
+          );
           expect(mockSend.mock.calls).toEqual([
             [{ name: "TransactGetCommand" }]
           ]);
@@ -856,7 +879,19 @@ describe("JoinTable", () => {
           await AuthorBook.create({ authorId: "1", bookId: "2" });
         } catch (e) {
           expect(e).toEqual(
-            new NotFoundError("Entities not found: (Author: 1)")
+            new TransactionWriteFailedError(
+              [
+                new ForeignKeyConstraintError(
+                  "Author with ID '1' does not exist",
+                  {
+                    entity: "Author",
+                    id: "1",
+                    write: authorBookWrite
+                  }
+                )
+              ],
+              "Failed Validations"
+            )
           );
           expect(mockSend.mock.calls).toEqual([
             [{ name: "TransactGetCommand" }]
@@ -875,7 +910,27 @@ describe("JoinTable", () => {
           await AuthorBook.create({ authorId: "1", bookId: "2" });
         } catch (e) {
           expect(e).toEqual(
-            new NotFoundError("Entities not found: (Author: 1), (Book: 2)")
+            new TransactionWriteFailedError(
+              [
+                new ForeignKeyConstraintError(
+                  "Author with ID '1' does not exist",
+                  {
+                    entity: "Author",
+                    id: "1",
+                    write: authorBookWrite
+                  }
+                ),
+                new ForeignKeyConstraintError(
+                  "Book with ID '2' does not exist",
+                  {
+                    entity: "Book",
+                    id: "2",
+                    write: authorBookWrite
+                  }
+                )
+              ],
+              "Failed Validations"
+            )
           );
           expect(mockSend.mock.calls).toEqual([
             [{ name: "TransactGetCommand" }]
@@ -905,7 +960,22 @@ describe("JoinTable", () => {
           await StudentCourse.create({ studentId: "123", courseId: "456" });
         } catch (e) {
           expect(e).toEqual(
-            new NotFoundError("Entities not found: (Student: 123)")
+            new TransactionWriteFailedError(
+              [
+                new ForeignKeyConstraintError(
+                  "Student with ID '123' does not exist",
+                  {
+                    entity: "Student",
+                    id: "123",
+                    write: {
+                      entity: "StudentCourse",
+                      id: "courseId=456, studentId=123"
+                    }
+                  }
+                )
+              ],
+              "Failed Validations"
+            )
           );
           expect(mockSend.mock.calls).toEqual([
             [{ name: "TransactGetCommand" }]
@@ -960,11 +1030,21 @@ describe("JoinTable", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Author with ID '1' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Author with ID '1' does not exist",
+            {
+              entity: "Author",
+              id: "1",
+              write: { entity: "AuthorBook", id: "authorId=1, bookId=2" }
+            }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Book with ID '2' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Book with ID '2' does not exist",
+            {
+              entity: "Book",
+              id: "2",
+              write: { entity: "AuthorBook", id: "authorId=1, bookId=2" }
+            }
           )
         ]);
       }
@@ -1092,11 +1172,13 @@ describe("JoinTable", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Author with ID '1' is not linked to Book with ID '2'"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Author with ID '1' is not linked to Book with ID '2'",
+            { entity: "AuthorBook", id: "authorId=1, bookId=2" }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Book with ID '2' is not linked to Author with ID '1'"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Book with ID '2' is not linked to Author with ID '1'",
+            { entity: "AuthorBook", id: "authorId=1, bookId=2" }
           )
         ]);
       }
@@ -1256,6 +1338,10 @@ describe("JoinTable", () => {
     };
 
     const keys = { productId: "p1", supplierId: "s1" };
+    const linkWrite = {
+      entity: "ProductSupplier",
+      id: "productId=p1, supplierId=s1"
+    };
 
     const preReadGet = [
       [
@@ -1362,6 +1448,28 @@ describe("JoinTable", () => {
       throw new Error("Expected the write to fail");
     };
 
+    /**
+     * The error a create's pre-read reports for the entities it found missing,
+     * before anything is sent
+     * @param missing - Each missing entity's name and id, in the order reported
+     * @param write - The join-table write
+     * @returns The error the create rejects with
+     */
+    const missingAtPreRead = (
+      missing: { entity: string; id: string }[],
+      write: { entity: string; id: string } = linkWrite
+    ): TransactionWriteFailedError =>
+      new TransactionWriteFailedError(
+        missing.map(
+          ({ entity, id }) =>
+            new ForeignKeyConstraintError(
+              `${entity} with ID '${id}' does not exist`,
+              { entity, id, write }
+            )
+        ),
+        "Failed Validations"
+      );
+
     afterEach(() => {
       mockTransactWriteItems.mockReset();
     });
@@ -1386,17 +1494,31 @@ describe("JoinTable", () => {
           Name: { S: "Big Mug" },
           UpdatedAt: { S: "2024-02-28T03:19:52.667Z" }
         };
-        const supplierChanged =
-          "ConditionalCheckFailed: Supplier with ID 's1' was changed by a concurrent write after it was read";
-        const productChanged =
-          "ConditionalCheckFailed: SuppliedProduct with ID 'p1' was changed by a concurrent write after it was read";
+        const supplierChanged = new OptimisticLockError(
+          "ConditionalCheckFailed: Supplier with ID 's1' was changed by a concurrent write after it was read",
+          {
+            entity: "Supplier",
+            id: "s1",
+            write: linkWrite,
+            reason: "rowChanged"
+          }
+        );
+        const productChanged = new OptimisticLockError(
+          "ConditionalCheckFailed: SuppliedProduct with ID 'p1' was changed by a concurrent write after it was read",
+          {
+            entity: "SuppliedProduct",
+            id: "p1",
+            write: linkWrite,
+            reason: "rowChanged"
+          }
+        );
 
         it.each([
           ["the Supplier", 1, changedSupplier, supplierChanged],
           ["the SuppliedProduct", 3, changedProduct, productChanged]
         ])(
           "fails as a concurrent change when %s changed after it was read",
-          async (_label, index, item, message) => {
+          async (_label, index, item, error) => {
             expect.assertions(2);
 
             const reasons: CancellationReason[] = [
@@ -1412,9 +1534,7 @@ describe("JoinTable", () => {
               async () => await ProductSupplier.create(keys)
             );
 
-            expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(message)
-            ]);
+            expect(e.errors).toEqual([error]);
             expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
           }
         );
@@ -1424,7 +1544,7 @@ describe("JoinTable", () => {
           ["the Supplier", 3, changedSupplier, supplierChanged]
         ])(
           "fails as a concurrent change when %s changed after it was read, with referentialIntegrityCheck: false",
-          async (_label, index, item, message) => {
+          async (_label, index, item, error) => {
             expect.assertions(1);
 
             const reasons: CancellationReason[] = [
@@ -1443,9 +1563,7 @@ describe("JoinTable", () => {
                 })
             );
 
-            expect(e.errors).toEqual([
-              new ConditionalCheckFailedError(message)
-            ]);
+            expect(e.errors).toEqual([error]);
           }
         );
       });
@@ -1649,8 +1767,9 @@ describe("JoinTable", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Supplier with ID 's1' does not exist"
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Supplier with ID 's1' does not exist",
+              { entity: "Supplier", id: "s1", write: linkWrite }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -1669,8 +1788,9 @@ describe("JoinTable", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Supplier with ID 's1' is already linked to SuppliedProduct with ID 'p1'"
+            new UniqueConstraintError(
+              "ConditionalCheckFailed: Supplier with ID 's1' is already linked to SuppliedProduct with ID 'p1'",
+              { entity: "ProductSupplier", id: "productId=p1, supplierId=s1" }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -1823,8 +1943,9 @@ describe("JoinTable", () => {
           const e = await failureOf(create);
 
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Supplier with ID 's1' does not exist"
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Supplier with ID 's1' does not exist",
+              { entity: "Supplier", id: "s1", write: linkWrite }
             )
           ]);
           expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -1867,7 +1988,7 @@ describe("JoinTable", () => {
 
     describe("a missing entity at the pre-read", () => {
       it.each([true, false])(
-        "throws NotFoundError before any guard is sent (referentialIntegrityCheck: %s)",
+        "throws a ForeignKeyConstraintError before any guard is sent (referentialIntegrityCheck: %s)",
         async referentialIntegrityCheck => {
           expect.assertions(2);
 
@@ -1883,7 +2004,7 @@ describe("JoinTable", () => {
           });
 
           expect(e).toEqual(
-            new NotFoundError("Entities not found: (Supplier: s1)")
+            missingAtPreRead([{ entity: "Supplier", id: "s1" }])
           );
           expect(mockSend.mock.calls).toEqual([
             [{ name: "TransactGetCommand" }]
@@ -1899,19 +2020,22 @@ describe("JoinTable", () => {
         [
           "the first entity is missing",
           [{ Item: supplier }, {}],
-          "Entities not found: (SuppliedProduct: p1)"
+          [{ entity: "SuppliedProduct", id: "p1" }]
         ],
         [
           "the second entity is missing",
           [{}, { Item: product }],
-          "Entities not found: (Supplier: s1)"
+          [{ entity: "Supplier", id: "s1" }]
         ],
         [
           "both entities are missing",
           [{}, {}],
-          "Entities not found: (Supplier: s1), (SuppliedProduct: p1)"
+          [
+            { entity: "Supplier", id: "s1" },
+            { entity: "SuppliedProduct", id: "p1" }
+          ]
         ]
-      ])("when %s", (_missing, responses, message) => {
+      ])("when %s", (_missing, responses, missing) => {
         describe.each([
           ["without a condition", undefined],
           [
@@ -1923,7 +2047,7 @@ describe("JoinTable", () => {
           ]
         ])("%s", (_label, condition) => {
           it.each([true, false])(
-            "throws NotFoundError and sends only the pre-read (referentialIntegrityCheck: %s)",
+            "throws a ForeignKeyConstraintError for each missing entity and sends only the pre-read (referentialIntegrityCheck: %s)",
             async referentialIntegrityCheck => {
               expect.assertions(4);
 
@@ -1938,7 +2062,7 @@ describe("JoinTable", () => {
                 });
               });
 
-              expect(e).toEqual(new NotFoundError(message));
+              expect(e).toEqual(missingAtPreRead(missing));
               expect(mockSend.mock.calls).toEqual([
                 [{ name: "TransactGetCommand" }]
               ]);
@@ -2371,15 +2495,11 @@ describe("JoinTable", () => {
         [
           "the SuppliedProduct is missing",
           [{ Item: sharedSupplier }, {}],
-          "Entities not found: (SuppliedProduct: shared)"
+          "SuppliedProduct"
         ],
-        [
-          "the Supplier is missing",
-          [{}, { Item: sharedProduct }],
-          "Entities not found: (Supplier: shared)"
-        ]
-      ])("when %s", (_missing, responses, message) => {
-        it("throws NotFoundError naming only the missing entity and sends only the pre-read", async () => {
+        ["the Supplier is missing", [{}, { Item: sharedProduct }], "Supplier"]
+      ])("when %s", (_missing, responses, missingEntity) => {
+        it("throws a ForeignKeyConstraintError naming only the missing entity and sends only the pre-read", async () => {
           expect.assertions(3);
 
           mockTransactGetItems.mockResolvedValueOnce({ Responses: responses });
@@ -2388,7 +2508,12 @@ describe("JoinTable", () => {
             await ProductSupplier.create(sharedKeys);
           });
 
-          expect(e).toEqual(new NotFoundError(message));
+          expect(e).toEqual(
+            missingAtPreRead([{ entity: missingEntity, id: "shared" }], {
+              entity: "ProductSupplier",
+              id: "productId=shared, supplierId=shared"
+            })
+          );
           expect(mockSend.mock.calls).toEqual([
             [{ name: "TransactGetCommand" }]
           ]);
@@ -2534,11 +2659,13 @@ describe("JoinTable", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Supplier with ID 's1' is not linked to SuppliedProduct with ID 'p1'"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Supplier with ID 's1' is not linked to SuppliedProduct with ID 'p1'",
+            linkWrite
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: SuppliedProduct with ID 'p1' is not linked to Supplier with ID 's1'"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: SuppliedProduct with ID 'p1' is not linked to Supplier with ID 's1'",
+            linkWrite
           )
         ]);
       });
@@ -2555,8 +2682,9 @@ describe("JoinTable", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Supplier with ID 's1' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Supplier with ID 's1' does not exist",
+            { entity: "Supplier", id: "s1", write: linkWrite }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);

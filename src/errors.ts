@@ -2,14 +2,11 @@
  * Represents an error indicating a violation of a null constraint within the ORM system. This error is typically thrown when an operation attempts to set a non-nullable attribute to `null`, which would violate the data integrity rules of the database schema.
  */
 export class NullConstraintViolationError extends Error {
-  public readonly code = "NullConstraintViolationError";
-}
+  static {
+    this.prototype.name = "NullConstraintViolationError";
+  }
 
-/**
- * Represents an error indicating that a requested entity or item could not be found within the database. This error is thrown during operations that expect to find and return a specific item, but the item does not exist in the database.
- */
-export class NotFoundError extends Error {
-  public readonly code = "NotFoundError";
+  public readonly code = "NullConstraintViolationError";
 }
 
 /**
@@ -23,6 +20,10 @@ export class NotFoundError extends Error {
  * What this error deliberately does **not** cover is DynamoDB's quotas, such as the expression size limit. A quota is a number AWS can raise, and a library that encoded it would have to be republished to catch up; semantics are the library's to check, limits are the service's to enforce.
  */
 export class FilterError extends Error {
+  static {
+    this.prototype.name = "FilterError";
+  }
+
   public readonly code = "FilterError";
 }
 
@@ -30,6 +31,10 @@ export class FilterError extends Error {
  * Represents an error indicating that an entities attributes are not valid
  */
 export class ValidationError extends Error {
+  static {
+    this.prototype.name = "ValidationError";
+  }
+
   public readonly code = "ValidationError";
 }
 
@@ -37,5 +42,9 @@ export class ValidationError extends Error {
  * Represents an error indicating that generating a vector embedding for a searchable attribute failed. This error is thrown when the embedding provider configured on the vector index rejects or errors during a create/update of a searchable entity, or when the provider returns a vector whose dimensions do not match the index's model descriptor. The originating provider error, when one exists, is carried on `cause`. The whole write fails — no item is written searchable-but-not-embedded.
  */
 export class EmbeddingError extends Error {
+  static {
+    this.prototype.name = "EmbeddingError";
+  }
+
   public readonly code = "EmbeddingError";
 }

@@ -1,3 +1,161 @@
+## 4.0.0 - 2026-12-07
+
+> **Major release: structured check-failure errors and explicit vector index scope keys.** The version is major for three reasons. Writes no longer throw `NotFoundError`, and the class is removed: code that imports it no longer compiles. A failure a write finds before sending is now delivered inside `TransactionWriteFailedError`, as every failure found at commit already was. And a vector index whose member has two foreign keys to its scope parent must now name one with `scopeKey`, where 3.x silently used the first declared. **Nothing is stored differently**: every write puts, updates and deletes the same items, and an existing index keeps its search schema and `fingerprint` when `scopeKey` names the key 3.x used. Every error message is unchanged apart from two, listed below, and the unknown vector index option error, which now lists `scopeKey`. Code that does not import `NotFoundError`, match those messages, compare a library check's `code` to `"ConditionalCheckFailedError"`, match an error's `name` against `"Error"` or `"AggregateError"`, or declare a vector index member with two foreign keys to its scope parent upgrades with no source changes.
+
+### Added
+
+- **Every check dyna-record adds to a write reports a class naming its outcome.** Before this, only a failed write condition arrived structured, as `WriteConditionFailedError`. Every other check arrived as a plain `ConditionalCheckFailedError`, told apart only by its message. A missing own row and a missing parent shared one message, and a has-one retry shared one with a has-one slot held by another child. Each check now reports one of six subclasses of `ConditionalCheckFailedError`, inside `TransactionWriteFailedError`:
+
+  | Class                         | Outcome                                                                                                                                                                                                                                            |
+  | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `UniqueConstraintError`       | A row the write creates already exists: an id that is taken, a join-table link already present, or a has-one link a create finds already held by the same child                                                                                    |
+  | `HasOneConstraintError`       | A has-one parent's link is held by a different child                                                                                                                                                                                               |
+  | `EntityNotFoundError`         | The write's own row does not exist, including one deleted after the read. For `JoinTable.delete`, the link                                                                                                                                         |
+  | `ForeignKeyConstraintError`   | A row a foreign key references does not exist, including one deleted after the read                                                                                                                                                                |
+  | `OptimisticLockError`         | A row changed after the write read it: a pinned row, a link or copy row the library keeps, an update's new parent link a concurrent write put first, or a child a parent delete clears that changed or is gone. Re-running the whole write is safe |
+  | `RelationshipConstraintError` | A write condition named a HasMany or HasAndBelongsToMany id that is not related or not linked                                                                                                                                                      |
+
+  Each carries the `entity` and `id` of the row whose check failed. When that row is not the write's own, such as a parent the write references, `write` names the write's entity and id. `OptimisticLockError` also carries `reason`: `"searchableValueChanged"` when another writer changed the searchable value an update embedded, and `"rowChanged"` otherwise.
+
+  ```typescript
+  try {
+    await Order.update("order-1", { customerId: "customer-9" });
+  } catch (error) {
+    if (error instanceof TransactionWriteFailedError) {
+      for (const cause of error.errors) {
+        if (cause instanceof ForeignKeyConstraintError) {
+          // cause.entity === "Customer", cause.id === "customer-9",
+          // cause.write is { entity: "Order", id: "order-1" }
+          console.log(cause.entity, cause.id, cause.write);
+        }
+      }
+    }
+  }
+  ```
+
+  A failure gets the same class whether dyna-record finds it before sending or DynamoDB finds it at commit. One failure can report several errors, in transaction order. Classify the error on the write's own row, the one without `write`, first. See [Telling failures apart](README.md#telling-failures-apart).
+
+- **Inside `transact`, every check error names the writes involved.** Each library-check error and each `WriteConditionFailedError` from a combined transaction carries `transactWrites`: the position and label of each write that contributed the check, such as `[{ index: 2, label: "Order.update" }]`, the write that queued it first. Outside `transact` the field is absent.
+
+- **`scopeKey` on a scoped vector index.** It names the foreign key that scopes the index for a member with more than one foreign key to the `scopedBy` parent. A member with exactly one keeps using it, whatever it is called. TypeScript rejects a `scopeKey` that is not a foreign key to the scope parent on every member with more than one, and metadata initialization checks the same for plain JavaScript. A scoped search's `filter` type leaves out the key `scopeKey` names. The members' scope keys must still share one table attribute: the alias, or the property name when there is no alias. `scopeKey` is not published in `metadata()`; the published `hash` already shows the attribute. See [Defining vector indexes](README.md#defining-vector-indexes).
+
+- **New exports:** the classes `UniqueConstraintError`, `HasOneConstraintError`, `EntityNotFoundError`, `ForeignKeyConstraintError`, `OptimisticLockError` and `RelationshipConstraintError`, and the types `CheckFailure`, `WriteIdentity`, `TransactWritePosition`, `OptimisticLockFailure` and `OptimisticLockReason`.
+
+### Changed
+
+- **Has-one link puts and the unconditioned searchable-value check ask DynamoDB for the old row when they fail.** They now send `ReturnValuesOnConditionCheckFailure: "ALL_OLD"`. The has-one link put is sent by `create` and by an `update` that gives the entity a new has-one parent. The searchable-value check is the one an `update` of a searchable attribute adds to its own row when it has no write condition and moves no foreign key. The returned row lets dyna-record tell this child's own link (a create's retry, or a concurrent link that beat an update) from a slot held by another child, and a missing row from a changed searchable value. Commands change for those items only: by that field, and by the merged check described next. It costs nothing when the check holds, and nothing from the returned row is kept on the error. When that `update` also moves a foreign key, so its own row carries an `updatedAt` check, the searchable-value check is merged as a pin ahead of the `updatedAt` check instead of being appended to the update's condition, so a concurrent change to the searchable value is still reported as `searchableValueChanged`. That changes the condition expression those updates send.
+
+- **`VectorIndexMetadata` and `IndexSearchOptions` gain an optional last type parameter, the index's `scopeKey`.** It is inferred from the declaration. Existing annotations keep compiling, without the `scopeKey` filter exclusion.
+
+### Breaking (runtime behavior)
+
+- **`NotFoundError` is removed, and writes no longer throw it.** A write that finds a row missing before sending now throws `TransactionWriteFailedError` holding the class for that row. The message is the one `NotFoundError` carried, except for `JoinTable.create`:
+
+  | Write                                          | Before                                                  | Now, inside `TransactionWriteFailedError`                                                       |
+  | ---------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+  | `update` whose entity does not exist           | `NotFoundError`: `Order does not exist: order-1`        | `EntityNotFoundError`: `Order does not exist: order-1`                                          |
+  | `update` whose new parent does not exist       | `NotFoundError`: `Customer does not exist: customer-9`  | `ForeignKeyConstraintError`: `Customer does not exist: customer-9`                              |
+  | `delete` whose entity does not exist           | `NotFoundError`: `Item does not exist: order-1`         | `EntityNotFoundError`: `Item does not exist: order-1`                                           |
+  | `JoinTable.create` whose entity does not exist | `NotFoundError`: `Entities not found: (Store: store-9)` | A `ForeignKeyConstraintError` for each missing entity: `Store with ID 'store-9' does not exist` |
+
+  Inside `transact` a write's read reports the same, with `transactWrites` naming the write. No read ever threw `NotFoundError`, and reads are unchanged. Catch `TransactionWriteFailedError` and look for the class instead:
+
+  ```typescript
+  // Before (3.x)
+  import { NotFoundError } from "dyna-record";
+
+  try {
+    await Order.update("order-1", { status: "shipped" });
+  } catch (error) {
+    if (error instanceof NotFoundError) {
+      // The Order does not exist
+    }
+  }
+
+  // After (4.0.0)
+  import {
+    EntityNotFoundError,
+    TransactionWriteFailedError
+  } from "dyna-record";
+
+  try {
+    await Order.update("order-1", { status: "shipped" });
+  } catch (error) {
+    if (
+      error instanceof TransactionWriteFailedError &&
+      error.errors.some(cause => cause instanceof EntityNotFoundError)
+    ) {
+      // The Order does not exist, whether its read or the commit found it
+      // missing
+    }
+  }
+  ```
+
+  Code that compared `code === "NotFoundError"` should look among `errors` for `code === "EntityNotFoundError"`, for the write's own row, or `code === "ForeignKeyConstraintError"`, for a row it references. The two were one class before, so a caller that treated every `NotFoundError` as "already gone" misread a missing parent. Check which class it gets.
+
+- **Every failure found before sending is delivered inside `TransactionWriteFailedError`.** The aggregate's message is `Failed Validations`, as for an unresolvable write condition, and each error's message has no `ConditionalCheckFailed: ` prefix. The same failure found at commit is delivered with the message `Failed Conditional Checks`, prefixed, as before.
+
+- **Two messages are worded differently.** Every other message is unchanged, apart from the unknown vector index option error listing `scopeKey` (next). Inside `transact`, when one write's existence check and another write's guard or pin sit on the same row and that row is missing, the error is the existence check's `ForeignKeyConstraintError`, naming the write that queued it first; 3.7.x reported the other write's failure there.
+
+  - `JoinTable.create` reports each missing entity in its own error, worded like the other missing-reference messages. Both entities missing was one `Entities not found: (Author: 1), (Book: 2)`, and is now `Author with ID '1' does not exist` and `Book with ID '2' does not exist`. One entity missing was `Entities not found: (Book: 2)`, and is now `Book with ID '2' does not exist`.
+  - An update's copy row or parent link row that another writer changed or removed surfaced DynamoDB's own cancellation text. It now reports an `OptimisticLockError` with a dyna-record message: `ContactInformation with ID '123' no longer holds its copy of Customer: it was changed by a concurrent write`, for the copy of a parent in the entity's partition, or `Customer with ID '456' no longer holds its link to ContactInformation with ID '123': it was changed by a concurrent write`, for the entity's link in its parent's partition.
+
+- **A library check's `code` is its class's name.** It was `"ConditionalCheckFailedError"` for every library check. `instanceof ConditionalCheckFailedError` still matches all of them, and `instanceof WriteConditionFailedError` still tells a failed write condition apart. Code that compared `code === "ConditionalCheckFailedError"` should test `instanceof ConditionalCheckFailedError` instead.
+
+- **Every dyna-record error class reports its own class name as `name`.** They reported `Error` before, and `TransactionWriteFailedError` reported `AggregateError`. The name is set on the prototype, so stack traces and logged errors start with it, and it does not appear among an error's own fields.
+
+- **The unknown vector index option error lists `scopeKey` among the valid options.**
+
+- **A vector index member with two foreign keys to the scope parent must name its scope key.** 3.x picked the first declared, silently, so reordering two properties switched the index to the other key. Searches then returned different rows, with no error at any point. Metadata initialization now fails until the index sets `scopeKey`, and the declaration fails to compile:
+
+  ```typescript
+  // Before (3.x): Transfer has storeId and destinationStoreId, both foreign
+  // keys to Store. The index silently used storeId, declared first
+  MyTable.vectorIndexes({
+    storeSearchIndex: {
+      name: "store-search-index",
+      vectorAttribute: "__dyna_vector",
+      model: TitanTextEmbedV2,
+      provider: embed,
+      scopedBy: () => Store,
+      members: [() => Product, () => Transfer]
+    }
+  });
+
+  // After (4.0.0): name the key. storeId keeps the deployed index unchanged
+  MyTable.vectorIndexes({
+    storeSearchIndex: {
+      name: "store-search-index",
+      vectorAttribute: "__dyna_vector",
+      model: TitanTextEmbedV2,
+      provider: embed,
+      scopedBy: () => Store,
+      scopeKey: "storeId",
+      members: [() => Product, () => Transfer]
+    }
+  });
+  ```
+
+  The initialization error names the index, the member, its candidates, and the one 3.x used:
+
+  ```
+  Entity Transfer has 2 foreign keys referencing Store (storeId, destinationStoreId), the scope parent of vector index store-search-index, so which one scopes the index is ambiguous. Set scopeKey on the index to the one that does. Before 4.0.0 the first declared, storeId, was used: scopeKey: "storeId" keeps an index already deployed with it unchanged
+  ```
+
+  Setting `scopeKey` to the key 3.x used keeps a deployed index's search schema and `fingerprint` unchanged. Choosing the other changes the index's `hash` and `fingerprint`, which means replacing the index. A `scopeKey` that is not a foreign key to the scope parent on such a member fails initialization, as does a `scopeKey` without `scopedBy`. An index with no such member publishes exactly as before, with or without `scopeKey`.
+
+### Breaking (type-level only)
+
+- **`ConditionalCheckFailedError.code` widens with the six new codes:** `"UniqueConstraintError"`, `"HasOneConstraintError"`, `"EntityNotFoundError"`, `"ForeignKeyConstraintError"`, `"OptimisticLockError"` and `"RelationshipConstraintError"`. Equality checks on `code` and `instanceof` behave as before. Only code that assigns `code` to a variable typed as the narrower union notices.
+
+- **A vector index declaration with an ambiguous member fails to compile.** A member with two foreign keys to the scope parent and no `scopeKey` is a compile error on the declaration, as is a `scopeKey` some such member does not declare, and a `scopeKey` without `scopedBy`. A widened (non-literal) `scopeKey` compiles, and metadata initialization checks it.
+
+- **A scoped search cannot filter on the key `scopeKey` names.** For a member with two foreign keys to the scope parent, 3.7.2 left both filterable, because the types could not tell which one the runtime used, and the runtime rejected that one with a `FilterError`. A filter on it is now a compile error. The other key stays filterable.
+
+### Fixed
+
+- **A create or update whose foreign keys reference the same row no longer fails.** When two foreign keys held the same id (standalone foreign keys, or one beside the BelongsTo of its type; two relationships to one type are rejected at setup), such as a transfer from a store to itself, the write sent one existence check per key, and DynamoDB rejected the transaction for holding two operations on one item (`Transaction request cannot include multiple operations on one item`). The row's existence is now checked once, and a missing row reports one `ForeignKeyConstraintError`. Foreign keys that reference different rows are each checked, as before.
+
 ## 3.7.2 - 2026-12-06
 
 ### Fixed

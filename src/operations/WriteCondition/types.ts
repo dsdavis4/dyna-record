@@ -294,7 +294,7 @@ export type TargetConditionFor<T extends DynaRecord> =
  * HasAndBelongsToMany link exists.
  *
  * Naming the same id twice in one relationship is a `FilterError`. An id that
- * is not related fails the write with a plain `ConditionalCheckFailedError`,
+ * is not related fails the write with a {@link RelationshipConstraintError},
  * not a `WriteConditionFailedError`, inside the `TransactionWriteFailedError`.
  *
  * @typeParam T - The related entity.
@@ -505,7 +505,9 @@ type RelationshipConditions<T extends DynaRecord> = {
  * `FilterError` naming the path.
  *
  * A failed condition is reported as a `WriteConditionFailedError` inside the
- * `TransactionWriteFailedError` the write throws.
+ * `TransactionWriteFailedError` the write throws. A check dyna-record adds
+ * itself, such as a guarded row that does not exist, is reported as the
+ * subclass of {@link ConditionalCheckFailedError} naming its outcome instead.
  *
  * @typeParam T - The entity being written.
  *

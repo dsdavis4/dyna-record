@@ -1,8 +1,12 @@
+import type { CheckFailureSpec } from "../../dynamo-utils/index.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { WriteCondition } from "../WriteCondition/index.js";
 
 export interface DeleteOptions {
-  errorMessage: string;
+  /**
+   * What the delete's failed condition reports
+   */
+  failure: CheckFailureSpec;
   /**
    * A condition the item's row must meet for the delete to commit
    */

@@ -4,8 +4,15 @@ import TransactWriteBuilder, {
 import DynamoClient from "../../src/dynamo-utils/DynamoClient.js";
 import {
   ConditionalCheckFailedError,
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  HasOneConstraintError,
+  OptimisticLockError,
+  RelationshipConstraintError,
   TransactionWriteFailedError,
-  WriteConditionFailedError
+  UniqueConstraintError,
+  WriteConditionFailedError,
+  type CheckFailureSpec
 } from "../../src/dynamo-utils/index.js";
 import Logger from "../../src/Logger.js";
 import { ValidationError } from "../../src/errors.js";
@@ -45,6 +52,67 @@ const orderNotRelated =
   "Order with ID 'o2' is not related to Customer with ID 'c1' through 'orders'";
 const courseNotLinked =
   "Course with ID 'co1' is not related to Student with ID 'st1' through 'courses'";
+
+const orderNotFoundSpec: CheckFailureSpec = {
+  kind: "entityNotFound",
+  entity: "Order",
+  id: "o1",
+  message: orderNotFound
+};
+const customerMissingSpec: CheckFailureSpec = {
+  kind: "foreignKeyConstraint",
+  entity: "Customer",
+  id: "c1",
+  write: { entity: "Order", id: "o1" },
+  message: customerNotFound
+};
+const orderMovedSpec: CheckFailureSpec = {
+  kind: "optimisticLock",
+  reason: "rowChanged",
+  entity: "Order",
+  id: "o1",
+  message: orderMoved
+};
+const orderNotRelatedSpec: CheckFailureSpec = {
+  kind: "relationshipConstraint",
+  entity: "Order",
+  id: "o2",
+  write: { entity: "Customer", id: "c1" },
+  message: orderNotRelated
+};
+const courseNotLinkedSpec: CheckFailureSpec = {
+  kind: "relationshipConstraint",
+  entity: "Course",
+  id: "co1",
+  write: { entity: "Student", id: "st1" },
+  message: courseNotLinked
+};
+const orderExistsSpec: CheckFailureSpec = {
+  kind: "uniqueConstraint",
+  entity: "Order",
+  id: "o1",
+  message: "Order with ID 'o1' already exists"
+};
+const otherOrderNotFoundSpec: CheckFailureSpec = {
+  kind: "entityNotFound",
+  entity: "Order",
+  id: "o2",
+  message: "Order with ID 'o2' does not exist"
+};
+const storeMissingSpec: CheckFailureSpec = {
+  kind: "foreignKeyConstraint",
+  entity: "Store",
+  id: "s1",
+  write: { entity: "Order", id: "o1" },
+  message: "Store with ID 's1' does not exist"
+};
+const courseMissingSpec: CheckFailureSpec = {
+  kind: "foreignKeyConstraint",
+  entity: "Course",
+  id: "co1",
+  write: { entity: "Student", id: "st1" },
+  message: "Course with ID 'co1' does not exist"
+};
 
 const newBuilder = (): TransactWriteBuilder =>
   new TransactWriteBuilder(
@@ -117,13 +185,13 @@ describe("TransactWriteBuilder", () => {
           ExpressionAttributeNames: names,
           ExpressionAttributeValues: values
         },
-        orderNotFound
+        orderNotFoundSpec
       );
       builder.addGuard(
         {
           TableName: tableName,
           Key: orderKey,
-          missingRowMessage: orderNotFound
+          missingRowFailure: orderNotFoundSpec
         },
         {
           entity: "Order",
@@ -195,7 +263,7 @@ describe("TransactWriteBuilder", () => {
           Item: { ...orderKey, Id: "o1", Status: "pending" },
           ConditionExpression: "attribute_not_exists(PK)"
         },
-        "Order with ID 'o1' already exists"
+        orderExistsSpec
       );
       builder.addDelete({ TableName: tableName, Key: otherOrderKey });
       builder.addConditionCheck(
@@ -204,14 +272,14 @@ describe("TransactWriteBuilder", () => {
           Key: customerKey,
           ConditionExpression: "attribute_exists(PK)"
         },
-        customerNotFound
+        customerMissingSpec
       );
 
       builder.addGuard(
         {
           TableName: tableName,
           Key: orderKey,
-          missingRowMessage: orderNotFound
+          missingRowFailure: orderNotFoundSpec
         },
         {
           entity: "Order",
@@ -228,7 +296,7 @@ describe("TransactWriteBuilder", () => {
         {
           TableName: tableName,
           Key: otherOrderKey,
-          missingRowMessage: "Order with ID 'o2' does not exist"
+          missingRowFailure: otherOrderNotFoundSpec
         },
         {
           entity: "Order",
@@ -241,7 +309,7 @@ describe("TransactWriteBuilder", () => {
         {
           TableName: tableName,
           Key: customerKey,
-          missingRowMessage: customerNotFound
+          missingRowFailure: customerMissingSpec
         },
         {
           entity: "Order",
@@ -312,7 +380,7 @@ describe("TransactWriteBuilder", () => {
         {
           TableName: tableName,
           Key: customerKey,
-          missingRowMessage: customerNotFound
+          missingRowFailure: customerMissingSpec
         },
         {
           entity: "Order",
@@ -365,7 +433,7 @@ describe("TransactWriteBuilder", () => {
       const customerRow = {
         TableName: tableName,
         Key: customerKey,
-        missingRowMessage: customerNotFound
+        missingRowFailure: customerMissingSpec
       };
       builder.addGuard(customerRow, {
         entity: "Order",
@@ -430,7 +498,7 @@ describe("TransactWriteBuilder", () => {
           {
             TableName: tableName,
             Key: orderKey,
-            missingRowMessage: orderNotFound
+            missingRowFailure: orderNotFoundSpec
           },
           {
             entity: "Order",
@@ -500,7 +568,7 @@ describe("TransactWriteBuilder", () => {
             {
               TableName: tableName,
               Key: orderKey,
-              missingRowMessage: orderNotFound
+              missingRowFailure: orderNotFoundSpec
             },
             {
               entity: "Order",
@@ -545,15 +613,15 @@ describe("TransactWriteBuilder", () => {
           ExpressionAttributeNames: { "#Status": "Status" },
           ExpressionAttributeValues: { ":Status": "cancelled" }
         },
-        orderNotFound
+        orderNotFoundSpec
       );
       builder.addPin(
         {
           TableName: tableName,
           Key: orderKey,
-          missingRowMessage: orderNotFound
+          missingRowFailure: orderNotFoundSpec
         },
-        { attribute: "CustomerId", value: "c1", failureMessage: orderMoved }
+        { attribute: "CustomerId", value: "c1", failure: orderMovedSpec }
       );
 
       await builder.executeTransaction();
@@ -599,15 +667,15 @@ describe("TransactWriteBuilder", () => {
           ExpressionAttributeNames: { "#Status": "Status" },
           ExpressionAttributeValues: { ":Status": "cancelled" }
         },
-        orderNotFound
+        orderNotFoundSpec
       );
       builder.addPin(
         {
           TableName: tableName,
           Key: orderKey,
-          missingRowMessage: orderNotFound
+          missingRowFailure: orderNotFoundSpec
         },
-        { attribute: "CustomerId", failureMessage: orderMoved }
+        { attribute: "CustomerId", failure: orderMovedSpec }
       );
 
       await builder.executeTransaction();
@@ -650,34 +718,37 @@ describe("TransactWriteBuilder", () => {
           ExpressionAttributeNames: { "#Status": "Status" },
           ExpressionAttributeValues: { ":Status": "cancelled" }
         },
-        orderNotFound
+        orderNotFoundSpec
       );
       const row = {
         TableName: tableName,
         Key: orderKey,
-        missingRowMessage: orderNotFound
+        missingRowFailure: orderNotFoundSpec
       };
       builder.addPin(row, {
         attribute: "CustomerId",
         value: "c1",
-        failureMessage: orderMoved
+        failure: orderMovedSpec
       });
-      builder.addPin(row, { attribute: "StoreId", failureMessage: orderMoved });
+      builder.addPin(row, {
+        attribute: "StoreId",
+        failure: orderMovedSpec
+      });
       // The same pins again, as a second library check would add them
       builder.addPin(row, {
         attribute: "CustomerId",
         value: "c1",
-        failureMessage: orderNotRelated
+        failure: orderNotRelatedSpec
       });
       builder.addPin(row, {
         attribute: "StoreId",
-        failureMessage: orderNotRelated
+        failure: orderNotRelatedSpec
       });
       // A different value on the same attribute is a different check
       builder.addPin(row, {
         attribute: "CustomerId",
         value: "c2",
-        failureMessage: orderMoved
+        failure: orderMovedSpec
       });
 
       await builder.executeTransaction();
@@ -716,15 +787,23 @@ describe("TransactWriteBuilder", () => {
       const customerRow = {
         TableName: tableName,
         Key: customerKey,
-        missingRowMessage: customerNotFound
+        missingRowFailure: customerMissingSpec
       };
       const customerChanged =
         "Customer with ID 'c1' was changed by a concurrent write";
+      const customerChangedSpec: CheckFailureSpec = {
+        kind: "optimisticLock",
+        reason: "rowChanged",
+        entity: "Customer",
+        id: "c1",
+        write: { entity: "Order", id: "o1" },
+        message: customerChanged
+      };
       const unchangedPin = {
         attribute: "UpdatedAt",
         value: "2026-01-01T00:00:00.000Z",
         allowMissingRow: true,
-        failureMessage: customerChanged
+        failure: customerChangedSpec
       };
       const customerGuard: ConsumerGuard = {
         entity: "Order",
@@ -744,7 +823,7 @@ describe("TransactWriteBuilder", () => {
         builder.addPin(customerRow, {
           attribute: "Tier",
           allowMissingRow: true,
-          failureMessage: customerChanged
+          failure: customerChangedSpec
         });
 
         await builder.executeTransaction();
@@ -785,7 +864,7 @@ describe("TransactWriteBuilder", () => {
             Key: customerKey,
             ConditionExpression: "attribute_exists(PK)"
           },
-          customerNotFound
+          customerMissingSpec
         );
         builder.addPin(customerRow, unchangedPin);
 
@@ -940,8 +1019,14 @@ describe("TransactWriteBuilder", () => {
         const error = await executeAndCatch(builder);
 
         expect(error.errors).toEqual([
-          new ConditionalCheckFailedError(
-            `ConditionalCheckFailed: ${customerChanged}`
+          new OptimisticLockError(
+            `ConditionalCheckFailed: ${customerChanged}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" },
+              reason: "rowChanged"
+            }
           )
         ]);
         expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -967,8 +1052,14 @@ describe("TransactWriteBuilder", () => {
         const error = await executeAndCatch(builder);
 
         expect(error.errors).toEqual([
-          new ConditionalCheckFailedError(
-            `ConditionalCheckFailed: ${customerChanged}`
+          new OptimisticLockError(
+            `ConditionalCheckFailed: ${customerChanged}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" },
+              reason: "rowChanged"
+            }
           )
         ]);
         expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -985,8 +1076,13 @@ describe("TransactWriteBuilder", () => {
         const error = await executeAndCatch(builder);
 
         expect(error.errors).toEqual([
-          new ConditionalCheckFailedError(
-            `ConditionalCheckFailed: ${customerNotFound}`
+          new ForeignKeyConstraintError(
+            `ConditionalCheckFailed: ${customerNotFound}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" }
+            }
           )
         ]);
       });
@@ -1009,7 +1105,7 @@ describe("TransactWriteBuilder", () => {
           {
             TableName: tableName,
             Key: orderKey,
-            missingRowMessage: orderNotFound
+            missingRowFailure: orderNotFoundSpec
           },
           {
             entity: "Order",
@@ -1046,7 +1142,7 @@ describe("TransactWriteBuilder", () => {
           {
             TableName: tableName,
             Key: orderKey,
-            missingRowMessage: orderNotFound
+            missingRowFailure: orderNotFoundSpec
           },
           {
             entity: "Order",
@@ -1074,7 +1170,7 @@ describe("TransactWriteBuilder", () => {
         {
           TableName: tableName,
           Key: customerKey,
-          missingRowMessage: customerNotFound
+          missingRowFailure: customerMissingSpec
         },
         {
           entity: "Order",
@@ -1114,7 +1210,7 @@ describe("TransactWriteBuilder", () => {
           {
             TableName: tableName,
             Key: customerKey,
-            missingRowMessage: customerNotFound
+            missingRowFailure: customerMissingSpec
           },
           {
             entity: "Order",
@@ -1147,19 +1243,19 @@ describe("TransactWriteBuilder", () => {
           ExpressionAttributeNames: { "#Status": "Status" },
           ExpressionAttributeValues: { ":Status": "cancelled" }
         },
-        orderNotFound
+        orderNotFoundSpec
       );
     };
 
     const orderRow = {
       TableName: tableName,
       Key: orderKey,
-      missingRowMessage: orderNotFound
+      missingRowFailure: orderNotFoundSpec
     };
     const customerRow = {
       TableName: tableName,
       Key: customerKey,
-      missingRowMessage: customerNotFound
+      missingRowFailure: customerMissingSpec
     };
 
     const selfGuard: ConsumerGuard = {
@@ -1188,7 +1284,7 @@ describe("TransactWriteBuilder", () => {
     const customerPin = {
       attribute: "CustomerId",
       value: "c1",
-      failureMessage: orderMoved
+      failure: orderMovedSpec
     };
 
     it("reports a guarded own row that no longer exists as not found", async () => {
@@ -1203,9 +1299,10 @@ describe("TransactWriteBuilder", () => {
 
       expect(error).toBeInstanceOf(TransactionWriteFailedError);
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          `ConditionalCheckFailed: ${orderNotFound}`
-        )
+        new EntityNotFoundError(`ConditionalCheckFailed: ${orderNotFound}`, {
+          entity: "Order",
+          id: "o1"
+        })
       ]);
       expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
     });
@@ -1224,8 +1321,9 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          `ConditionalCheckFailed: ${customerNotFound}`
+        new ForeignKeyConstraintError(
+          `ConditionalCheckFailed: ${customerNotFound}`,
+          { entity: "Customer", id: "c1", write: { entity: "Order", id: "o1" } }
         )
       ]);
       expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -1248,7 +1346,11 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(`ConditionalCheckFailed: ${orderMoved}`)
+        new OptimisticLockError(`ConditionalCheckFailed: ${orderMoved}`, {
+          entity: "Order",
+          id: "o1",
+          reason: "rowChanged"
+        })
       ]);
       expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
     });
@@ -1260,7 +1362,7 @@ describe("TransactWriteBuilder", () => {
       queueOrderUpdate(builder);
       builder.addPin(orderRow, {
         attribute: "CustomerId",
-        failureMessage: orderMoved
+        failure: orderMovedSpec
       });
       cancelWith([
         {
@@ -1272,7 +1374,11 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(`ConditionalCheckFailed: ${orderMoved}`)
+        new OptimisticLockError(`ConditionalCheckFailed: ${orderMoved}`, {
+          entity: "Order",
+          id: "o1",
+          reason: "rowChanged"
+        })
       ]);
       expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
     });
@@ -1284,12 +1390,12 @@ describe("TransactWriteBuilder", () => {
       const childRow = {
         TableName: tableName,
         Key: otherOrderKey,
-        missingRowMessage: orderNotRelated
+        missingRowFailure: orderNotRelatedSpec
       };
       builder.addPin(childRow, {
         attribute: "CustomerId",
         value: "c1",
-        failureMessage: orderNotRelated
+        failure: orderNotRelatedSpec
       });
       builder.addGuard(childRow, {
         entity: "Customer",
@@ -1315,8 +1421,9 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          `ConditionalCheckFailed: ${orderNotRelated}`
+        new RelationshipConstraintError(
+          `ConditionalCheckFailed: ${orderNotRelated}`,
+          { entity: "Order", id: "o2", write: { entity: "Customer", id: "c1" } }
         )
       ]);
       expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -1443,7 +1550,11 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(`ConditionalCheckFailed: ${orderMoved}`)
+        new OptimisticLockError(`ConditionalCheckFailed: ${orderMoved}`, {
+          entity: "Order",
+          id: "o1",
+          reason: "rowChanged"
+        })
       ]);
       expect(error.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
     });
@@ -1464,9 +1575,10 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          `ConditionalCheckFailed: ${orderNotFound}`
-        )
+        new EntityNotFoundError(`ConditionalCheckFailed: ${orderNotFound}`, {
+          entity: "Order",
+          id: "o1"
+        })
       ]);
     });
 
@@ -1491,7 +1603,11 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(`ConditionalCheckFailed: ${orderMoved}`)
+        new OptimisticLockError(`ConditionalCheckFailed: ${orderMoved}`, {
+          entity: "Order",
+          id: "o1",
+          reason: "rowChanged"
+        })
       ]);
     });
 
@@ -1538,18 +1654,18 @@ describe("TransactWriteBuilder", () => {
       const linkRow = {
         TableName: tableName,
         Key: linkKey,
-        missingRowMessage: courseNotLinked
+        missingRowFailure: courseNotLinkedSpec
       };
       builder.addPin(linkRow, {
         attribute: "Id",
         value: "co1",
-        failureMessage: courseNotLinked
+        failure: courseNotLinkedSpec
       });
       builder.addGuard(
         {
           TableName: tableName,
           Key: courseKey,
-          missingRowMessage: "Course with ID 'co1' does not exist"
+          missingRowFailure: courseMissingSpec
         },
         {
           entity: "Student",
@@ -1574,8 +1690,13 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          `ConditionalCheckFailed: ${courseNotLinked}`
+        new RelationshipConstraintError(
+          `ConditionalCheckFailed: ${courseNotLinked}`,
+          {
+            entity: "Course",
+            id: "co1",
+            write: { entity: "Student", id: "st1" }
+          }
         )
       ]);
     });
@@ -1609,7 +1730,7 @@ describe("TransactWriteBuilder", () => {
           Key: storeKey,
           ConditionExpression: "attribute_exists(PK)"
         },
-        "Store with ID 's1' does not exist"
+        storeMissingSpec
       );
       builder.addDelete({ TableName: tableName, Key: otherOrderKey });
       builder.addGuard(customerRow, { ...customerGuard, pinnedBy: undefined });
@@ -1626,11 +1747,13 @@ describe("TransactWriteBuilder", () => {
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          `ConditionalCheckFailed: ${orderNotFound}`
-        ),
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Store with ID 's1' does not exist"
+        new EntityNotFoundError(`ConditionalCheckFailed: ${orderNotFound}`, {
+          entity: "Order",
+          id: "o1"
+        }),
+        new ForeignKeyConstraintError(
+          "ConditionalCheckFailed: Store with ID 's1' does not exist",
+          { entity: "Store", id: "s1", write: { entity: "Order", id: "o1" } }
         ),
         new ConditionalCheckFailedError(
           "ConditionalCheckFailed: The conditional request failed"
@@ -1692,15 +1815,21 @@ describe("TransactWriteBuilder", () => {
         ExpressionAttributeNames: { "#Status": "Status" },
         ExpressionAttributeValues: { ":Status": "cancelled" }
       };
-      builder.addUpdate(update, orderNotFound);
-      builder.overrideConditionFailedMsg(update, "searchable value changed");
+      builder.addUpdate(update, orderNotFoundSpec);
+      builder.overrideConditionFailure(update, {
+        kind: "searchableValue",
+        entity: "Order",
+        id: "o1",
+        message: "searchable value changed"
+      });
       cancelWith([{ Code: "ConditionalCheckFailed" }]);
 
       const error = await executeAndCatch(builder);
 
       expect(error.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: searchable value changed"
+        new EntityNotFoundError(
+          "ConditionalCheckFailed: searchable value changed",
+          { entity: "Order", id: "o1" }
         )
       ]);
     });
@@ -1719,13 +1848,36 @@ describe("TransactWriteBuilder", () => {
     const customerRow = {
       TableName: tableName,
       Key: customerKey,
-      missingRowMessage: customerNotFound
+      missingRowFailure: customerMissingSpec
     };
 
     const customerExists = {
       TableName: tableName,
       Key: customerKey,
       ConditionExpression: "attribute_exists(PK)"
+    };
+
+    const cartCustomerMissingSpec: CheckFailureSpec = {
+      ...customerMissingSpec,
+      write: { entity: "Cart", id: "ca1" }
+    };
+    const cartCustomerRow = {
+      TableName: tableName,
+      Key: customerKey,
+      missingRowFailure: cartCustomerMissingSpec
+    };
+    const customerChanged = "Customer with ID 'c1' was changed";
+    const customerChangedByOrderSpec: CheckFailureSpec = {
+      kind: "optimisticLock",
+      reason: "rowChanged",
+      entity: "Customer",
+      id: "c1",
+      write: { entity: "Order", id: "o1" },
+      message: customerChanged
+    };
+    const customerChangedByCartSpec: CheckFailureSpec = {
+      ...customerChangedByOrderSpec,
+      write: { entity: "Cart", id: "ca1" }
     };
 
     /**
@@ -1777,10 +1929,10 @@ describe("TransactWriteBuilder", () => {
       const builder = newCombinedBuilder();
       builder
         .forWrite(orderUpdate)
-        .addConditionCheck(customerExists, customerNotFound);
+        .addConditionCheck(customerExists, customerMissingSpec);
       builder
         .forWrite(cartUpdate)
-        .addConditionCheck(customerExists, customerNotFound);
+        .addConditionCheck(customerExists, cartCustomerMissingSpec);
       await builder.executeTransaction();
 
       expect(mockedTransactWriteCommand.mock.calls).toEqual([
@@ -1794,10 +1946,10 @@ describe("TransactWriteBuilder", () => {
       const builder = newCombinedBuilder();
       builder
         .forWrite(orderUpdate)
-        .addConditionCheck(customerExists, customerNotFound);
+        .addConditionCheck(customerExists, customerMissingSpec);
       builder
         .forWrite(cartUpdate)
-        .addConditionCheck(customerExists, customerNotFound);
+        .addConditionCheck(customerExists, cartCustomerMissingSpec);
       cancelWith([{ Code: "ConditionalCheckFailed" }]);
 
       const error = await executeAndCatch(builder);
@@ -1805,8 +1957,14 @@ describe("TransactWriteBuilder", () => {
       expect(error).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              `ConditionalCheckFailed: ${customerNotFound}`
+            new ForeignKeyConstraintError(
+              `ConditionalCheckFailed: ${customerNotFound}`,
+              {
+                entity: "Customer",
+                id: "c1",
+                write: { entity: "Order", id: "o1" },
+                transactWrites: [orderUpdate, cartUpdate]
+              }
             )
           ],
           "Failed Conditional Checks"
@@ -1821,7 +1979,7 @@ describe("TransactWriteBuilder", () => {
       const order = builder.forWrite(orderUpdate);
       const cart = builder.forWrite(cartUpdate);
       order.addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
-      cart.addGuard(customerRow, customerGuard("Cart", "ca1", "wc2_"));
+      cart.addGuard(cartCustomerRow, customerGuard("Cart", "ca1", "wc2_"));
       await builder.executeTransaction();
 
       expect(mockedTransactWriteCommand.mock.calls).toEqual([
@@ -1857,7 +2015,7 @@ describe("TransactWriteBuilder", () => {
         .addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
       builder
         .forWrite(cartUpdate)
-        .addConditionCheck(customerExists, customerNotFound);
+        .addConditionCheck(customerExists, cartCustomerMissingSpec);
       await builder.executeTransaction();
 
       expect(mockedTransactWriteCommand.mock.calls).toEqual([
@@ -1889,11 +2047,11 @@ describe("TransactWriteBuilder", () => {
         attribute: "UpdatedAt",
         value: "2026-01-01T00:00:00.000Z",
         allowMissingRow: true,
-        failureMessage: "Customer with ID 'c1' was changed"
+        failure: customerChangedByOrderSpec
       });
       builder
         .forWrite(cartUpdate)
-        .addConditionCheck(customerExists, customerNotFound);
+        .addConditionCheck(customerExists, cartCustomerMissingSpec);
       await builder.executeTransaction();
 
       expect(mockedTransactWriteCommand.mock.calls).toEqual([
@@ -1924,15 +2082,15 @@ describe("TransactWriteBuilder", () => {
         [
           "an existence check onto another write's Update",
           (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
-            order.addUpdate(customerUpdate, customerNotFound);
-            cart.addConditionCheck(customerExists, customerNotFound);
+            order.addUpdate(customerUpdate, customerMissingSpec);
+            cart.addConditionCheck(customerExists, cartCustomerMissingSpec);
           }
         ],
         [
           "an Update onto another write's existence check",
           (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
-            order.addConditionCheck(customerExists, customerNotFound);
-            cart.addUpdate(customerUpdate, customerNotFound);
+            order.addConditionCheck(customerExists, customerMissingSpec);
+            cart.addUpdate(customerUpdate, cartCustomerMissingSpec);
           }
         ],
         [
@@ -1958,19 +2116,22 @@ describe("TransactWriteBuilder", () => {
         [
           "a pin onto another write's Update",
           (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
-            order.addUpdate(customerUpdate, customerNotFound);
-            cart.addPin(customerRow, {
+            order.addUpdate(customerUpdate, customerMissingSpec);
+            cart.addPin(cartCustomerRow, {
               attribute: "UpdatedAt",
               value: "2026-01-01T00:00:00.000Z",
-              failureMessage: "Customer with ID 'c1' was changed"
+              failure: customerChangedByCartSpec
             });
           }
         ],
         [
           "a guard onto another write's Update",
           (order: TransactWriteBuilder, cart: TransactWriteBuilder): void => {
-            order.addUpdate(customerUpdate, customerNotFound);
-            cart.addGuard(customerRow, customerGuard("Cart", "ca1", "wc1_"));
+            order.addUpdate(customerUpdate, customerMissingSpec);
+            cart.addGuard(
+              cartCustomerRow,
+              customerGuard("Cart", "ca1", "wc1_")
+            );
           }
         ],
         [
@@ -1979,14 +2140,14 @@ describe("TransactWriteBuilder", () => {
             const pin = {
               attribute: "UpdatedAt",
               value: "2026-01-01T00:00:00.000Z",
-              failureMessage: "Customer with ID 'c1' was changed"
+              failure: customerChangedByOrderSpec
             };
             // A copy: merging the pin onto the Update extends its condition
-            order.addUpdate({ ...customerUpdate }, customerNotFound);
+            order.addUpdate({ ...customerUpdate }, customerMissingSpec);
             order.addPin(customerRow, pin);
             // Not added again, as an identical pin checks nothing new, but
             // still rejected: the row is one the other write writes
-            cart.addPin(customerRow, pin);
+            cart.addPin(cartCustomerRow, pin);
           }
         ]
       ])("throws for %s, naming both writes and the row", (_label, queue) => {
@@ -2009,7 +2170,7 @@ describe("TransactWriteBuilder", () => {
         expect(() => {
           builder
             .forWrite(orderUpdate)
-            .addConditionCheck(customerExists, customerNotFound);
+            .addConditionCheck(customerExists, customerMissingSpec);
         }).toThrow(overlap);
       });
 
@@ -2018,11 +2179,11 @@ describe("TransactWriteBuilder", () => {
 
         const builder = newCombinedBuilder();
         const order = builder.forWrite(orderUpdate);
-        order.addUpdate(customerUpdate, customerNotFound);
+        order.addUpdate(customerUpdate, customerMissingSpec);
         order.addPin(customerRow, {
           attribute: "UpdatedAt",
           value: "2026-01-01T00:00:00.000Z",
-          failureMessage: "Customer with ID 'c1' was changed"
+          failure: customerChangedByOrderSpec
         });
         await builder.executeTransaction();
 
@@ -2064,20 +2225,22 @@ describe("TransactWriteBuilder", () => {
           .addGuard(customerRow, customerGuard("Order", "o1", "wc1_"));
         builder
           .forWrite(cartUpdate)
-          .addGuard(customerRow, customerGuard("Cart", "ca1", "wc2_"));
+          .addGuard(cartCustomerRow, customerGuard("Cart", "ca1", "wc2_"));
         return builder;
       };
 
       const guardError = (
         entity: string,
-        id: string
+        id: string,
+        write: { index: number; label: string }
       ): WriteConditionFailedError =>
         new WriteConditionFailedError(
           `ConditionalCheckFailed: Write condition failed on ${entity} with ID '${id}': relationship 'customer'`,
           {
             entity,
             id,
-            guards: [{ kind: "relationship", name: "customer" }]
+            guards: [{ kind: "relationship", name: "customer" }],
+            transactWrites: [write]
           }
         );
 
@@ -2098,7 +2261,10 @@ describe("TransactWriteBuilder", () => {
 
         expect(error).toEqual(
           new TransactionWriteFailedError(
-            [guardError("Order", "o1"), guardError("Cart", "ca1")],
+            [
+              guardError("Order", "o1", orderUpdate),
+              guardError("Cart", "ca1", cartUpdate)
+            ],
             "Failed Conditional Checks"
           )
         );
@@ -2111,7 +2277,7 @@ describe("TransactWriteBuilder", () => {
         builder.forWrite(orderUpdate).addPin(customerRow, {
           attribute: "UpdatedAt",
           value: "2026-01-01T00:00:00.000Z",
-          failureMessage: "Customer with ID 'c1' was changed"
+          failure: customerChangedByOrderSpec
         });
         cancelWith([
           {
@@ -2129,8 +2295,15 @@ describe("TransactWriteBuilder", () => {
         expect(error).toEqual(
           new TransactionWriteFailedError(
             [
-              new ConditionalCheckFailedError(
-                "ConditionalCheckFailed: Customer with ID 'c1' was changed"
+              new OptimisticLockError(
+                `ConditionalCheckFailed: ${customerChanged}`,
+                {
+                  entity: "Customer",
+                  id: "c1",
+                  write: { entity: "Order", id: "o1" },
+                  reason: "rowChanged",
+                  transactWrites: [orderUpdate, cartUpdate]
+                }
               )
             ],
             "Failed Conditional Checks"
@@ -2149,13 +2322,515 @@ describe("TransactWriteBuilder", () => {
         expect(error).toEqual(
           new TransactionWriteFailedError(
             [
-              new ConditionalCheckFailedError(
-                `ConditionalCheckFailed: ${customerNotFound}`
+              new ForeignKeyConstraintError(
+                `ConditionalCheckFailed: ${customerNotFound}`,
+                {
+                  entity: "Customer",
+                  id: "c1",
+                  write: { entity: "Order", id: "o1" },
+                  transactWrites: [orderUpdate, cartUpdate]
+                }
               )
             ],
             "Failed Conditional Checks"
           )
         );
+      });
+    });
+  });
+
+  describe("reporting failure specs", () => {
+    const logoTaken = "Store with id: s1 already has an associated Logo";
+    const logoLinkSpec: CheckFailureSpec = {
+      kind: "hasOneLink",
+      entity: "Store",
+      id: "s1",
+      write: { entity: "Logo", id: "l1" },
+      childId: "l1",
+      childIdAttribute: "Id",
+      ownLink: "uniqueConstraint",
+      message: logoTaken
+    };
+    const searchableChanged =
+      "Order with ID 'o1' does not exist or its searchable value was changed by a concurrent write — retry the update";
+    const searchableSpec: CheckFailureSpec = {
+      kind: "searchableValue",
+      entity: "Order",
+      id: "o1",
+      message: searchableChanged
+    };
+
+    const orderUpdateItem = {
+      TableName: tableName,
+      Key: orderKey,
+      UpdateExpression: "SET #Status = :Status",
+      ConditionExpression: "attribute_exists(PK)",
+      ExpressionAttributeNames: { "#Status": "Status" },
+      ExpressionAttributeValues: { ":Status": "cancelled" }
+    };
+    const orderRow = {
+      TableName: tableName,
+      Key: orderKey,
+      missingRowFailure: orderNotFoundSpec
+    };
+    const customerRow = {
+      TableName: tableName,
+      Key: customerKey,
+      missingRowFailure: customerMissingSpec
+    };
+    const logoLinkPut = {
+      TableName: tableName,
+      Item: { PK: "Store#s1", SK: "Logo", Id: "l1" },
+      ConditionExpression: "attribute_not_exists(PK)",
+      ReturnValuesOnConditionCheckFailure: "ALL_OLD" as const
+    };
+
+    it("reports a plain item's spec as its class, naming the checked row", async () => {
+      expect.assertions(2);
+
+      const builder = newBuilder();
+      builder.addPut(
+        {
+          TableName: tableName,
+          Item: { ...orderKey, Id: "o1" },
+          ConditionExpression: "attribute_not_exists(PK)"
+        },
+        {
+          kind: "uniqueConstraint",
+          entity: "Order",
+          id: "o1",
+          message: "Order with id: o1 already exists"
+        }
+      );
+      cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new UniqueConstraintError(
+              "ConditionalCheckFailed: Order with id: o1 already exists",
+              { entity: "Order", id: "o1" }
+            )
+          ],
+          "Failed Conditional Checks"
+        )
+      );
+      expect(Object.hasOwn(error.errors[0], "transactWrites")).toBe(false);
+    });
+
+    it("reports a guarded own row that returned nothing as its missing-row spec", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(orderUpdateItem, orderNotFoundSpec);
+      builder.addPin(orderRow, {
+        attribute: "UpdatedAt",
+        value: "2026-01-01T00:00:00.000Z",
+        failure: orderMovedSpec
+      });
+      cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new EntityNotFoundError(`ConditionalCheckFailed: ${orderNotFound}`, {
+          entity: "Order",
+          id: "o1"
+        })
+      ]);
+    });
+
+    it("reports a guarded referenced row that returned nothing as a foreign-key failure naming the write", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(orderUpdateItem, orderNotFoundSpec);
+      builder.addPin(customerRow, {
+        attribute: "UpdatedAt",
+        value: "2026-01-01T00:00:00.000Z",
+        failure: orderMovedSpec
+      });
+      cancelWith([{ Code: "None" }, { Code: "ConditionalCheckFailed" }]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new ForeignKeyConstraintError(
+          `ConditionalCheckFailed: ${customerNotFound}`,
+          {
+            entity: "Customer",
+            id: "c1",
+            write: { entity: "Order", id: "o1" }
+          }
+        )
+      ]);
+    });
+
+    it("reports a returned row that breaks a pin as that pin's optimistic lock", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(orderUpdateItem, orderNotFoundSpec);
+      builder.addPin(orderRow, {
+        attribute: "UpdatedAt",
+        value: "2026-01-01T00:00:00.000Z",
+        failure: orderMovedSpec
+      });
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ ...orderKey, UpdatedAt: "2026-01-02T00:00:00.000Z" })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new OptimisticLockError(`ConditionalCheckFailed: ${orderMoved}`, {
+          entity: "Order",
+          id: "o1",
+          reason: "rowChanged"
+        })
+      ]);
+    });
+
+    it("reports a create's has-one link held by the child being written as a duplicate", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addPut(logoLinkPut, logoLinkSpec);
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ PK: "Store#s1", SK: "Logo", Id: "l1" })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new UniqueConstraintError(`ConditionalCheckFailed: ${logoTaken}`, {
+          entity: "Store",
+          id: "s1",
+          write: { entity: "Logo", id: "l1" }
+        })
+      ]);
+    });
+
+    it("reports an update's has-one link held by the child being written as a changed row", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addPut(logoLinkPut, { ...logoLinkSpec, ownLink: "rowChanged" });
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ PK: "Store#s1", SK: "Logo", Id: "l1" })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new OptimisticLockError(`ConditionalCheckFailed: ${logoTaken}`, {
+          entity: "Store",
+          id: "s1",
+          write: { entity: "Logo", id: "l1" },
+          reason: "rowChanged"
+        })
+      ]);
+    });
+
+    it("reports a has-one link held by a different child as a has-one conflict", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addPut(logoLinkPut, logoLinkSpec);
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ PK: "Store#s1", SK: "Logo", Id: "l2" })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new HasOneConstraintError(`ConditionalCheckFailed: ${logoTaken}`, {
+          entity: "Store",
+          id: "s1",
+          write: { entity: "Logo", id: "l1" }
+        })
+      ]);
+    });
+
+    it("reports a has-one link whose stored child id is NULL as a has-one conflict, not an empty slot", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addPut(logoLinkPut, logoLinkSpec);
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ PK: "Store#s1", SK: "Logo", Id: null })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors[0]).toBeInstanceOf(HasOneConstraintError);
+    });
+
+    it("reports the searchable check as not found when no row comes back", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(
+        { ...orderUpdateItem, ReturnValuesOnConditionCheckFailure: "ALL_OLD" },
+        searchableSpec
+      );
+      cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new EntityNotFoundError(
+          `ConditionalCheckFailed: ${searchableChanged}`,
+          {
+            entity: "Order",
+            id: "o1"
+          }
+        )
+      ]);
+    });
+
+    it("reports the searchable check as a searchable-value optimistic lock when the row comes back", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      builder.addUpdate(
+        { ...orderUpdateItem, ReturnValuesOnConditionCheckFailure: "ALL_OLD" },
+        searchableSpec
+      );
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({ ...orderKey, Name: "changed" })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(error.errors).toEqual([
+        new OptimisticLockError(
+          `ConditionalCheckFailed: ${searchableChanged}`,
+          {
+            entity: "Order",
+            id: "o1",
+            reason: "searchableValueChanged"
+          }
+        )
+      ]);
+    });
+
+    it("keeps no returned attribute on the error or its cause", async () => {
+      expect.assertions(2);
+
+      const builder = newBuilder();
+      builder.addPut(logoLinkPut, logoLinkSpec);
+      cancelWith([
+        {
+          Code: "ConditionalCheckFailed",
+          Item: marshall({
+            PK: "Store#s1",
+            SK: "Logo",
+            Id: "l2",
+            Secret: "stored-value"
+          })
+        }
+      ]);
+
+      const error = await executeAndCatch(builder);
+
+      expect(JSON.stringify(error.errors[0])).not.toContain("stored-value");
+      expect(JSON.stringify(error.cause)).not.toContain("stored-value");
+    });
+
+    describe("inside a combined transaction", () => {
+      const orderCreate = { index: 0, label: "Order.create" };
+      const cartCreate = { index: 2, label: "Cart.create" };
+
+      const newCombinedBuilder = (): TransactWriteBuilder =>
+        new TransactWriteBuilder(
+          new DynamoClient({ send: async command => await mockSend(command) }),
+          { keyAttributes: ["PK", "SK"] }
+        );
+
+      const customerExists = {
+        TableName: tableName,
+        Key: customerKey,
+        ConditionExpression: "attribute_exists(PK)"
+      };
+
+      it("names the write that queued a check", async () => {
+        expect.assertions(1);
+
+        const builder = newCombinedBuilder();
+        builder
+          .forWrite(orderCreate)
+          .addConditionCheck({ ...customerExists }, customerMissingSpec);
+        cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ForeignKeyConstraintError(
+            `ConditionalCheckFailed: ${customerNotFound}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" },
+              transactWrites: [orderCreate]
+            }
+          )
+        ]);
+      });
+
+      it("reports a check merged from two writes with the first write's spec, listing both writes", async () => {
+        expect.assertions(1);
+
+        const builder = newCombinedBuilder();
+        builder
+          .forWrite(orderCreate)
+          .addConditionCheck({ ...customerExists }, customerMissingSpec);
+        builder.forWrite(cartCreate).addConditionCheck(
+          { ...customerExists },
+          {
+            ...customerMissingSpec,
+            write: { entity: "Cart", id: "ca1" }
+          }
+        );
+        cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ForeignKeyConstraintError(
+            `ConditionalCheckFailed: ${customerNotFound}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" },
+              transactWrites: [orderCreate, cartCreate]
+            }
+          )
+        ]);
+      });
+
+      it("names the write that queued a check when another write's pin on its row finds the row missing", async () => {
+        expect.assertions(1);
+
+        const builder = newCombinedBuilder();
+        builder
+          .forWrite(orderCreate)
+          .addConditionCheck({ ...customerExists }, customerMissingSpec);
+        builder.forWrite(cartCreate).addPin(
+          {
+            TableName: tableName,
+            Key: customerKey,
+            missingRowFailure: {
+              ...customerMissingSpec,
+              write: { entity: "Cart", id: "ca1" }
+            }
+          },
+          {
+            attribute: "UpdatedAt",
+            value: "2026-01-01T00:00:00.000Z",
+            failure: {
+              kind: "optimisticLock",
+              reason: "rowChanged",
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Cart", id: "ca1" },
+              message:
+                "Customer with ID 'c1' was changed by a concurrent write after it was read"
+            }
+          }
+        );
+        cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ForeignKeyConstraintError(
+            `ConditionalCheckFailed: ${customerNotFound}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" },
+              transactWrites: [orderCreate, cartCreate]
+            }
+          )
+        ]);
+      });
+
+      it("names the write that queued a check, not a later write whose pin allows the row to be missing", async () => {
+        expect.assertions(1);
+
+        const builder = newCombinedBuilder();
+        builder
+          .forWrite(orderCreate)
+          .addConditionCheck({ ...customerExists }, customerMissingSpec);
+        builder.forWrite(cartCreate).addPin(
+          {
+            TableName: tableName,
+            Key: customerKey,
+            missingRowFailure: {
+              ...customerMissingSpec,
+              write: { entity: "Cart", id: "ca1" }
+            }
+          },
+          {
+            attribute: "UpdatedAt",
+            value: "2026-01-01T00:00:00.000Z",
+            allowMissingRow: true,
+            failure: {
+              kind: "optimisticLock",
+              reason: "rowChanged",
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Cart", id: "ca1" },
+              message:
+                "Customer with ID 'c1' was changed by a concurrent write after it was read"
+            }
+          }
+        );
+        cancelWith([{ Code: "ConditionalCheckFailed" }]);
+
+        const error = await executeAndCatch(builder);
+
+        expect(error.errors).toEqual([
+          new ForeignKeyConstraintError(
+            `ConditionalCheckFailed: ${customerNotFound}`,
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "o1" },
+              transactWrites: [orderCreate, cartCreate]
+            }
+          )
+        ]);
+      });
+
+      it("exposes each view's write, and none on a standalone builder", () => {
+        expect.assertions(2);
+
+        expect(newCombinedBuilder().forWrite(cartCreate).transactWrite).toEqual(
+          cartCreate
+        );
+        expect(newBuilder().transactWrite).toBeUndefined();
       });
     });
   });

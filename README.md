@@ -45,6 +45,7 @@ Note: ACID compliant according to DynamoDB [limitations](https://docs.aws.amazon
     - [Conditions on create](#conditions-on-create)
     - [Join tables](#join-tables)
     - [When a condition fails](#when-a-condition-fails)
+    - [Telling failures apart](#telling-failures-apart)
     - [Limits](#limits)
   - [Transactions](#transactions)
     - [Preparing writes](#preparing-writes)
@@ -745,7 +746,7 @@ await StudentCourse.create({ studentId: "student-1", courseId: "course-1" });
 await StudentCourse.delete({ studentId: "student-1", courseId: "course-1" });
 ```
 
-`create` reads both entities before writing the links. If either does not exist it throws a [NotFoundError](https://docs.dyna-record.com/classes/NotFoundError.html) naming the missing entity, such as `Entities not found: (Course: course-9)`, and nothing is written.
+`create` reads both entities before writing the links. If either does not exist, nothing is written and it throws a [TransactionWriteFailedError](https://docs.dyna-record.com/classes/TransactionWriteFailedError.html) holding a [ForeignKeyConstraintError](https://docs.dyna-record.com/classes/ForeignKeyConstraintError.html) for each missing entity, such as `Course with ID 'course-9' does not exist`. A link that already exists fails with a `UniqueConstraintError`, and a `delete` of a link that does not exist fails with an `EntityNotFoundError`. See [Telling failures apart](#telling-failures-apart).
 
 #### Conditional writes
 
@@ -876,7 +877,7 @@ Every write checks, in the same transaction, that the parent exists as the state
 
 The links follow the parent's relationship. A Store's HasOne link is keyed by the child's type, so a second logo for the same Store fails, as for any HasOne. A Listing's HasMany link is keyed by the child's id. The child's partition holds a copy of its current parent, whichever type it is.
 
-Update and delete pin the stored pair on the child's own row. If another write moves the child between the read and the commit, the write fails with a `ConditionalCheckFailedError` inside `TransactionWriteFailedError` naming the concurrent change, instead of leaving links in the wrong parent's partition. A parent delete also pins each child it clears to still reference that parent by foreign key and type field, so a child that moved to a parent of another type with the same id fails the delete. [Concurrent writes](#concurrent-writes) lists the other rows writes pin.
+Update and delete pin the stored pair on the child's own row. If another write moves the child between the read and the commit, the write fails with an `OptimisticLockError` inside `TransactionWriteFailedError` naming the concurrent change, instead of leaving links in the wrong parent's partition. A parent delete also pins each child it clears to still reference that parent by foreign key and type field, so a child that moved to a parent of another type with the same id fails the delete. [Concurrent writes](#concurrent-writes) lists the other rows writes pin.
 
 #### Reading
 
@@ -1166,7 +1167,13 @@ Both kinds of key need the foreign key declared with its target type (`ForeignKe
 
 #### Error handling
 
-The method is designed to throw errors under various conditions, such as transaction cancellation due to failed conditional checks. For instance, if you attempt to create a `Grade` for an `Assignment` that already has one, the method throws a [TransactionWriteFailedError](https://docs.dyna-record.com/classes/TransactionWriteFailedError.html). A failed `condition` is reported inside it as a `WriteConditionFailedError` (see [When a condition fails](#when-a-condition-fails)).
+A create that fails a check throws a [TransactionWriteFailedError](https://docs.dyna-record.com/classes/TransactionWriteFailedError.html), and nothing is written. Each failed check is reported inside it as a class naming its outcome (see [Telling failures apart](#telling-failures-apart)):
+
+- An entity whose id is taken: `UniqueConstraintError`.
+- A `Grade` for an `Assignment` that already has a different one: `HasOneConstraintError`. If the same `Grade` already holds the link, as when a create is retried, it is a `UniqueConstraintError` instead.
+- A parent that does not exist: `ForeignKeyConstraintError`.
+- A parent changed by a concurrent write after the create read it: `OptimisticLockError`.
+- A failed `condition`: `WriteConditionFailedError` (see [When a condition fails](#when-a-condition-fails)).
 
 #### Notes
 
@@ -2023,7 +2030,12 @@ A guard on a HasMany child or a HasOne child lands on the child's row, which the
 
 #### Error Handling
 
-If deleting an entity or its relationships fails due to database constraints or errors during transaction execution, a TransactionWriteFailedError is thrown, possibly with details such as ConditionalCheckFailedError or NullConstraintViolationError for more specific issues related to relationship constraints or nullability violations. A failed [write condition](#write-conditions) is reported as a `WriteConditionFailedError`.
+A delete that fails throws a [TransactionWriteFailedError](https://docs.dyna-record.com/classes/TransactionWriteFailedError.html), and nothing is written. Its `errors` name what went wrong (see [Telling failures apart](#telling-failures-apart)):
+
+- An entity that does not exist, whether the delete's read finds it missing or, for an entity with relationships or a delete with a write condition, the commit does: `EntityNotFoundError`. A relationship-free delete with no write condition is sent unconditioned, so it succeeds when the row is deleted after its read.
+- A row the delete was built from that changed after its read, such as its own row, a link it removes or a child it clears: `OptimisticLockError`. The delete is safe to retry.
+- A child whose non-nullable foreign key would be cleared: `NullConstraintViolationError`, before anything is sent.
+- A failed [write condition](#write-conditions): `WriteConditionFailedError`.
 
 ### Concurrent writes
 
@@ -2040,11 +2052,12 @@ dyna-record prevents this by pinning, in the same transaction, the rows a write 
 | `delete` of an entity with no relationships       | None                                                                                                                              |
 | `JoinTable.create`                                | Both linked entities, which it copies into each other's partitions                                                                |
 
-A pin that fails is reported as a plain `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, and nothing is written:
+A pin that fails is reported as an `OptimisticLockError` inside `TransactionWriteFailedError`, and nothing is written. Its `entity` and `id` name the row that changed. When that row is not the write's own, such as a parent a create copies, `write` names the write:
 
 - `Order with ID 'order-1' was changed by a concurrent write after it was read`
-- `Order with ID 'order-1' was deleted by a concurrent write after it was read`, for a delete whose row another writer deleted
 - `Order with ID 'order-1' no longer references Customer with ID 'customer-1': it was changed by a concurrent write`, for a child a parent delete clears that moved to another parent
+
+A delete whose own row another writer deleted reports an `EntityNotFoundError` instead, because running it again finds nothing to delete: `Order with ID 'order-1' was deleted by a concurrent write after it was read`. A parent that was deleted, rather than changed, is a `ForeignKeyConstraintError`, because running the write again would only find it missing again.
 
 The write is safe to retry: the retry reads again and builds its transaction from the current rows. DynamoDB may also cancel the losing writer with a `TransactionConflict` instead of evaluating its conditions; that error is [passed through unchanged](#when-a-condition-fails) and is equally safe to retry.
 
@@ -2362,20 +2375,99 @@ try {
 }
 ```
 
-`entity` and `id` name the entity being written. `guards` names each guard on the row whose check failed: `{ kind: "self" }` for the entity's own row, `{ kind: "relationship", name }` for a relationship (with `id` for a HasMany or HasAndBelongsToMany entry), and `{ kind: "foreignKey", name }` for a `target` guard. DynamoDB reports only that a row's combined check failed, so when several guards land on one row, all of them are named. The message names them too: `ConditionalCheckFailed: Write condition failed on Order with ID 'order-1': its own row`. Its `code` is `"WriteConditionFailedError"`, where a plain `ConditionalCheckFailedError` carries `"ConditionalCheckFailedError"`, so code that compares `code` rather than using `instanceof` can tell them apart too.
+`entity` and `id` name the entity being written. `guards` names each guard on the row whose check failed: `{ kind: "self" }` for the entity's own row, `{ kind: "relationship", name }` for a relationship (with `id` for a HasMany or HasAndBelongsToMany entry), and `{ kind: "foreignKey", name }` for a `target` guard. DynamoDB reports only that a row's combined check failed, so when several guards land on one row, all of them are named. The message names them too: `ConditionalCheckFailed: Write condition failed on Order with ID 'order-1': its own row`. Its `code` is `"WriteConditionFailedError"`. Inside [`transact`](#transactions), `transactWrites` also names the write's position and label, such as `[{ index: 0, label: "Order.update" }]`.
 
-Failures that are not your condition are reported as a plain `ConditionalCheckFailedError` inside the same `TransactionWriteFailedError`, never as a `WriteConditionFailedError`, even when they land on a guarded row. Each message starts with `ConditionalCheckFailed: `:
+Failures that are not your condition are never reported as a `WriteConditionFailedError`, even when they land on a guarded row. Each is its own subclass of `ConditionalCheckFailedError` inside the same `TransactionWriteFailedError`, listed in [Telling failures apart](#telling-failures-apart):
 
-- **Not found.** The entity's own row does not exist: `Order with ID 'order-1' does not exist`.
-- **Referential integrity.** A guarded related row does not exist: `Customer with ID 'customer-9' does not exist`.
-- **Concurrent change.** The library resolved a guard's target from its own earlier read, and another write changed that relationship before the transaction committed. The write fails rather than checking a stale target: `Order with ID 'order-1' no longer references Customer with ID 'customer-1': its foreign key 'customerId' was changed by a concurrent write`. A row the write was built from that changed after the read is reported the same way, as described in [Concurrent writes](#concurrent-writes), and takes precedence over a guard that failed on the same row.
-- **Not related.** A HasMany or HasAndBelongsToMany id is not related to this entity: `Order with ID 'order-9' is not associated with Customer with ID 'customer-1' through 'orders'`, or `Store with ID 'store-9' is not linked to Customer with ID 'customer-1' through 'stores'`.
+- **Not found.** The entity's own row does not exist: an `EntityNotFoundError`.
+- **Referential integrity.** A guarded related row does not exist: a `ForeignKeyConstraintError`.
+- **Concurrent change.** The library resolved a guard's target from its own earlier read, and another write changed that relationship before the transaction committed. The write fails rather than checking a stale target, with an `OptimisticLockError`. A row the write was built from that changed after the read is reported the same way, as described in [Concurrent writes](#concurrent-writes), and takes precedence over a guard that failed on the same row.
+- **Not related.** A HasMany or HasAndBelongsToMany id is not related to this entity: a `RelationshipConstraintError`.
 
 A guard whose target cannot be found in what is stored, such as a BelongsTo whose foreign key is `null` or a HasOne with no child, is reported before anything is sent, as a `WriteConditionFailedError` naming that guard inside a `TransactionWriteFailedError`.
 
 When two writers race for the same row, DynamoDB may cancel the loser with a `TransactionConflict` instead of evaluating its condition. That `TransactionCanceledException` is passed through unchanged, not wrapped in a `TransactionWriteFailedError`, and nothing is written. It is safe to retry: the retry evaluates the condition against the winner's write.
 
 An invalid condition (an unknown key, a relationship inside `$or`, a guard the payload rules out, an `undefined` operand, an empty `$or` or `$or` branch, a dot path the schema does not declare) is a `FilterError` thrown before anything is read or written. When the invalid part is in the condition on a related row, the message names where that condition sits, so the failing part of a condition that guards several rows can be found: the relationship (`Invalid write condition for "customer": ...`), a HasMany or HasAndBelongsToMany entry with its id (`Invalid write condition for "stores" entry "store-1": ...`) or a `target` guard's foreign key (`Invalid write condition for "storeId" target: ...`). The error the condition itself raised is the `cause`.
+
+#### Telling failures apart
+
+Every check dyna-record adds to a write reports a class naming its outcome. Each is a subclass of `ConditionalCheckFailedError`, delivered inside `TransactionWriteFailedError`, so a caller can decide what to do from the class and its fields without reading the message:
+
+| Class                         | Outcome                                                                                                                                                                                      | `entity` and `id` name                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `UniqueConstraintError`       | A row the write creates already exists: an id that is taken, a join-table link already present, or a has-one link a create finds already held by the same child. The write was already done. | The existing row, or the join table and its keys    |
+| `HasOneConstraintError`       | A has-one parent's link is held by a different child. Never a duplicate.                                                                                                                     | The parent                                          |
+| `EntityNotFoundError`         | The write's own row does not exist, including one deleted after the read. For `JoinTable.delete`, the link.                                                                                  | The write's own row, or the join table and its keys |
+| `ForeignKeyConstraintError`   | A row a foreign key references does not exist, including one deleted after the read.                                                                                                         | The missing row                                     |
+| `OptimisticLockError`         | A row changed after the write read it, including an update's new parent link that a concurrent write put first. Re-running the whole write is safe.                                          | The row that changed                                |
+| `RelationshipConstraintError` | A write condition named a HasMany or HasAndBelongsToMany id that is not related or not linked.                                                                                               | The named row                                       |
+| `WriteConditionFailedError`   | Your own [write condition](#write-conditions) does not hold.                                                                                                                                 | The write, with its failed `guards`                 |
+
+The classes also carry:
+
+- `write`, on every class but `WriteConditionFailedError`: the entity and id of the write that added the check, when the checked row is not the write's own, such as a parent it references.
+- `transactWrites`, inside [`transact`](#transactions) only: every write that contributed the check, as its position and label (`{ index: 2, label: "Order.update" }`), the write that queued it first.
+- `reason`, on `OptimisticLockError` only: `"searchableValueChanged"` when another writer changed the [searchable value](#vector-search) an update embedded, and `"rowChanged"` for any other change.
+- `code`, the class's name, and `name`, which every dyna-record error sets to its class name.
+
+A failure gets the same class whether dyna-record finds it before sending, such as an update whose read finds its entity missing, or DynamoDB finds it at commit. Before sending, the `TransactionWriteFailedError` message is `Failed Validations` and each error's message has no `ConditionalCheckFailed: ` prefix; at commit the message is `Failed Conditional Checks` and each error's message is prefixed.
+
+One failure can report several errors, in transaction order. A delete that races another delete, for example, can report an `EntityNotFoundError` for its row and an `OptimisticLockError` for a child it clears. Classify the error on the write's own row first, the one without `write`:
+
+```typescript
+import {
+  ConditionalCheckFailedError,
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  HasOneConstraintError,
+  OptimisticLockError,
+  TransactionWriteFailedError,
+  UniqueConstraintError
+} from "dyna-record";
+
+type Outcome =
+  | "alreadyDone"
+  | "slotTaken"
+  | "gone"
+  | "brokenReference"
+  | "retry"
+  | "rejected";
+
+const outcomeOf = (cause: unknown): Outcome => {
+  if (cause instanceof UniqueConstraintError) return "alreadyDone";
+  if (cause instanceof HasOneConstraintError) return "slotTaken";
+  if (cause instanceof EntityNotFoundError) return "gone";
+  if (cause instanceof ForeignKeyConstraintError) return "brokenReference";
+  if (cause instanceof OptimisticLockError) return "retry";
+  // A WriteConditionFailedError, a RelationshipConstraintError or a
+  // validation error
+  return "rejected";
+};
+
+try {
+  await Order.update("order-1", { customerId: "customer-2" });
+} catch (error) {
+  if (!(error instanceof TransactionWriteFailedError)) throw error;
+
+  const causes: unknown[] = error.errors;
+  // An error without `write` is on the write's own row
+  const ownRow = causes.find(
+    cause => cause instanceof ConditionalCheckFailedError && !("write" in cause)
+  );
+  const outcome = outcomeOf(ownRow ?? causes[0]);
+
+  for (const cause of causes) {
+    if (cause instanceof ForeignKeyConstraintError) {
+      // cause.entity === "Customer", cause.id === "customer-2",
+      // cause.write is { entity: "Order", id: "order-1" }
+      console.log(outcome, cause.entity, cause.id, cause.write);
+    }
+  }
+}
+```
+
+The error messages are kept for logs and are not meant to be matched. [TransactionWriteFailedError](https://docs.dyna-record.com/classes/TransactionWriteFailedError.html) and each class's API page describe the fields in full.
 
 #### Limits
 
@@ -2493,7 +2585,7 @@ DynamoDB allows one operation per item in a transaction, so `transact` combines 
 The writes are independent: each reads and checks the table as it stands before the transaction, and never sees another write's uncommitted changes. DynamoDB evaluates every condition in a transaction against the stored items, and a write builds its copies and links from what it read, so a write that depended on another write in the same set, such as creating an Order for a Customer created in the same set (whose id the caller knows ahead through an [IdAttribute](https://docs.dyna-record.com/functions/IdAttribute.html)), would be built from a row that does not exist yet:
 
 - A create that checks its parent exists, as it does by default, is rejected with the `ValidationError` for writes that share a row.
-- A JoinTable create fails its read with the `NotFoundError` it throws for an entity that does not exist.
+- A JoinTable create fails its read with the `ForeignKeyConstraintError` it reports for an entity that does not exist.
 - With `referentialIntegrityCheck: false`, a create checks nothing, so the set commits and the child is left without a copy of its parent, as it would be if created before the parent.
 
 Commit such writes one after another.
@@ -2503,8 +2595,10 @@ Commit such writes one after another.
 A failed set throws the same errors each write throws on its own, and nothing is written:
 
 - **Before anything is read or sent**, a `ValidationError` when `transact` is called on something other than a table class, a value is not a prepared write, or a write is for an entity on another table.
-- **Before the transaction is sent**, a `FilterError` for an invalid write condition, a `NotFoundError` or other error from a write's read, or a `ValidationError` for writes that share a row. When several writes fail, the error of the earliest position is thrown, once every write has finished reading.
-- **When DynamoDB cancels the transaction**, a `TransactionWriteFailedError` holding each write's errors, as described in [When a condition fails](#when-a-condition-fails). DynamoDB reports which row failed, not which clause, so a merged row guarded by several writes reports a `WriteConditionFailedError` for each of those writes, each naming its own entity, id and guards. A failed library check on the row, such as a missing row or a concurrent change, is reported once in place of the guards.
+- **Before the transaction is sent**, a `FilterError` for an invalid write condition, a `TransactionWriteFailedError` or other error from a write's read (such as an `EntityNotFoundError` for an entity an update finds missing), or a `ValidationError` for writes that share a row. When several writes fail, the error of the earliest position is thrown, once every write has finished reading.
+- **When DynamoDB cancels the transaction**, a `TransactionWriteFailedError` holding each write's errors, as described in [Telling failures apart](#telling-failures-apart). DynamoDB reports which row failed, not which clause, so a merged row guarded by several writes reports a `WriteConditionFailedError` for each of those writes, each naming its own entity, id and guards. A failed library check on the row, such as a missing row or a concurrent change, is reported once in place of the guards.
+
+Every check error and every `WriteConditionFailedError` from a set carries `transactWrites`, naming the writes involved by position and label, so a caller can tell which write failed. A check several writes placed on one row lists each of them, the write that queued it first.
 
 ```typescript
 try {
@@ -2520,8 +2614,9 @@ try {
   if (error instanceof TransactionWriteFailedError) {
     for (const cause of error.errors) {
       if (cause instanceof WriteConditionFailedError) {
-        // cause.entity === "Order", cause.id === "order-1"
-        console.log(cause.entity, cause.id, cause.guards);
+        // cause.entity === "Order", cause.id === "order-1",
+        // cause.transactWrites is [{ index: 0, label: "Order.update" }]
+        console.log(cause.entity, cause.id, cause.guards, cause.transactWrites);
       }
     }
   }
@@ -2730,9 +2825,59 @@ export const { orgSearchIndex, helpSearchIndex } = MyTable.vectorIndexes({
   - **The parent must already exist.** Creating a child emits a referential condition check on the parent row, so a tree is built top-down.
   - **A root row is embedded but not searchable.** Make the scoping key nullable so roots can exist — a root then carries no `ParentId`, so under sparse-index semantics it never joins the index, even though it was embedded and billed for. Giving it a parent later makes it searchable with no re-embed, because the vector is already on the row. If your roots are never meant to be searchable, that embed is pure cost; keep root-level entities out of the index's `members` instead.
 
+- **`scopeKey`** names the foreign key that scopes the index, for a member with more than one foreign key to the `scopedBy` parent. A member with exactly one keeps using it, whatever it is called, so `scopeKey` is needed only when some member has two or more. A `Transfer` that moves stock between two Stores is the typical case:
+
+  ```typescript
+  @Entity
+  class Transfer extends MyTable {
+    declare readonly type: "Transfer";
+
+    @Searchable()
+    @StringAttribute({ alias: "Note" })
+    public readonly note: SearchableText;
+
+    @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+    public readonly storeId: ForeignKey<Store>;
+
+    @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+    public readonly destinationStoreId: ForeignKey<Store>;
+  }
+
+  // One foreign key to Store, under another name: used as it is
+  @Entity
+  class Promotion extends MyTable {
+    declare readonly type: "Promotion";
+
+    @Searchable()
+    @StringAttribute({ alias: "Terms" })
+    public readonly terms: SearchableText;
+
+    @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+    public readonly shopId: ForeignKey<Store>;
+  }
+
+  export const { storeSearchIndex } = MyTable.vectorIndexes({
+    storeSearchIndex: {
+      name: "store-search-index",
+      vectorAttribute: "__dyna_vector_store",
+      model: TitanTextEmbedV2,
+      provider: embed,
+      scopedBy: () => Store,
+      scopeKey: "storeId", // Transfer's search scope follows storeId
+      members: [() => Transfer, () => Promotion]
+    }
+  });
+  ```
+
+  An index with such a member and no `scopeKey` is a compile error, and fails at metadata initialization in plain JavaScript. The initialization error names the index, the member and its candidates. A `scopeKey` that is not a foreign key to the scope parent on every such member is rejected the same way, as is a `scopeKey` without `scopedBy`.
+
+  Whatever each member's scope key is called, every member must store it under the same table attribute, because the index `HASH` is one attribute. That attribute is the alias, or the property name when there is no alias. Above, `Transfer.storeId` and `Promotion.shopId` are both stored as `StoreId`. Without aliases, `shopId` and `storeId` would be two attributes and initialization would fail. A search's `filter` cannot set the key `scopeKey` names, as for any scope key.
+
+  Before 4.0.0, a member with two foreign keys to the scope parent silently used the first declared. The initialization error names that one. Setting `scopeKey` to it keeps an index already deployed unchanged: the same search schema and the same `fingerprint`. Choosing the other changes the index's `hash` and `fingerprint`, which means replacing the index.
+
 - An **unscoped** index (no `scopedBy`) has no `HASH`; its searches take no scope id and span its whole membership.
 
-Declaring all of a table's indexes in one call is what lets the type system enforce the table-scoped rules: a duplicate `vectorAttribute` or `name`, a missing or wrongly-prefixed attribute, a non-searchable member, or an unknown option is a compile error on the offending entry. A second `vectorIndexes` call for the same table throws immediately.
+Declaring all of a table's indexes in one call is what lets the type system enforce the table-scoped rules: a duplicate `vectorAttribute` or `name`, a missing or wrongly-prefixed attribute, a non-searchable member, a missing or wrong `scopeKey`, or an unknown option is a compile error on the offending entry. A second `vectorIndexes` call for the same table throws immediately.
 
 ### How writes embed
 

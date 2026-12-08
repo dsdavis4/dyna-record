@@ -1,4 +1,5 @@
-import DynaRecord from "../index.js";
+import DynaRecord, { TitanTextEmbedV2 } from "../index.js";
+import type { EmbeddingProvider } from "../index.js";
 import {
   Table,
   Entity,
@@ -14,7 +15,8 @@ import {
   HasMany,
   HasOne,
   BelongsTo,
-  HasAndBelongsToMany
+  HasAndBelongsToMany,
+  Searchable
 } from "../src/decorators/index.js";
 import type {
   ObjectSchema,
@@ -25,15 +27,26 @@ import type {
   SortKey,
   ForeignKey,
   NullableForeignKey,
-  TypeField
+  TypeField,
+  Searchable as SearchableText
 } from "../src/types.js";
 import { JoinTable } from "../src/relationships/index.js";
 import {
   ConditionalCheckFailedError,
-  type WriteConditionGuard
+  type CheckFailure,
+  type OptimisticLockFailure,
+  type TransactWritePosition,
+  type WriteConditionGuard,
+  type WriteIdentity
 } from "../src/dynamo-utils/errors.js";
 import {
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  HasOneConstraintError,
+  OptimisticLockError,
+  RelationshipConstraintError,
   TransactionWriteFailedError,
+  UniqueConstraintError,
   WriteConditionFailedError
 } from "../src/dynamo-utils/errors.js";
 import type { JoinTableCondition } from "../src/relationships/JoinTable.js";
@@ -1732,12 +1745,97 @@ describe("documented examples compile", () => {
         await Order.update("order-1", { total: 90 });
       } catch (error) {
         if (error instanceof TransactionWriteFailedError) {
-          const libraryCheckFailed = error.errors.some(
-            cause =>
-              cause instanceof ConditionalCheckFailedError &&
-              !(cause instanceof WriteConditionFailedError)
+          const conditionFailed = error.errors.some(
+            cause => cause instanceof ConditionalCheckFailedError
           );
-          console.log(libraryCheckFailed);
+          console.log(conditionFailed);
+        }
+      }
+
+      // UniqueConstraintError
+      try {
+        await CustomerStore.create({
+          customerId: "customer-1",
+          storeId: "store-1"
+        });
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          // The link is already present
+          const exists = error.errors.some(
+            cause => cause instanceof UniqueConstraintError
+          );
+          console.log(exists);
+        }
+      }
+
+      // HasOneConstraintError
+      try {
+        await ContactInformation.create({
+          email: "jane@example.com",
+          customerId: "customer-1"
+        });
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          for (const cause of error.errors) {
+            if (cause instanceof HasOneConstraintError) {
+              // cause.entity === "Customer", cause.id === "customer-1", and
+              // cause.write names the ContactInformation being created
+              console.log(cause.entity, cause.id, cause.write);
+            }
+          }
+        }
+      }
+
+      // EntityNotFoundError
+      try {
+        await Order.update("order-1", { total: 90 });
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          const gone = error.errors.some(
+            cause => cause instanceof EntityNotFoundError
+          );
+          console.log(gone);
+        }
+      }
+
+      // ForeignKeyConstraintError
+      try {
+        await Order.update("order-1", { customerId: "customer-9" });
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          for (const cause of error.errors) {
+            if (cause instanceof ForeignKeyConstraintError) {
+              // cause.entity === "Customer", cause.id === "customer-9",
+              // cause.write === { entity: "Order", id: "order-1" }
+              console.log(cause.entity, cause.id, cause.write);
+            }
+          }
+        }
+      }
+
+      // OptimisticLockError
+      try {
+        await Order.update("order-1", { customerId: "customer-2" });
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          const retry = error.errors.some(
+            cause => cause instanceof OptimisticLockError
+          );
+          console.log(retry);
+        }
+      }
+
+      // RelationshipConstraintError
+      try {
+        await Customer.delete("customer-1", {
+          condition: { orders: [{ id: "order-9", condition: {} }] }
+        });
+      } catch (error) {
+        if (error instanceof TransactionWriteFailedError) {
+          const notRelated = error.errors.some(
+            cause => cause instanceof RelationshipConstraintError
+          );
+          console.log(notRelated);
         }
       }
 
@@ -1771,8 +1869,183 @@ describe("documented examples compile", () => {
       { kind: "foreignKey", name: "storeId" }
     ];
 
+    // WriteIdentity
+    const write: WriteIdentity = { entity: "Order", id: "order-1" };
+
+    // TransactWritePosition
+    const position: TransactWritePosition = { index: 2, label: "Order.update" };
+
+    // CheckFailure
+    const failure: CheckFailure = {
+      entity: "Customer",
+      id: "customer-9",
+      write: { entity: "Order", id: "order-1" },
+      transactWrites: [{ index: 0, label: "Order.update" }]
+    };
+
+    // OptimisticLockFailure
+    const lockFailure: OptimisticLockFailure = {
+      entity: "Customer",
+      id: "customer-1",
+      reason: "rowChanged"
+    };
+
     expect(examples).toBeDefined();
     expect(guards).toHaveLength(4);
+    expect([write, position, failure, lockFailure]).toHaveLength(4);
+  });
+
+  it("README: telling failures apart", () => {
+    type Outcome =
+      | "alreadyDone"
+      | "slotTaken"
+      | "gone"
+      | "brokenReference"
+      | "retry"
+      | "rejected";
+
+    const outcomeOf = (cause: unknown): Outcome => {
+      if (cause instanceof UniqueConstraintError) return "alreadyDone";
+      if (cause instanceof HasOneConstraintError) return "slotTaken";
+      if (cause instanceof EntityNotFoundError) return "gone";
+      if (cause instanceof ForeignKeyConstraintError) return "brokenReference";
+      if (cause instanceof OptimisticLockError) return "retry";
+      // A WriteConditionFailedError, a RelationshipConstraintError or a
+      // validation error
+      return "rejected";
+    };
+
+    const examples = async (): Promise<void> => {
+      try {
+        await Order.update("order-1", { customerId: "customer-2" });
+      } catch (error) {
+        if (!(error instanceof TransactionWriteFailedError)) throw error;
+
+        const causes: unknown[] = error.errors;
+        // An error without `write` is on the write's own row
+        const ownRow = causes.find(
+          cause =>
+            cause instanceof ConditionalCheckFailedError && !("write" in cause)
+        );
+        const outcome = outcomeOf(ownRow ?? causes[0]);
+
+        for (const cause of causes) {
+          if (cause instanceof ForeignKeyConstraintError) {
+            // cause.entity === "Customer", cause.id === "customer-2",
+            // cause.write is { entity: "Order", id: "order-1" }
+            console.log(outcome, cause.entity, cause.id, cause.write);
+          }
+        }
+      }
+    };
+
+    expect(examples).toBeDefined();
+  });
+
+  it("README and TSDoc: a vector index scopeKey", () => {
+    // Never executed: the closure exists so the declarations below are
+    // type-checked without registering metadata
+    const _declare = (): void => {
+      @Table({ name: "scope-key-docs-table" })
+      abstract class MyTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Store extends MyTable {
+        declare readonly type: "Store";
+      }
+
+      @Entity
+      class Product extends MyTable {
+        declare readonly type: "Product";
+
+        @Searchable()
+        @StringAttribute({ alias: "Description" })
+        public readonly description: SearchableText;
+
+        @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+        public readonly storeId: ForeignKey<Store>;
+      }
+
+      @Entity
+      class Transfer extends MyTable {
+        declare readonly type: "Transfer";
+
+        @Searchable()
+        @StringAttribute({ alias: "Note" })
+        public readonly note: SearchableText;
+
+        @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+        public readonly storeId: ForeignKey<Store>;
+
+        @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+        public readonly destinationStoreId: ForeignKey<Store>;
+      }
+
+      // One foreign key to Store, under another name: used as it is
+      @Entity
+      class Promotion extends MyTable {
+        declare readonly type: "Promotion";
+
+        @Searchable()
+        @StringAttribute({ alias: "Terms" })
+        public readonly terms: SearchableText;
+
+        @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+        public readonly shopId: ForeignKey<Store>;
+      }
+
+      const embed: EmbeddingProvider = () => Promise.resolve([0.1]);
+
+      // VectorIndexOptions.scopeKey: a Transfer ships from one Store to
+      // another, so it has two foreign keys to Store; storeId is the one its
+      // search scope follows
+      MyTable.vectorIndexes({
+        storeSearch: {
+          name: "store-search",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider: embed,
+          scopedBy: () => Store,
+          scopeKey: "storeId",
+          members: [() => Product, () => Transfer]
+        }
+      });
+
+      // README: defining vector indexes
+      const { storeSearchIndex } = MyTable.vectorIndexes({
+        storeSearchIndex: {
+          name: "store-search-index",
+          vectorAttribute: "__dyna_vector_store",
+          model: TitanTextEmbedV2,
+          provider: embed,
+          scopedBy: () => Store,
+          scopeKey: "storeId", // Transfer's search scope follows storeId
+          members: [() => Transfer, () => Promotion]
+        }
+      });
+
+      MyTable.vectorIndexes({
+        // @ts-expect-error: Transfer has two foreign keys to Store and no scopeKey names one
+        storeSearchIndex: {
+          name: "store-search-index",
+          vectorAttribute: "__dyna_vector",
+          model: TitanTextEmbedV2,
+          provider: embed,
+          scopedBy: () => Store,
+          members: [() => Product, () => Transfer]
+        }
+      });
+
+      expect(storeSearchIndex).toBeDefined();
+    };
+
+    expect(_declare).toBeDefined();
   });
 
   it("README: transactions", () => {
@@ -1859,8 +2132,14 @@ describe("documented examples compile", () => {
         if (error instanceof TransactionWriteFailedError) {
           for (const cause of error.errors) {
             if (cause instanceof WriteConditionFailedError) {
-              // cause.entity === "Order", cause.id === "order-1"
-              console.log(cause.entity, cause.id, cause.guards);
+              // cause.entity === "Order", cause.id === "order-1",
+              // cause.transactWrites is [{ index: 0, label: "Order.update" }]
+              console.log(
+                cause.entity,
+                cause.id,
+                cause.guards,
+                cause.transactWrites
+              );
             }
           }
         }

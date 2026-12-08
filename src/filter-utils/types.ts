@@ -868,7 +868,7 @@ type IsScopeParentTarget<Target, ScopeParent extends DynaRecord> = [
  * @typeParam E - A member entity of the index.
  * @typeParam ScopeParent - The index's scope parent entity.
  */
-type ScopeParentForeignKeys<
+export type ScopeParentForeignKeys<
   E extends DynaRecord,
   ScopeParent extends DynaRecord
 > = {
@@ -882,18 +882,25 @@ type ScopeParentForeignKeys<
 
 /**
  * The attribute of one member entity that a scoped vector index uses as its
- * `HASH`: the member's foreign key to the scope parent, when it has exactly
- * one. A member with several picks the first declared at runtime, which the
- * types cannot see, so none of them resolves here and each stays filterable;
- * the search's runtime guard rejects the one chosen.
+ * `HASH`: the member's foreign key to the scope parent when it has exactly
+ * one, or, when it has several, the one the index's `scopeKey` names. Without
+ * a literal `scopeKey` a member with several resolves to none, so each stays
+ * filterable; the search's runtime guard rejects the one chosen.
  *
  * @typeParam E - A member entity of the index.
  * @typeParam ScopeParent - The index's scope parent entity.
+ * @typeParam ScopeKey - The index's `scopeKey`, or `string` when it names none.
  */
-type ScopingForeignKey<E extends DynaRecord, ScopeParent extends DynaRecord> =
+type ScopingForeignKey<
+  E extends DynaRecord,
+  ScopeParent extends DynaRecord,
+  ScopeKey extends string
+> =
   ScopeParentForeignKeys<E, ScopeParent> extends infer K
     ? true extends IsUnion<K>
-      ? never
+      ? string extends ScopeKey
+        ? never
+        : Extract<K, ScopeKey>
       : K
     : never;
 
@@ -904,14 +911,15 @@ type ScopingForeignKey<E extends DynaRecord, ScopeParent extends DynaRecord> =
  */
 type ScopedSearchFilterableKeysFor<
   Entities extends DynaRecord,
-  ScopeParent extends DynaRecord
+  ScopeParent extends DynaRecord,
+  ScopeKey extends string
 > = string extends ScopeParent["type"]
   ? // No specific scope parent, so nothing to exclude: skip the scan
     SearchFilterableKeysFor<Entities>
   : Entities extends DynaRecord
     ? Exclude<
         SearchFilterableKeys<Entities>,
-        ScopingForeignKey<Entities, ScopeParent>
+        ScopingForeignKey<Entities, ScopeParent, ScopeKey>
       >
     : never;
 
@@ -931,11 +939,13 @@ type ScopedSearchFilterableKeysFor<
  *
  * @typeParam Entities - The union of member entities being searched.
  * @typeParam ScopeParent - The index's scope parent entity.
+ * @typeParam ScopeKey - The index's `scopeKey`, naming the scope key of members with several foreign keys to the scope parent. Defaults to `string`, which names none.
  */
 export type ScopedSearchFilterParams<
   Entities extends DynaRecord,
-  ScopeParent extends DynaRecord
+  ScopeParent extends DynaRecord,
+  ScopeKey extends string = string
 > = SearchFilterParamsForKeys<
   Entities,
-  ScopedSearchFilterableKeysFor<Entities, ScopeParent>
+  ScopedSearchFilterableKeysFor<Entities, ScopeParent, ScopeKey>
 >;

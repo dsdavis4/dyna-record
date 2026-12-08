@@ -7,8 +7,10 @@ import {
   StringAttribute
 } from "../../../src/decorators/index.js";
 import {
+  EntityNotFoundError,
   FilterError,
-  NotFoundError,
+  OptimisticLockError,
+  TransactionWriteFailedError,
   ValidationError
 } from "../../../src/index.js";
 import type {
@@ -389,12 +391,47 @@ describe("transact", () => {
       ]).catch((e: unknown) => e);
 
       expect(error).toEqual(
-        new NotFoundError("Item does not exist: wishlist-1")
+        new TransactionWriteFailedError(
+          [
+            new EntityNotFoundError("Item does not exist: wishlist-1", {
+              entity: "Wishlist",
+              id: "wishlist-1",
+              transactWrites: [{ index: 0, label: "Wishlist.delete" }]
+            })
+          ],
+          "Failed Validations"
+        )
       );
-      expect(error).toBeInstanceOf(NotFoundError);
+      expect(error).toBeInstanceOf(TransactionWriteFailedError);
       expect(mockedQueryCommand.mock.calls).toEqual([
         [partitionQuery("Wishlist#wishlist-1")]
       ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+    });
+
+    it("names the position and label of a write whose read finds its row missing", async () => {
+      expect.assertions(2);
+
+      mockedGenerateId.mockReturnValueOnce("cart-1");
+      mockQuery.mockResolvedValueOnce({ Items: [] });
+
+      const error = await MockTable.transact([
+        Cart.prepare().create({ status: "open" }),
+        Wishlist.prepare().delete("wishlist-1")
+      ]).catch((e: unknown) => e);
+
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new EntityNotFoundError("Item does not exist: wishlist-1", {
+              entity: "Wishlist",
+              id: "wishlist-1",
+              transactWrites: [{ index: 1, label: "Wishlist.delete" }]
+            })
+          ],
+          "Failed Validations"
+        )
+      );
       expect(mockTransactWriteCommand.mock.calls).toEqual([]);
     });
 
@@ -461,7 +498,20 @@ describe("transact", () => {
         Wishlist.prepare().delete("wishlist-1")
       ]).catch((e: unknown) => e);
 
-      expect(error).toEqual(new NotFoundError("Pet does not exist: 001"));
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new OptimisticLockError("Pet does not exist: 001", {
+              entity: "Pet",
+              id: "001",
+              write: { entity: "Person", id: "123" },
+              transactWrites: [{ index: 0, label: "Person.delete" }],
+              reason: "rowChanged"
+            })
+          ],
+          "Failed Validations"
+        )
+      );
       expect(mockedQueryCommand.mock.calls).toEqual([
         [partitionQuery("Person#123")],
         [partitionQuery("Wishlist#wishlist-1")],
@@ -580,8 +630,16 @@ describe("transact", () => {
       await vi.runAllTimersAsync();
 
       // Its own call still reports its outcome
-      await expect(sentOnItsOwn).rejects.toThrow(
-        new NotFoundError("Item does not exist: wishlist-1")
+      await expect(sentOnItsOwn).rejects.toEqual(
+        new TransactionWriteFailedError(
+          [
+            new EntityNotFoundError("Item does not exist: wishlist-1", {
+              entity: "Wishlist",
+              id: "wishlist-1"
+            })
+          ],
+          "Failed Validations"
+        )
       );
       expect(mockTransactWriteCommand.mock.calls).toEqual([]);
     });

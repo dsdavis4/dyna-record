@@ -4,11 +4,15 @@ import { marshall } from "@aws-sdk/util-dynamodb";
 import DynamoClient from "../../../src/dynamo-utils/DynamoClient.js";
 import TransactWriteBuilder from "../../../src/dynamo-utils/TransactWriteBuilder.js";
 import {
-  ConditionalCheckFailedError,
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  OptimisticLockError,
   TransactionWriteFailedError
 } from "../../../src/dynamo-utils/index.js";
 import {
   concurrentlyDeletedRow,
+  existingEntityRow,
+  joinTableWrite,
   pinParentReference,
   pinUpdatedAt
 } from "../../../src/operations/utils/index.js";
@@ -294,9 +298,11 @@ describe("updatedAtPins", () => {
       expect(changed).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              `ConditionalCheckFailed: ${orderChanged}`
-            )
+            new OptimisticLockError(`ConditionalCheckFailed: ${orderChanged}`, {
+              entity: "Order",
+              id: "o1",
+              reason: "rowChanged"
+            })
           ],
           "Failed Conditional Checks"
         )
@@ -304,8 +310,9 @@ describe("updatedAtPins", () => {
       expect(deleted).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Order with ID 'o1' was deleted by a concurrent write after it was read"
+            new EntityNotFoundError(
+              "ConditionalCheckFailed: Order with ID 'o1' was deleted by a concurrent write after it was read",
+              { entity: "Order", id: "o1" }
             )
           ],
           "Failed Conditional Checks"
@@ -401,13 +408,132 @@ describe("updatedAtPins", () => {
       expect(error).toEqual(
         new TransactionWriteFailedError(
           [
-            new ConditionalCheckFailedError(
-              "ConditionalCheckFailed: Photo with ID 'ph1' no longer references Product with ID 'p1': it was changed by a concurrent write"
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Photo with ID 'ph1' no longer references Product with ID 'p1': it was changed by a concurrent write",
+              {
+                entity: "Photo",
+                id: "ph1",
+                write: { entity: "Product", id: "p1" },
+                reason: "rowChanged"
+              }
             )
           ],
           "Failed Conditional Checks"
         )
       );
+    });
+
+    it("reports a child deleted before the commit as a concurrent change, keeping its not-found message", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      pinParentReference(Photo, "ph1", "ownerId", Product, "p1", builder);
+      mockSend.mockRejectedValueOnce(
+        new TransactionCanceledException({
+          message: "MockMessage",
+          CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+          $metadata: {}
+        })
+      );
+
+      const error = await builder.executeTransaction().catch((e: unknown) => e);
+
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new OptimisticLockError(
+              "ConditionalCheckFailed: Photo with ID 'ph1' does not exist",
+              {
+                entity: "Photo",
+                id: "ph1",
+                write: { entity: "Product", id: "p1" },
+                reason: "rowChanged"
+              }
+            )
+          ],
+          "Failed Conditional Checks"
+        )
+      );
+    });
+  });
+
+  describe("existingEntityRow", () => {
+    const cancelMissing = (): void => {
+      mockSend.mockRejectedValueOnce(
+        new TransactionCanceledException({
+          message: "MockMessage",
+          CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+          $metadata: {}
+        })
+      );
+    };
+
+    it("reports the write's own row, missing at commit, as not found", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      pinUpdatedAt(Order, "o1", { UpdatedAt: "2026-01-01" }, builder, {
+        row: existingEntityRow(Order, "o1")
+      });
+      cancelMissing();
+
+      const error = await builder.executeTransaction().catch((e: unknown) => e);
+
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new EntityNotFoundError(
+              "ConditionalCheckFailed: Order with ID 'o1' does not exist",
+              { entity: "Order", id: "o1" }
+            )
+          ],
+          "Failed Conditional Checks"
+        )
+      );
+    });
+
+    it("reports a row the write references, missing at commit, as a broken foreign key naming the write", async () => {
+      expect.assertions(1);
+
+      const builder = newBuilder();
+      pinUpdatedAt(Customer, "c1", { UpdatedAt: "2026-01-01" }, builder, {
+        write: { entity: "Order", id: "o1" }
+      });
+      cancelMissing();
+
+      const error = await builder.executeTransaction().catch((e: unknown) => e);
+
+      expect(error).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new ForeignKeyConstraintError(
+              "ConditionalCheckFailed: Customer with ID 'c1' does not exist",
+              {
+                entity: "Customer",
+                id: "c1",
+                write: { entity: "Order", id: "o1" }
+              }
+            )
+          ],
+          "Failed Conditional Checks"
+        )
+      );
+    });
+  });
+
+  describe("joinTableWrite", () => {
+    it("names a join table and its keys, sorted by foreign key", () => {
+      expect.assertions(1);
+
+      expect(
+        joinTableWrite("StudentCourse", {
+          studentId: "st1",
+          courseId: "co1"
+        })
+      ).toEqual({
+        entity: "StudentCourse",
+        id: "courseId=co1, studentId=st1"
+      });
     });
   });
 });

@@ -1,10 +1,12 @@
 import type DynaRecord from "../DynaRecord.js";
 import {
   TransactGetBuilder,
-  type TransactGetItemResponses
+  failedBeforeSending,
+  type CheckFailureSpec,
+  type TransactGetItemResponses,
+  type WriteIdentity
 } from "../dynamo-utils/index.js";
 import type TransactionBuilder from "../dynamo-utils/TransactWriteBuilder.js";
-import { NotFoundError } from "../errors.js";
 import { stripVectorAttributes } from "../metadata/VectorIndexMetadata.js";
 import Metadata, {
   type TableMetadata,
@@ -15,6 +17,7 @@ import { PreparedWrite } from "../operations/Transact/index.js";
 import {
   attachJoinTableCondition,
   compileJoinTableCondition,
+  joinTableWrite,
   pinUpdatedAt,
   standaloneTurn,
   type WriteTurn
@@ -241,8 +244,8 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    * @param keys - The foreign key values of the entities to link
    * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition on the entities being linked, checked in the same transaction as the link. See {@link JoinTableCreateOptions}
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid.
-   * @throws {@link NotFoundError} Before anything is written, when either entity does not exist. The message names each missing entity, such as `Entities not found: (Store: store-9)`.
-   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entities already being linked, or either entity being changed by a concurrent write after the create read it. A concurrent change is safe to retry: the retry reads again.
+   * @throws {@link TransactionWriteFailedError} Before anything is written, when either entity does not exist: a {@link ForeignKeyConstraintError} for each missing entity, such as `Store with ID 'store-9' does not exist`.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a subclass of {@link ConditionalCheckFailedError} naming each library check that failed: a {@link UniqueConstraintError} when the entities are already linked, a {@link ForeignKeyConstraintError} when either entity was deleted after the create read it, and an {@link OptimisticLockError} when either entity was changed by a concurrent write after the create read it. A concurrent change is safe to retry: the retry reads again.
    *
    * @example
    * ```typescript
@@ -309,7 +312,12 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
             transactionBuilder
           });
 
-    const lookupTableItem = await JoinTable.preFetch(transactionProps);
+    const write = joinTableWrite(joinTableName, keys);
+    const lookupTableItem = await JoinTable.preFetch(
+      transactionProps,
+      write,
+      transactionBuilder
+    );
     await readyToBuild();
     const { entities, ids } = transactionProps;
     const parentEntityRecord =
@@ -325,7 +333,8 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       rel1,
       rel2,
       parentEntityRecord,
-      referentialIntegrityCheck
+      referentialIntegrityCheck,
+      write
     );
     JoinTable.denormalizeLinkRecord(
       transactionBuilder,
@@ -333,14 +342,15 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       rel2,
       rel1,
       linkedEntityRecord,
-      referentialIntegrityCheck
+      referentialIntegrityCheck,
+      write
     );
 
     // Each entity's row was copied into the other's partition, so a change to
     // either before the commit must fail the link rather than leave a stale
     // copy. Without the referential integrity check an entity is never
     // required to exist, so its pin also holds when it was deleted
-    const pinOptions = { allowMissingRow: !referentialIntegrityCheck };
+    const pinOptions = { allowMissingRow: !referentialIntegrityCheck, write };
     pinUpdatedAt(
       entities.parentEntity,
       ids.linkedEntityId,
@@ -380,7 +390,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    * @param keys - The foreign key values of the entities to unlink
    * @param options - Optional operation options: a write condition on the entities being unlinked, checked in the same transaction as the unlink. See {@link JoinTableDeleteOptions}
    * @throws {@link FilterError} Before anything is written, when the write condition is invalid.
-   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a {@link ConditionalCheckFailedError} for a library check that failed, such as the entities not being linked or a guarded entity not existing.
+   * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded entity whose condition failed, and a subclass of {@link ConditionalCheckFailedError} naming each library check that failed: an {@link EntityNotFoundError} when the entities are not linked, the link being the write's own row, and a {@link ForeignKeyConstraintError} when a guarded entity does not exist.
    *
    * @example
    * ```typescript
@@ -492,8 +502,9 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
             transactionBuilder
           });
 
-    JoinTable.deleteLink(transactionBuilder, keys, rel1, rel2);
-    JoinTable.deleteLink(transactionBuilder, keys, rel2, rel1);
+    const write = joinTableWrite(joinTableName, keys);
+    JoinTable.deleteLink(transactionBuilder, keys, rel1, rel2, write);
+    JoinTable.deleteLink(transactionBuilder, keys, rel2, rel1, write);
 
     // No library item is queued on either entity's row, so each guard adds
     // its own check
@@ -508,8 +519,18 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
     await commitTransaction();
   }
 
+  /**
+   * Reads both entities a link copies into each other's partition
+   * @param transactionProps - The join table's entities and ids
+   * @param write - The join-table write, named by any failure
+   * @param transactionBuilder - The transaction the link is built in, whose write names its position in a combined transaction
+   * @returns Each entity's row, by partition key
+   * @throws {TransactionWriteFailedError} Before anything is written, when either entity does not exist: a {@link ForeignKeyConstraintError} for each missing one
+   */
   private static async preFetch(
-    transactionProps: TransactionProps
+    transactionProps: TransactionProps,
+    write: WriteIdentity,
+    transactionBuilder: TransactionBuilder
   ): Promise<TableItemLookup> {
     const { tableProps, entities, ids } = transactionProps;
 
@@ -548,12 +569,10 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
     ).length;
 
     if (foundCount !== 2) {
-      const errorMessage = this.preFetchNotFoundErrorMessage(
-        transactionResults,
-        entities,
-        ids
+      throw failedBeforeSending(
+        this.missingEntities(transactionResults, entities, ids, write),
+        transactionBuilder.transactWrite
       );
-      throw new NotFoundError(errorMessage);
     }
 
     return transactionResults.reduce<TableItemLookup>((acc, res) => {
@@ -577,6 +596,7 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    * @param linkedEntityMeta
    * @param linkedRecord
    * @param referentialIntegrityCheck - Whether to perform referential integrity checks.
+   * @param write - The join-table write, named by any failure
    * @private
    */
   private static denormalizeLinkRecord(
@@ -585,7 +605,8 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
     parentEntityMeta: JoinTableMetadata,
     linkedEntityMeta: JoinTableMetadata,
     linkedRecord: DynamoTableItem,
-    referentialIntegrityCheck: boolean
+    referentialIntegrityCheck: boolean,
+    write: WriteIdentity
   ): void {
     const { tableProps, entities, ids } = this.transactionProps(
       keys,
@@ -611,7 +632,12 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
         },
         ConditionExpression: `attribute_not_exists(${partitionKeyAlias})` // Ensure item doesn't already exist
       },
-      `${parentEntity.name} with ID '${linkedEntityId}' is already linked to ${linkedEntity.name} with ID '${parentId}'`
+      {
+        kind: "uniqueConstraint",
+        entity: write.entity,
+        id: write.id,
+        message: `${parentEntity.name} with ID '${linkedEntityId}' is already linked to ${linkedEntity.name} with ID '${parentId}'`
+      }
     );
 
     if (referentialIntegrityCheck) {
@@ -625,7 +651,13 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
           ),
           ConditionExpression: `attribute_exists(${partitionKeyAlias})`
         },
-        `${parentEntity.name} with ID '${linkedEntityId}' does not exist`
+        {
+          kind: "foreignKeyConstraint",
+          entity: parentEntity.name,
+          id: linkedEntityId,
+          write,
+          message: `${parentEntity.name} with ID '${linkedEntityId}' does not exist`
+        }
       );
     }
   }
@@ -658,12 +690,14 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
    * @param keys
    * @param parentEntityMeta
    * @param linkedEntityMeta
+   * @param write - The join-table write: the link is its own row, so a missing link names it
    */
   private static deleteLink(
     transactionBuilder: TransactionBuilder,
     keys: Record<string, string>,
     parentEntityMeta: JoinTableMetadata,
-    linkedEntityMeta: JoinTableMetadata
+    linkedEntityMeta: JoinTableMetadata,
+    write: WriteIdentity
   ): void {
     const { entity: parentEntity, foreignKey: parentKey } = parentEntityMeta;
     const { entity: linkedEntity, foreignKey: linkedKey } = linkedEntityMeta;
@@ -681,7 +715,12 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
         Key: this.joinTableKey(keys, parentEntityMeta, linkedEntityMeta),
         ConditionExpression: `attribute_exists(${partitionKeyAttribute.alias})`
       },
-      `${parentEntity.name} with ID '${linkedEntityId}' is not linked to ${linkedEntity.name} with ID '${parentId}'`
+      {
+        kind: "entityNotFound",
+        entity: write.entity,
+        id: write.id,
+        message: `${parentEntity.name} with ID '${linkedEntityId}' is not linked to ${linkedEntity.name} with ID '${parentId}'`
+      }
     );
   }
 
@@ -725,11 +764,21 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
     };
   }
 
-  private static preFetchNotFoundErrorMessage(
+  /**
+   * Describes each entity the pre-read found missing, as a broken foreign key
+   * of the join-table write
+   * @param transactionResults - The pre-read's responses
+   * @param entities - The join table's entities
+   * @param ids - The join table's ids
+   * @param write - The join-table write
+   * @returns One failure for each missing entity
+   */
+  private static missingEntities(
     transactionResults: TransactGetItemResponses,
     entities: JoinedEntityClasses,
-    ids: JoinedKeys
-  ): string {
+    ids: JoinedKeys,
+    write: WriteIdentity
+  ): CheckFailureSpec[] {
     const joinedEntityData = [
       { entityId: ids.parentId, entity: entities.linkedEntity },
       { entityId: ids.linkedEntityId, entity: entities.parentEntity }
@@ -747,17 +796,18 @@ abstract class JoinTable<T extends DynaRecord, K extends DynaRecord> {
       )
     );
 
-    const missingEntities = joinedEntityData.filter(entityData => {
-      return !foundPartitionKeys.has(
-        entityData.entity.partitionKeyValue(entityData.entityId)
-      ); // If not in Set, it's missing
-    });
-
-    const missingEntityStr = missingEntities
-      .map(entityData => `(${entityData.entity.name}: ${entityData.entityId})`)
-      .join(", ");
-
-    return `Entities not found: ${missingEntityStr}`;
+    return joinedEntityData
+      .filter(
+        ({ entity, entityId }) =>
+          !foundPartitionKeys.has(entity.partitionKeyValue(entityId))
+      )
+      .map(({ entity, entityId }) => ({
+        kind: "foreignKeyConstraint",
+        entity: entity.name,
+        id: entityId,
+        write,
+        message: `${entity.name} with ID '${entityId}' does not exist`
+      }));
   }
 }
 

@@ -12,6 +12,7 @@ import {
 } from "./errors.js";
 import Logger from "../Logger.js";
 import { ValidationError } from "../errors.js";
+import { checkFailedError, type CheckFailureSpec } from "./checkFailure.js";
 import { parenthesize } from "./conditionExpression.js";
 import type {
   TransactWriteItems,
@@ -33,10 +34,10 @@ export interface TransactRowKey {
 /**
  * The row a write-condition guard or library pin is merged onto
  *
- * @property {string} missingRowMessage - Reported when the row does not exist at commit: a not-found message for the entity's own row, a referential-integrity or not-related message for any other row. The first one given for a row is kept
+ * @property {CheckFailureSpec} missingRowFailure - Reported when the row does not exist at commit: not-found for the entity's own row, a foreign-key or not-related failure for any other row. The first one given for a row is kept
  */
 export interface TransactConditionRow extends TransactRowKey {
-  missingRowMessage: string;
+  missingRowFailure: CheckFailureSpec;
 }
 
 /**
@@ -78,13 +79,13 @@ export interface ConsumerGuard {
  * @property {string} attribute - The table attribute name, which must be a valid expression token
  * @property {string} [value] - The value the attribute must hold. Omitted, the attribute must be absent
  * @property {boolean} [allowMissingRow] - The pin also holds when the row no longer exists (EX: a parent read for a create with `referentialIntegrityCheck: false`, which never requires the parent to exist). Such a pin never requires its row to exist; a guard or other pin on the same row still does
- * @property {string} failureMessage - Reported when the row exists but the attribute no longer holds the value (or is no longer absent): a concurrent-change or not-related message
+ * @property {CheckFailureSpec} failure - Reported when the row exists but the attribute no longer holds the value (or is no longer absent): a concurrent change or a not-related failure
  */
 export interface LibraryPin {
   attribute: string;
   value?: string;
   allowMissingRow?: boolean;
-  failureMessage: string;
+  failure: CheckFailureSpec;
 }
 
 /**
@@ -119,13 +120,13 @@ interface TrackedGuard extends Pick<ConsumerGuard, "entity" | "id" | "guard"> {
  */
 interface TransactItemDescriptor {
   /**
-   * The library's message for the item's own condition
+   * What the item's own condition reports when it fails
    */
-  failureMessage?: string;
+  failure?: CheckFailureSpec;
   /**
    * Reported when a guarded or pinned row does not exist
    */
-  missingRowMessage?: string;
+  missingRowFailure?: CheckFailureSpec;
   /**
    * Whether the item is a guard-only ConditionCheck that does not yet
    * require its row to exist, because only pins that allow a missing row
@@ -394,6 +395,15 @@ class TransactionBuilder {
   }
 
   /**
+   * The write of a combined transaction this view queues for, so a failure the
+   * write finds before anything is sent can name its position. Undefined for
+   * a standalone write's builder
+   */
+  public get transactWrite(): TransactWrite | undefined {
+    return this.#write;
+  }
+
+  /**
    * Execute the transaction
    */
   public async executeTransaction(): Promise<void> {
@@ -417,39 +427,42 @@ class TransactionBuilder {
    */
   public addConditionCheck(
     item: ConditionCheck,
-    conditionFailedMsg: string
+    conditionFailure: CheckFailureSpec
   ): void {
-    this.queue({ ConditionCheck: item }, conditionFailedMsg);
+    this.queue({ ConditionCheck: item }, conditionFailure);
   }
 
   /**
    * Add a put operation to the transaction
    * @param item
    */
-  public addPut(item: Put, conditionFailedMsg?: string): void {
-    this.queue({ Put: item }, conditionFailedMsg);
+  public addPut(item: Put, conditionFailure?: CheckFailureSpec): void {
+    this.queue({ Put: item }, conditionFailure);
   }
 
   /**
    * Add an update operation to the transaction
    * @param item
    */
-  public addUpdate(item: Update, conditionFailedMsg?: string): void {
-    this.queue({ Update: item }, conditionFailedMsg);
+  public addUpdate(item: Update, conditionFailure?: CheckFailureSpec): void {
+    this.queue({ Update: item }, conditionFailure);
   }
 
   /**
-   * Replaces the tracked condition-failure message for an already-queued
+   * Replaces the tracked condition failure for an already-queued
    * update item, for conditions appended to the item after it was queued
    * @param item The queued update item, matched by reference
-   * @param errMsg The replacement error message
+   * @param failure The replacement failure spec
    */
-  public overrideConditionFailedMsg(item: Update, errMsg: string): void {
+  public overrideConditionFailure(
+    item: Update,
+    failure: CheckFailureSpec
+  ): void {
     const idx = this.#core.items.findIndex(
       transactionItem => transactionItem.Update === item
     );
     if (idx !== -1) {
-      this.descriptorAt(idx).failureMessage = errMsg;
+      this.descriptorAt(idx).failure = failure;
     }
   }
 
@@ -457,8 +470,8 @@ class TransactionBuilder {
    * Add a delete operation to the transaction
    * @param item
    */
-  public addDelete(item: Delete, conditionFailedMsg?: string): void {
-    this.queue({ Delete: item }, conditionFailedMsg);
+  public addDelete(item: Delete, conditionFailure?: CheckFailureSpec): void {
+    this.queue({ Delete: item }, conditionFailure);
   }
 
   /**
@@ -508,7 +521,7 @@ class TransactionBuilder {
    *
    * A pin the row already carries, on the same attribute with the same value
    * or the same absence, is not added again: it checks nothing new, and the
-   * first pin's failure message reports the same failure. A pin on the same
+   * first pin's failure spec reports the same failure. A pin on the same
    * attribute with a different value is added, so the write fails, as no row
    * could hold both.
    *
@@ -575,16 +588,16 @@ class TransactionBuilder {
   }
 
   /**
-   * Queues a library item, tracking its condition-failure message
+   * Queues a library item, tracking its condition failure
    * @param item - The transaction item
-   * @param conditionFailedMsg - The custom error message to return if there is a ConditionalCheckFailed exception
+   * @param conditionFailure - What a ConditionalCheckFailed on the item reports
    * @throws When the item targets a row holding a guard-only ConditionCheck, which would put two operations on one item
    */
   private queue(
     item: TransactWriteItems[number],
-    conditionFailedMsg?: string
+    conditionFailure?: CheckFailureSpec
   ): void {
-    if (this.queueForWrite(item, conditionFailedMsg)) return;
+    if (this.queueForWrite(item, conditionFailure)) return;
 
     const guardOnlyRow = this.#core.guardOnlyRows.find(row =>
       targetsRow(item, row)
@@ -595,7 +608,14 @@ class TransactionBuilder {
       );
     }
 
-    this.trackErrorMessage(conditionFailedMsg);
+    this.trackConditionFailure(conditionFailure);
+    // A library ConditionCheck's own condition is its row's existence, so its
+    // failure is also what that row reports missing once pins or guards from
+    // other writes land on it: the write that queued the check is named
+    if (item.ConditionCheck !== undefined && conditionFailure !== undefined) {
+      this.descriptorAt(this.#core.items.length).missingRowFailure =
+        conditionFailure;
+    }
     this.#core.items.push(item);
     this.recordOwner(
       this.#core.items.length - 1,
@@ -608,13 +628,13 @@ class TransactionBuilder {
    * queued on its row. A check on a row other writes only check merges onto
    * their item; any other sharing throws.
    * @param item - The library item
-   * @param conditionFailedMsg - The item's condition-failure message
+   * @param conditionFailure - What the item's failed condition reports
    * @returns Whether the item was merged, so nothing is queued
    * @throws {ValidationError} When the row is shared with another write and either write writes it
    */
   private queueForWrite(
     item: TransactWriteItems[number],
-    conditionFailedMsg?: string
+    conditionFailure?: CheckFailureSpec
   ): boolean {
     const write = this.#write;
     const row = this.rowOf(item);
@@ -634,7 +654,7 @@ class TransactionBuilder {
       throw overlapError(other, write, row);
     }
 
-    this.mergeLibraryCheck(queued, check, row, write, conditionFailedMsg);
+    this.mergeLibraryCheck(queued, check, row, write, conditionFailure);
     return true;
   }
 
@@ -647,7 +667,7 @@ class TransactionBuilder {
    * @param check - The incoming ConditionCheck
    * @param row - The row
    * @param write - The write the incoming check belongs to
-   * @param conditionFailedMsg - The incoming check's condition-failure message
+   * @param conditionFailure - What the incoming check's failure reports
    * @throws When the incoming check is not a plain existence check, which no library write queues
    */
   private mergeLibraryCheck(
@@ -655,7 +675,7 @@ class TransactionBuilder {
     check: ConditionCheck,
     row: TransactRowKey,
     write: TransactWrite,
-    conditionFailedMsg?: string
+    conditionFailure?: CheckFailureSpec
   ): void {
     const isExistenceCheck =
       check.ConditionExpression === rowExists(row) &&
@@ -673,9 +693,9 @@ class TransactionBuilder {
       delete descriptor.existenceOptional;
     }
 
-    if (conditionFailedMsg !== undefined) {
-      descriptor.failureMessage ??= conditionFailedMsg;
-      descriptor.missingRowMessage ??= conditionFailedMsg;
+    if (conditionFailure !== undefined) {
+      descriptor.failure ??= conditionFailure;
+      descriptor.missingRowFailure ??= conditionFailure;
     }
     this.touch(descriptor, write);
   }
@@ -736,14 +756,14 @@ class TransactionBuilder {
   }
 
   /**
-   * Track error messages to return if there is a ConditionalCheckFailed exception
+   * Tracks what a ConditionalCheckFailed on the next queued item reports
    *
    * IMPORTANT - Call this before adding the transaction to this.#core.items
-   * @param errMsg The custom error message to return if there is a ConditionalCheckFailed exception
+   * @param failure What the item's failed condition reports
    */
-  private trackErrorMessage(errMsg?: string): void {
-    if (errMsg !== undefined) {
-      this.descriptorAt(this.#core.items.length).failureMessage = errMsg;
+  private trackConditionFailure(failure?: CheckFailureSpec): void {
+    if (failure !== undefined) {
+      this.descriptorAt(this.#core.items.length).failure = failure;
     }
   }
 
@@ -851,7 +871,7 @@ class TransactionBuilder {
     if (values !== undefined) operation.ExpressionAttributeValues = values;
     operation.ReturnValuesOnConditionCheckFailure = "ALL_OLD";
 
-    descriptor.missingRowMessage ??= row.missingRowMessage;
+    descriptor.missingRowFailure ??= row.missingRowFailure;
     if (write !== undefined) {
       descriptor.owner ??= write;
       this.touch(descriptor, write);
@@ -957,7 +977,7 @@ class TransactionBuilder {
   private attributeFailures(
     reasons: CancellationReason[]
   ): ConditionalCheckFailedError[] {
-    const libraryFailures = new Map<number, string>();
+    const libraryFailures = new Map<number, CheckFailureSpec>();
     reasons.forEach((reason, idx) => {
       const descriptor = this.#core.descriptors.get(idx);
       if (reason.Code !== "ConditionalCheckFailed" || descriptor === undefined)
@@ -994,18 +1014,29 @@ class TransactionBuilder {
     code: string,
     reason: CancellationReason,
     index: number,
-    libraryFailures: Map<number, string>
+    libraryFailures: Map<number, CheckFailureSpec>
   ): ConditionalCheckFailedError[] {
     const descriptor = this.#core.descriptors.get(index);
-    const libraryMessage = descriptor?.failureMessage ?? reason.Message;
-    const plain = (failure?: string): ConditionalCheckFailedError =>
-      new ConditionalCheckFailedError(`${code}: ${String(failure)}`);
+    const itemFailure = descriptor?.failure;
+    const transactWrites = this.transactWritesOf(descriptor);
+    const row = returnedRow(reason);
+    // Every library item names what its failure reports; an item that does
+    // not (a delete queued without a condition, which can fail only through
+    // a pin or guard merged onto it) falls back to DynamoDB's own message
+    const plain = (failure?: CheckFailureSpec): ConditionalCheckFailedError =>
+      failure === undefined
+        ? new ConditionalCheckFailedError(`${code}: ${String(reason.Message)}`)
+        : checkFailedError(failure, {
+            prefix: code,
+            ...(row !== undefined && { row }),
+            ...(transactWrites !== undefined && { transactWrites })
+          });
 
     if (
       descriptor === undefined ||
       (descriptor.guards.length === 0 && descriptor.pins.length === 0)
     ) {
-      return [plain(libraryMessage)];
+      return [plain(itemFailure)];
     }
 
     const guards = descriptor.guards.filter(
@@ -1016,17 +1047,46 @@ class TransactionBuilder {
 
     const failure = libraryFailures.get(index);
     if (failure !== undefined) return [plain(failure)];
-    if (guards.length === 0) return [plain(libraryMessage)];
+    if (guards.length === 0) return [plain(itemFailure)];
 
     const byWrite = Map.groupBy(guards, tracked => tracked.write?.index);
     return [...byWrite.values()].map(group => {
       const [{ entity, id }] = group;
       const guardList = group.map(tracked => tracked.guard);
+      const write = group[0].write;
       return new WriteConditionFailedError(
         `${code}: Write condition failed on ${entity} with ID '${id}': ${guardList.map(describeGuard).join(", ")}`,
-        { entity, id, guards: guardList }
+        {
+          entity,
+          id,
+          guards: guardList,
+          ...(write !== undefined && {
+            transactWrites: [{ index: write.index, label: write.label }]
+          })
+        }
       );
     });
+  }
+
+  /**
+   * Returns the writes of a combined transaction that contributed an item's
+   * checks, the write that queued the item first
+   * @param descriptor - The item's descriptor
+   * @returns The writes, or undefined outside a combined transaction
+   */
+  private transactWritesOf(
+    descriptor: TransactItemDescriptor | undefined
+  ): TransactWrite[] | undefined {
+    const writes = [descriptor?.owner, ...(descriptor?.touchedBy ?? [])].filter(
+      (write): write is TransactWrite => write !== undefined
+    );
+    const unique = writes.filter(
+      (write, position) =>
+        writes.findIndex(other => other.index === write.index) === position
+    );
+    return unique.length === 0
+      ? undefined
+      : unique.map(({ index, label }) => ({ index, label }));
   }
 
   /**
@@ -1035,21 +1095,21 @@ class TransactionBuilder {
    * the message of the first pin the returned row no longer holds
    * @param reason - The item's cancellation reason
    * @param descriptor - The item's descriptor
-   * @returns The failure message, or undefined when the row exists and holds every pin
+   * @returns The failure spec, or undefined when the row exists and holds every pin
    */
   private libraryFailure(
     reason: CancellationReason,
     descriptor: TransactItemDescriptor
-  ): string | undefined {
+  ): CheckFailureSpec | undefined {
     if (descriptor.guards.length === 0 && descriptor.pins.length === 0) {
       return undefined;
     }
 
     const row = returnedRow(reason);
-    if (row === undefined) return descriptor.missingRowMessage;
+    if (row === undefined) return descriptor.missingRowFailure;
 
     return descriptor.pins.find(pin => row[pin.attribute] !== pin.value)
-      ?.failureMessage;
+      ?.failure;
   }
 }
 

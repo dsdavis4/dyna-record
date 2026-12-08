@@ -2117,9 +2117,8 @@ describe("types", () => {
         declare readonly type: "Mall";
       }
 
-      // Two foreign keys to the scope parent: the runtime takes the first one
-      // declared as the HASH, which the types cannot see, so both stay
-      // filterable and the runtime guard rejects the one it chose
+      // Two filterable foreign keys to the scope parent: the index's scopeKey
+      // names the HASH, so only the other stays filterable
       @Entity
       class Shopfront extends ScopeKeyTable {
         declare readonly type: "Shopfront";
@@ -2137,8 +2136,8 @@ describe("types", () => {
         public readonly formerMallId: SearchFilterableText<ForeignKey<Mall>>;
       }
 
-      // A non-filterable foreign key to the scope parent declared first is
-      // the HASH, so the filterable one after it is an ordinary filter
+      // When scopeKey names the non-filterable foreign key to the scope
+      // parent, the filterable one is an ordinary filter
       @Entity
       class Stall extends ScopeKeyTable {
         declare readonly type: "Stall";
@@ -2177,6 +2176,7 @@ describe("types", () => {
             model: TitanTextEmbedV2,
             provider: mockEmbeddingProvider,
             scopedBy: () => Mall,
+            scopeKey: "mallId",
             members: [() => Shopfront]
           },
           stallIndex: {
@@ -2185,6 +2185,7 @@ describe("types", () => {
             model: TitanTextEmbedV2,
             provider: mockEmbeddingProvider,
             scopedBy: () => Mall,
+            scopeKey: "mallId",
             members: [() => Stall]
           },
           cartIndex: {
@@ -2197,9 +2198,9 @@ describe("types", () => {
           }
         });
 
-      // @ts-expect-no-error: two foreign keys to the scope parent — either
+      // @ts-expect-error: scopeKey names mallId as the scope
       await shopfrontIndex.search("1", "q", { filter: { mallId: "5" } });
-      // @ts-expect-no-error: two foreign keys to the scope parent — either
+      // @ts-expect-no-error: the foreign key scopeKey does not name
       await shopfrontIndex.search("1", "q", { filter: { formerMallId: "5" } });
 
       // @ts-expect-no-error: the scope is the non-filterable mallId
@@ -2207,6 +2208,186 @@ describe("types", () => {
 
       // @ts-expect-error: a nullable scope key is still the scope
       await cartIndex.search("1", "q", { filter: { mallId: "5" } });
+    };
+
+    expect(_test).toBeDefined();
+  });
+
+  it("a scoped search cannot filter on the key scopeKey names, with or without aliases", () => {
+    const _test = async (): Promise<void> => {
+      @Table({ name: "scope-key-search-table", delimiter: "#" })
+      abstract class StorefrontTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Storefront extends StorefrontTable {
+        declare readonly type: "Storefront";
+      }
+
+      @Entity
+      class Product extends StorefrontTable {
+        declare readonly type: "Product";
+
+        @Searchable()
+        @StringAttribute({ alias: "Description" })
+        public readonly description: SearchableText;
+
+        @ForeignKeyAttribute(() => Storefront, { alias: "StoreId" })
+        public readonly storeId: ForeignKey<Storefront>;
+      }
+
+      // One foreign key to the scope parent, under another property name
+      @Entity
+      class Feedback extends StorefrontTable {
+        declare readonly type: "Feedback";
+
+        @Searchable()
+        @StringAttribute({ alias: "Body" })
+        public readonly body: SearchableText;
+
+        @ForeignKeyAttribute(() => Storefront, { alias: "StoreId" })
+        public readonly shopId: ForeignKey<Storefront>;
+      }
+
+      @Entity
+      class Transfer extends StorefrontTable {
+        declare readonly type: "Transfer";
+
+        @Searchable()
+        @StringAttribute({ alias: "Note" })
+        public readonly note: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Storefront, { alias: "StoreId" })
+        public readonly storeId: SearchFilterableText<ForeignKey<Storefront>>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Storefront, { alias: "DestinationStoreId" })
+        public readonly destinationStoreId: SearchFilterableText<
+          ForeignKey<Storefront>
+        >;
+      }
+
+      // The same two foreign keys with no aliases
+      @Entity
+      class Restock extends StorefrontTable {
+        declare readonly type: "Restock";
+
+        @Searchable()
+        @StringAttribute()
+        public readonly reason: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Storefront)
+        public readonly storeId: SearchFilterableText<ForeignKey<Storefront>>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Storefront)
+        public readonly destinationStoreId: SearchFilterableText<
+          ForeignKey<Storefront>
+        >;
+      }
+
+      @Entity
+      class Shipment extends StorefrontTable {
+        declare readonly type: "Shipment";
+
+        @Searchable()
+        @StringAttribute({ alias: "Manifest" })
+        public readonly manifest: SearchableText;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Storefront, { alias: "StoreId" })
+        public readonly storeId: SearchFilterableText<ForeignKey<Storefront>>;
+
+        @SearchFilterable()
+        @ForeignKeyAttribute(() => Storefront, { alias: "DestinationStoreId" })
+        public readonly destinationStoreId: SearchFilterableText<
+          ForeignKey<Storefront>
+        >;
+      }
+
+      const widenedScopeKey: string = "storeId";
+
+      const { aliasedIndex, unaliasedIndex, widenedIndex } =
+        StorefrontTable.vectorIndexes({
+          aliasedIndex: {
+            name: "aliased-index",
+            vectorAttribute: "__dyna_vector",
+            model: TitanTextEmbedV2,
+            provider: mockEmbeddingProvider,
+            scopedBy: () => Storefront,
+            scopeKey: "storeId",
+            members: [() => Product, () => Feedback, () => Transfer]
+          },
+          unaliasedIndex: {
+            name: "unaliased-index",
+            vectorAttribute: "__dyna_vector_restocks",
+            model: TitanTextEmbedV2,
+            provider: mockEmbeddingProvider,
+            scopedBy: () => Storefront,
+            scopeKey: "storeId",
+            members: [() => Restock]
+          },
+          widenedIndex: {
+            name: "widened-index",
+            vectorAttribute: "__dyna_vector_shipments",
+            model: TitanTextEmbedV2,
+            provider: mockEmbeddingProvider,
+            scopedBy: () => Storefront,
+            scopeKey: widenedScopeKey,
+            members: [() => Shipment]
+          }
+        });
+
+      // @ts-expect-error: scopeKey names storeId as the scope
+      await aliasedIndex.search("1", "q", { filter: { storeId: "5" } });
+
+      await aliasedIndex.search("1", "q", {
+        in: "Transfer",
+        // @ts-expect-error: still the scope when the search narrows to the ambiguous member
+        filter: { storeId: "5" }
+      });
+
+      // @ts-expect-no-error: the candidate scopeKey does not name stays filterable
+      await aliasedIndex.search("1", "q", {
+        filter: { destinationStoreId: "5" }
+      });
+
+      // @ts-expect-no-error: narrowing by in keeps it
+      await aliasedIndex.search("1", "q", {
+        in: "Transfer",
+        filter: { destinationStoreId: "5" }
+      });
+
+      // @ts-expect-error: the check is by property, so no aliases changes nothing
+      await unaliasedIndex.search("1", "q", { filter: { storeId: "5" } });
+
+      // @ts-expect-no-error: the other candidate, without aliases
+      await unaliasedIndex.search("1", "q", {
+        filter: { destinationStoreId: "5" }
+      });
+
+      // A widened scopeKey names no key the types can see, so both
+      // candidates stay filterable and the runtime guard rejects the scope
+      // @ts-expect-no-error: widened scopeKey
+      await widenedIndex.search("1", "q", { filter: { storeId: "5" } });
+
+      // A construct typed by hand with the three type parameters 3.x had
+      // names no scope key, so the ambiguous member's keys both stay
+      // filterable and the runtime guard rejects the scope
+      const handTyped: VectorIndexMetadata<
+        Product | Feedback | Transfer,
+        true,
+        Storefront
+      > = aliasedIndex;
+      // @ts-expect-no-error: no scope key in the hand-written type
+      await handTyped.search("1", "q", { filter: { storeId: "5" } });
     };
 
     expect(_test).toBeDefined();

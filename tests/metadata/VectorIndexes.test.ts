@@ -6,7 +6,9 @@ import DynaRecordBase, {
   SortKeyAttribute,
   StringAttribute,
   ForeignKeyAttribute,
+  TypeFieldAttribute,
   Searchable,
+  SearchFilterable,
   TitanTextEmbedV2 as TitanModel
 } from "../../index.js";
 import type {
@@ -14,6 +16,7 @@ import type {
   ForeignKey,
   PartitionKey,
   Searchable as SearchableText,
+  SearchFilterable as FilterableText,
   SortKey,
   VectorIndexMetadata
 } from "../../src/index.js";
@@ -507,6 +510,324 @@ describe("vectorIndexes", () => {
         expect(_typeChecks).toBeDefined();
       });
     });
+    describe("the scope key", () => {
+      it("requires a scopeKey naming a foreign key to the scope parent on every member with more than one, by property name and whatever the alias", () => {
+        // Never executed: the closure exists so the declarations below are
+        // type-checked without registering metadata
+        const _typeChecks = (): void => {
+          @Table({ name: "scope-key-table" })
+          abstract class ScopeKeyTable extends DynaRecordBase {
+            @PartitionKeyAttribute({ alias: "PK" })
+            public readonly pk: PartitionKey;
+
+            @SortKeyAttribute({ alias: "SK" })
+            public readonly sk: SortKey;
+          }
+
+          @Entity
+          class Store extends ScopeKeyTable {
+            declare readonly type: "Store";
+          }
+
+          @Entity
+          class Supplier extends ScopeKeyTable {
+            declare readonly type: "Supplier";
+          }
+
+          @Entity
+          class Product extends ScopeKeyTable {
+            declare readonly type: "Product";
+
+            @Searchable()
+            @StringAttribute({ alias: "Description" })
+            public readonly description: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly storeId: ForeignKey<Store>;
+          }
+
+          // One foreign key to Store, under another property name
+          @Entity
+          class Review extends ScopeKeyTable {
+            declare readonly type: "Review";
+
+            @Searchable()
+            @StringAttribute({ alias: "Body" })
+            public readonly body: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly shopId: ForeignKey<Store>;
+          }
+
+          // Two foreign keys to Store, beside a foreign key to another
+          // entity, a polymorphic one that can name a Store, and a plain
+          // attribute: only storeId and destinationStoreId are candidates
+          @Entity
+          class Transfer extends ScopeKeyTable {
+            declare readonly type: "Transfer";
+
+            @Searchable()
+            @StringAttribute({ alias: "Note" })
+            public readonly note: SearchableText;
+
+            @SearchFilterable()
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly storeId: FilterableText<ForeignKey<Store>>;
+
+            @SearchFilterable()
+            @ForeignKeyAttribute(() => Store, { alias: "DestinationStoreId" })
+            public readonly destinationStoreId: FilterableText<
+              ForeignKey<Store>
+            >;
+
+            @ForeignKeyAttribute(() => Supplier, { alias: "SupplierId" })
+            public readonly supplierId: ForeignKey<Supplier>;
+
+            @ForeignKeyAttribute(() => [Store, Supplier], { alias: "OriginId" })
+            public readonly originId: ForeignKey<Store | Supplier>;
+
+            @TypeFieldAttribute({ foreignKey: "originId", alias: "OriginType" })
+            public readonly originType: TypeField<Store | Supplier, "originId">;
+
+            @StringAttribute({ alias: "Carrier" })
+            public readonly carrier: string;
+          }
+
+          // Two foreign keys to Store, neither called storeId
+          @Entity
+          class Shipment extends ScopeKeyTable {
+            declare readonly type: "Shipment";
+
+            @Searchable()
+            @StringAttribute({ alias: "Manifest" })
+            public readonly manifest: SearchableText;
+
+            @ForeignKeyAttribute(() => Store, { alias: "StoreId" })
+            public readonly fromStoreId: ForeignKey<Store>;
+
+            @ForeignKeyAttribute(() => Store, { alias: "ToStoreId" })
+            public readonly toStoreId: ForeignKey<Store>;
+          }
+
+          // The same shapes with no aliases
+          @Entity
+          class Coupon extends ScopeKeyTable {
+            declare readonly type: "Coupon";
+
+            @Searchable()
+            @StringAttribute()
+            public readonly terms: SearchableText;
+
+            @ForeignKeyAttribute(() => Store)
+            public readonly storeId: ForeignKey<Store>;
+          }
+
+          @Entity
+          class Restock extends ScopeKeyTable {
+            declare readonly type: "Restock";
+
+            @Searchable()
+            @StringAttribute()
+            public readonly reason: SearchableText;
+
+            @ForeignKeyAttribute(() => Store)
+            public readonly storeId: ForeignKey<Store>;
+
+            @ForeignKeyAttribute(() => Store)
+            public readonly destinationStoreId: ForeignKey<Store>;
+          }
+
+          const base = {
+            model: TitanModel,
+            provider: testProvider,
+            vectorAttribute: "__dyna_vector",
+            scopedBy: () => Store
+          } as const;
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: Transfer has two foreign keys to Store and no scopeKey names one
+            missingScopeKey: {
+              ...base,
+              name: "missing-scope-key",
+              members: [() => Product, () => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: Shipment has two foreign keys to Store, and neither is storeId
+            missingOnAMember: {
+              ...base,
+              name: "missing-on-a-member",
+              scopeKey: "storeId",
+              members: [() => Transfer, () => Shipment]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: Transfer declares no warehouseId
+            undeclared: {
+              ...base,
+              name: "undeclared",
+              scopeKey: "warehouseId",
+              members: [() => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: carrier is not a foreign key
+            notAForeignKey: {
+              ...base,
+              name: "not-a-foreign-key",
+              scopeKey: "carrier",
+              members: [() => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: supplierId is a foreign key to Supplier, not Store
+            otherEntity: {
+              ...base,
+              name: "other-entity",
+              scopeKey: "supplierId",
+              members: [() => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: a polymorphic foreign key never scopes an index
+            polymorphic: {
+              ...base,
+              name: "polymorphic",
+              scopeKey: "originId",
+              members: [() => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: scopeKey refines scopedBy, so it needs scopedBy
+            unscoped: {
+              model: TitanModel,
+              provider: testProvider,
+              vectorAttribute: "__dyna_vector",
+              name: "unscoped",
+              scopeKey: "storeId",
+              members: [() => Product]
+            }
+          });
+
+          // Valid with aliases: Transfer is scoped by storeId, and Product
+          // and Review by their only foreign key to Store, whatever its name
+          const { aliased } = ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: storeId is one of Transfer's candidates
+            aliased: {
+              ...base,
+              name: "aliased",
+              scopeKey: "storeId",
+              members: [() => Product, () => Review, () => Transfer]
+            }
+          });
+          // The construct carries the scope key as its fourth type parameter
+          const _aliasedTyped: VectorIndexMetadata<
+            Product | Review | Transfer,
+            true,
+            Store,
+            "storeId"
+          > = aliased;
+          void _aliasedTyped;
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: the check is by property, so no aliases changes nothing
+            unaliased: {
+              ...base,
+              name: "unaliased",
+              scopeKey: "storeId",
+              members: [() => Coupon, () => Restock]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: either candidate can be the scope key
+            otherCandidate: {
+              ...base,
+              name: "other-candidate",
+              scopeKey: "destinationStoreId",
+              members: [() => Transfer, () => Restock]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: no member is ambiguous, so scopeKey changes nothing
+            singleKeyMembers: {
+              ...base,
+              name: "single-key-members",
+              scopeKey: "storeId",
+              members: [() => Review]
+            }
+          });
+
+          // A widened scopeKey cannot be checked here; metadata
+          // initialization checks it instead
+          const widened: string = "warehouseId";
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: a widened scopeKey defers to the runtime backstop
+            widenedScopeKey: {
+              ...base,
+              name: "widened-scope-key",
+              scopeKey: widened,
+              members: [() => Transfer, () => Shipment]
+            }
+          });
+
+          // A scopeKey built by a conditional spread is optional: whether it
+          // is set is known only at run time, so it defers to the backstop too
+          const named = Math.random() > 0.5;
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: an optional scopeKey defers to the runtime backstop
+            optionalScopeKey: {
+              ...base,
+              name: "optional-scope-key",
+              ...(named ? { scopeKey: "storeId" } : {}),
+              members: [() => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-error: a scopeKey written as undefined is unset, so an ambiguous member still needs one
+            undefinedScopeKey: {
+              ...base,
+              name: "undefined-scope-key",
+              scopeKey: undefined,
+              members: [() => Transfer]
+            }
+          });
+
+          // A scopeKey typed any is widened, so it defers to the backstop
+          // like any other widened value
+          const untyped: any = "storeId";
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: a scopeKey typed any defers to the runtime backstop
+            anyScopeKey: {
+              ...base,
+              name: "any-scope-key",
+              scopeKey: untyped,
+              members: [() => Transfer]
+            }
+          });
+
+          ScopeKeyTable.vectorIndexes({
+            // @ts-expect-no-error: a scopeKey written as undefined is fine when no member is ambiguous
+            undefinedScopeKeySingleMembers: {
+              ...base,
+              name: "undefined-scope-key-single",
+              scopeKey: undefined,
+              members: [() => Review]
+            }
+          });
+        };
+
+        expect(_typeChecks).toBeDefined();
+      });
+    });
   });
 
   describe("definition time", () => {
@@ -885,7 +1206,56 @@ describe("vectorIndexes", () => {
           }
         } as never)
       ).toThrow(
-        "Vector index fresh-index declares unknown options (distanceFunction, dimensions). Valid options are name, vectorAttribute, model, provider, scopedBy, members — embedding settings such as dimensions and distance function belong on the model descriptor"
+        "Vector index fresh-index declares unknown options (distanceFunction, dimensions). Valid options are name, vectorAttribute, model, provider, scopedBy, scopeKey, members — embedding settings such as dimensions and distance function belong on the model descriptor"
+      );
+    });
+
+    it("throws when an index declares scopeKey without scopedBy", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const {
+        default: DynaRecord,
+        Table,
+        Entity,
+        PartitionKeyAttribute,
+        SortKeyAttribute,
+        StringAttribute,
+        Searchable,
+        TitanTextEmbedV2
+      } = modules;
+
+      @Table({ name: "fresh-table" })
+      abstract class FreshTable extends DynaRecord {
+        @PartitionKeyAttribute({ alias: "PK" })
+        public readonly pk: PartitionKey;
+
+        @SortKeyAttribute({ alias: "SK" })
+        public readonly sk: SortKey;
+      }
+
+      @Entity
+      class Product extends FreshTable {
+        declare readonly type: "Product";
+
+        @Searchable()
+        @StringAttribute({ alias: "Description" })
+        public readonly description: SearchableText;
+      }
+
+      expect(() =>
+        FreshTable.vectorIndexes({
+          // @ts-expect-error: scopeKey refines scopedBy; this exercises the runtime backstop
+          productIndex: {
+            name: "product-index",
+            vectorAttribute: "__dyna_vector",
+            model: TitanTextEmbedV2,
+            provider: testProvider,
+            scopeKey: "storeId",
+            members: [() => Product]
+          }
+        })
+      ).toThrow(
+        'Vector index product-index declares scopeKey "storeId" but no scopedBy. scopeKey names which foreign key to the scope parent scopes the index, so it needs scopedBy'
       );
     });
 

@@ -7,7 +7,10 @@ import {
   type LibraryPin,
   type TransactConditionRow,
   type TransactWriteBuilder,
-  type WriteConditionGuard
+  type WriteConditionGuard,
+  type WriteIdentity,
+  type CheckFailureSpec,
+  rowChanged
 } from "../../dynamo-utils/index.js";
 import { FilterError } from "../../errors.js";
 import Metadata, {
@@ -747,7 +750,7 @@ export const compileWriteCondition = (
 const entityRowKey = (
   Target: EntityClass<DynaRecord>,
   id: string
-): Omit<TransactConditionRow, "missingRowMessage"> => {
+): Omit<TransactConditionRow, "missingRowFailure"> => {
   const tableMeta = Metadata.getEntityTable(Target.name);
   return {
     TableName: tableMeta.name,
@@ -759,17 +762,48 @@ const entityRowKey = (
 };
 
 /**
- * An entity's own row, reported as not found when it is missing
+ * An entity's row, reported when it is missing at commit as not found when it
+ * is the write's own row, or as a broken foreign key when it is a row the
+ * write references
  * @param Target - The entity
  * @param id - Its id
+ * @param write - The write that references the row, when it is not that write's own row
  * @returns The row
  */
 export const existingEntityRow = (
   Target: EntityClass<DynaRecord>,
-  id: string
+  id: string,
+  write?: WriteIdentity
 ): TransactConditionRow => ({
   ...entityRowKey(Target, id),
-  missingRowMessage: `${Target.name} with ID '${id}' does not exist`
+  missingRowFailure: {
+    ...(write === undefined
+      ? { kind: "entityNotFound" as const }
+      : { kind: "foreignKeyConstraint" as const, write }),
+    entity: Target.name,
+    id,
+    message: `${Target.name} with ID '${id}' does not exist`
+  }
+});
+
+/**
+ * Identifies a join-table write by its join table and its key values, sorted
+ * by foreign key (EX: `customerId=customer-1, storeId=store-1`)
+ * @param joinTableName - The join table's name
+ * @param keys - The join table's keys
+ * @returns The write
+ */
+export const joinTableWrite = (
+  joinTableName: string,
+  keys: object
+): WriteIdentity => ({
+  entity: joinTableName,
+  id: [...joinTableTargets(joinTableName).keys()]
+    .sort()
+    .map(
+      foreignKey => `${foreignKey}=${String(readAttribute(keys, foreignKey))}`
+    )
+    .join(", ")
 });
 
 /**
@@ -793,6 +827,7 @@ const resolveTargetGuard = (
 ): void => {
   const { EntityClass } = props.compiled;
   const { id } = props;
+  const ownWrite: WriteIdentity = { entity: EntityClass.name, id };
   const consumerGuardWith = (condition: ConditionFragment): ConsumerGuard => ({
     entity: EntityClass.name,
     id,
@@ -804,10 +839,22 @@ const resolveTargetGuard = (
       guard.kind === "polymorphicParent"
         ? guard.targets.map(target => target.name).join(" or ")
         : guard.target.name;
+    // Inside `transact`, the failure names the write's position, as one found
+    // at commit does
+    const { transactWrite } = props.transactionBuilder;
     resolved.missing.push(
       new WriteConditionFailedError(
         `Write condition failed on ${EntityClass.name} with ID '${id}': ${describeGuard(guard.guard)} ${reason ?? `references no ${references}`}`,
-        { entity: EntityClass.name, id, guards: [guard.guard] }
+        {
+          entity: EntityClass.name,
+          id,
+          guards: [guard.guard],
+          ...(transactWrite !== undefined && {
+            transactWrites: [
+              { index: transactWrite.index, label: transactWrite.label }
+            ]
+          })
+        }
       )
     );
   };
@@ -856,7 +903,7 @@ const resolveTargetGuard = (
       // own row by the operation itself (pinPolymorphicForeignKeys), so a
       // concurrent move is reported as that pin, not as this guard
       resolved.guards.push({
-        row: existingEntityRow(branch.target, parentId),
+        row: existingEntityRow(branch.target, parentId, ownWrite),
         guard: {
           ...consumerGuardWith(branch.condition),
           ...(!targetsPayload && {
@@ -900,13 +947,17 @@ const resolveTargetGuard = (
           pin: {
             attribute: alias,
             value: targetId,
-            failureMessage: `${EntityClass.name} with ID '${id}' no longer references ${guard.target.name} with ID '${targetId}': its foreign key '${guard.foreignKey}' was changed by a concurrent write`
+            failure: rowChanged({
+              entity: EntityClass.name,
+              id,
+              message: `${EntityClass.name} with ID '${id}' no longer references ${guard.target.name} with ID '${targetId}': its foreign key '${guard.foreignKey}' was changed by a concurrent write`
+            })
           }
         });
       }
 
       resolved.guards.push({
-        row: existingEntityRow(guard.target, targetId),
+        row: existingEntityRow(guard.target, targetId, ownWrite),
         guard: {
           ...consumerGuardWith(guard.condition),
           ...(!targetsPayload && {
@@ -949,7 +1000,18 @@ const resolveTargetGuard = (
         return;
       }
 
-      const notAssociated = `${guard.target.name} with ID '${childId}' is not associated with ${EntityClass.name} with ID '${id}' through '${guard.guard.name}'`;
+      // A HasMany child the condition names by id that is not this entity's
+      // is not related; a HasOne child found in the earlier read that has
+      // since moved or gone changed after the read
+      const notAssociated: CheckFailureSpec = {
+        ...(guard.kind === "hasMany"
+          ? { kind: "relationshipConstraint" as const }
+          : { kind: "optimisticLock" as const, reason: "rowChanged" as const }),
+        entity: guard.target.name,
+        id: childId,
+        write: ownWrite,
+        message: `${guard.target.name} with ID '${childId}' is not associated with ${EntityClass.name} with ID '${id}' through '${guard.guard.name}'`
+      };
       // A self-referential child named by the entity's own id is the entity's
       // own row, which is reported as not-found when it is missing
       const isOwnRow = guard.target === EntityClass && childId === id;
@@ -957,14 +1019,14 @@ const resolveTargetGuard = (
         ? existingEntityRow(EntityClass, id)
         : {
             ...entityRowKey(guard.target, childId),
-            missingRowMessage: notAssociated
+            missingRowFailure: notAssociated
           };
       resolved.pins.push({
         row: childRow,
         pin: {
           attribute: childForeignKey.alias,
           value: id,
-          failureMessage: notAssociated
+          failure: notAssociated
         }
       });
       if (typeField !== undefined) {
@@ -973,7 +1035,7 @@ const resolveTargetGuard = (
           pin: {
             attribute: childAttributes[typeField].alias,
             value: EntityClass.name,
-            failureMessage: notAssociated
+            failure: notAssociated
           }
         });
       }
@@ -986,7 +1048,13 @@ const resolveTargetGuard = (
 
     case "hasAndBelongsToMany": {
       const tableMeta = Metadata.getEntityTable(EntityClass.name);
-      const notLinked = `${guard.target.name} with ID '${guard.id}' is not linked to ${EntityClass.name} with ID '${id}' through '${guard.guard.name}'`;
+      const notLinked: CheckFailureSpec = {
+        kind: "relationshipConstraint",
+        entity: guard.target.name,
+        id: guard.id,
+        write: ownWrite,
+        message: `${guard.target.name} with ID '${guard.id}' is not linked to ${EntityClass.name} with ID '${id}' through '${guard.guard.name}'`
+      };
       // The link row in the partner's partition holds this entity's copy
       const linkRow = {
         TableName: tableMeta.name,
@@ -995,7 +1063,7 @@ const resolveTargetGuard = (
             guard.target.partitionKeyValue(guard.id),
           [tableMeta.sortKeyAttribute.alias]: EntityClass.partitionKeyValue(id)
         },
-        missingRowMessage: notLinked
+        missingRowFailure: notLinked
       };
 
       resolved.pins.push({
@@ -1003,11 +1071,11 @@ const resolveTargetGuard = (
         pin: {
           attribute: tableMeta.defaultAttributes.id.alias,
           value: id,
-          failureMessage: notLinked
+          failure: notLinked
         }
       });
       resolved.guards.push({
-        row: existingEntityRow(guard.target, guard.id),
+        row: existingEntityRow(guard.target, guard.id, ownWrite),
         guard: {
           ...consumerGuardWith(guard.condition),
           pinnedBy: { TableName: linkRow.TableName, Key: linkRow.Key }
@@ -1164,12 +1232,7 @@ export const attachJoinTableCondition = (
   props: AttachJoinTableConditionProps
 ): void => {
   const { compiled, keys } = props;
-  const writeId = [...joinTableTargets(compiled.joinTableName).keys()]
-    .sort()
-    .map(
-      foreignKey => `${foreignKey}=${String(readAttribute(keys, foreignKey))}`
-    )
-    .join(", ");
+  const write = joinTableWrite(compiled.joinTableName, keys);
 
   const guards = compiled.guards.map(guard => {
     const targetId = readAttribute(keys, guard.foreignKey);
@@ -1180,13 +1243,10 @@ export const attachJoinTableCondition = (
     }
 
     return {
-      row: {
-        ...entityRowKey(guard.target, targetId),
-        missingRowMessage: `${guard.target.name} with ID '${targetId}' does not exist`
-      },
+      row: existingEntityRow(guard.target, targetId, write),
       guard: {
-        entity: compiled.joinTableName,
-        id: writeId,
+        entity: write.entity,
+        id: write.id,
         guard: guard.guard,
         condition: guard.condition
       }

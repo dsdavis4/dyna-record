@@ -68,15 +68,14 @@ import type {
 } from "../../src/types.js";
 import { TransactWriteCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
-  ConditionalCheckFailedError,
+  EntityNotFoundError,
+  ForeignKeyConstraintError,
+  OptimisticLockError,
+  RelationshipConstraintError,
   TransactionWriteFailedError,
   WriteConditionFailedError
 } from "../../src/dynamo-utils/index.js";
-import {
-  FilterError,
-  NotFoundError,
-  NullConstraintViolationError
-} from "../../src/errors.js";
+import { FilterError, NullConstraintViolationError } from "../../src/errors.js";
 import { type MockTableEntityTableItem } from "./utils.js";
 import Logger from "../../src/Logger.js";
 
@@ -746,14 +745,32 @@ describe("Delete", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Pet with ID '001' does not exist"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Pet with ID '001' does not exist",
+            {
+              entity: "Pet",
+              id: "001",
+              write: { entity: "Person", id: "123" },
+              reason: "rowChanged"
+            }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Home with ID '002' does not exist"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Home with ID '002' does not exist",
+            {
+              entity: "Home",
+              id: "002",
+              write: { entity: "Person", id: "123" },
+              reason: "rowChanged"
+            }
           ),
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Address (003) is not associated with Home (002)"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Address (003) is not associated with Home (002)",
+            {
+              entity: "Home",
+              id: "002",
+              write: { entity: "Person", id: "123" },
+              reason: "rowChanged"
+            }
           )
         ]);
 
@@ -798,11 +815,23 @@ describe("Delete", () => {
 
       expect(e).toBeInstanceOf(TransactionWriteFailedError);
       expect((e as TransactionWriteFailedError).errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Pet with ID '001' does not exist"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Pet with ID '001' does not exist",
+          {
+            entity: "Pet",
+            id: "001",
+            write: { entity: "Person", id: "123" },
+            reason: "rowChanged"
+          }
         ),
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Home with ID '002' does not exist"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Home with ID '002' does not exist",
+          {
+            entity: "Home",
+            id: "002",
+            write: { entity: "Person", id: "123" },
+            reason: "rowChanged"
+          }
         )
       ]);
       dbOperationAssertions();
@@ -1375,8 +1404,9 @@ describe("Delete", () => {
         } catch (e: any) {
           expect(e.constructor.name).toEqual("TransactionWriteFailedError");
           expect(e.errors).toEqual([
-            new ConditionalCheckFailedError(
-              'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Organization#456","SK":"Employee#123"}'
+            new OptimisticLockError(
+              'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Organization#456","SK":"Employee#123"}',
+              { entity: "Employee", id: "123", reason: "rowChanged" }
             )
           ]);
         }
@@ -1395,7 +1425,17 @@ describe("Delete", () => {
       try {
         await Person.delete("123");
       } catch (e) {
-        expect(e).toEqual(new NotFoundError("Item does not exist: 123"));
+        expect(e).toEqual(
+          new TransactionWriteFailedError(
+            [
+              new EntityNotFoundError("Item does not exist: 123", {
+                entity: "Person",
+                id: "123"
+              })
+            ],
+            "Failed Validations"
+          )
+        );
         expect(mockSend.mock.calls).toEqual([[{ name: "QueryCommand" }]]);
         expect(mockQuery.mock.calls).toEqual([[]]);
         expect(mockedQueryCommand.mock.calls).toEqual([
@@ -1446,8 +1486,9 @@ describe("Delete", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Failed to delete MockModel with Id: 123"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Failed to delete MockModel with Id: 123",
+            { entity: "MockModel", id: "123" }
           )
         ]);
         expect(mockSend.mock.calls).toEqual([
@@ -1532,8 +1573,9 @@ describe("Delete", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#456","SK":"Pet#123"}'
+          new OptimisticLockError(
+            'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#456","SK":"Pet#123"}',
+            { entity: "Pet", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(mockSend.mock.calls).toEqual([
@@ -1640,8 +1682,9 @@ describe("Delete", () => {
       } catch (e: any) {
         expect(e.constructor.name).toEqual("TransactionWriteFailedError");
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#456","SK":"Home"}'
+          new OptimisticLockError(
+            'ConditionalCheckFailed: Failed to delete denormalized record with keys: {"PK":"Person#456","SK":"Home"}',
+            { entity: "Home", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(mockSend.mock.calls).toEqual([
@@ -2328,8 +2371,14 @@ describe("Delete", () => {
       const e = await Showroom.delete("s1").catch((error: unknown) => error);
 
       expect((e as TransactionWriteFailedError).errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Poster with ID '9' no longer references Showroom with ID 's1': it was changed by a concurrent write"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Poster with ID '9' no longer references Showroom with ID 's1': it was changed by a concurrent write",
+          {
+            entity: "Poster",
+            id: "9",
+            write: { entity: "Showroom", id: "s1" },
+            reason: "rowChanged"
+          }
         )
       ]);
       // The clear, built from the second read, would remove the Product's
@@ -2384,6 +2433,212 @@ describe("Delete", () => {
                 Delete: {
                   TableName: "gallery-table",
                   Key: { PK: "Product#s1", SK: "Poster#9" }
+                }
+              }
+            ]
+          }
+        ]
+      ]);
+    });
+
+    it("names the delete when the child it clears moved to another parent after its clear was read", async () => {
+      expect.assertions(1);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          posterItem({ PK: "Showroom#s1", SK: "Poster" })
+        ]
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [posterItem({ PK: "Poster#9", SK: "Poster" })]
+      });
+      // After the clear's read another writer moved the Poster to Product p1
+      mockSend.mockImplementation((command: { name: string }) => {
+        if (command.name === "TransactWriteCommand") {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              { Code: "None" },
+              {
+                Code: "ConditionalCheckFailed",
+                Item: {
+                  PK: { S: "Poster#9" },
+                  SK: { S: "Poster" },
+                  PlacementId: { S: "p1" },
+                  PlacementType: { S: "Product" }
+                }
+              },
+              { Code: "None" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        }
+      });
+
+      const e = await Showroom.delete("s1").catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Poster with ID '9' no longer references Showroom with ID 's1': its foreign key 'placementId' was changed by a concurrent write",
+          {
+            entity: "Poster",
+            id: "9",
+            write: { entity: "Showroom", id: "s1" },
+            reason: "rowChanged"
+          }
+        )
+      ]);
+    });
+
+    it("fails as a concurrent change, before sending anything, when the child it clears was deleted before its clear was read", async () => {
+      expect.assertions(3);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          posterItem({ PK: "Showroom#s1", SK: "Poster" })
+        ]
+      });
+      // Between the two reads another writer deleted the Poster
+      mockQuery.mockResolvedValueOnce({ Items: [] });
+
+      const e = await Showroom.delete("s1").catch((error: unknown) => error);
+
+      expect(e).toEqual(
+        new TransactionWriteFailedError(
+          [
+            new OptimisticLockError("Poster does not exist: 9", {
+              entity: "Poster",
+              id: "9",
+              write: { entity: "Showroom", id: "s1" },
+              reason: "rowChanged"
+            })
+          ],
+          "Failed Validations"
+        )
+      );
+      expect(mockSend.mock.calls).toEqual([
+        [{ name: "QueryCommand" }],
+        [{ name: "QueryCommand" }]
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([]);
+    });
+
+    it("fails as a concurrent change when the child it clears was deleted after its clear was read", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "Showroom#s1",
+            SK: "Showroom",
+            id: "s1",
+            type: "Showroom",
+            Name: "N",
+            createdAt: at,
+            updatedAt: at
+          },
+          posterItem({ PK: "Showroom#s1", SK: "Poster" })
+        ]
+      });
+      mockQuery.mockResolvedValueOnce({
+        Items: [posterItem({ PK: "Poster#9", SK: "Poster" })]
+      });
+      // The Poster is gone at commit, so its clear returns no row
+      mockSend.mockImplementation((command: { name: string }) => {
+        if (command.name === "TransactWriteCommand") {
+          throw new TransactionCanceledException({
+            message: "MockMessage",
+            CancellationReasons: [
+              { Code: "None" },
+              { Code: "ConditionalCheckFailed" },
+              { Code: "None" },
+              { Code: "None" }
+            ],
+            $metadata: {}
+          });
+        }
+      });
+
+      const e = await Showroom.delete("s1").catch((error: unknown) => error);
+
+      expect((e as TransactionWriteFailedError).errors).toEqual([
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Poster with ID '9' does not exist",
+          {
+            entity: "Poster",
+            id: "9",
+            write: { entity: "Showroom", id: "s1" },
+            reason: "rowChanged"
+          }
+        )
+      ]);
+      expect(mockTransactWriteCommand.mock.calls).toEqual([
+        [
+          {
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Showroom" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#updatedAt = :wc3_updatedAt)",
+                  ExpressionAttributeNames: { "#updatedAt": "updatedAt" },
+                  ExpressionAttributeValues: {
+                    ":wc3_updatedAt": "2024-01-01T00:00:00.000Z"
+                  },
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Update: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#9", SK: "Poster" },
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (#PlacementId = :wc1_PlacementId) AND (#PlacementType = :wc2_PlacementType)",
+                  ExpressionAttributeValues: {
+                    ":updatedAt": "2023-10-16T03:31:35.918Z",
+                    ":wc1_PlacementId": "s1",
+                    ":wc2_PlacementType": "Showroom"
+                  },
+                  ExpressionAttributeNames: {
+                    "#updatedAt": "updatedAt",
+                    "#PlacementId": "PlacementId",
+                    "#PlacementType": "PlacementType"
+                  },
+                  UpdateExpression:
+                    "SET #updatedAt = :updatedAt REMOVE #PlacementId, #PlacementType",
+                  ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Poster#9", SK: "Showroom" }
+                }
+              },
+              {
+                Delete: {
+                  TableName: "gallery-table",
+                  Key: { PK: "Showroom#s1", SK: "Poster" }
                 }
               }
             ]
@@ -2651,8 +2906,9 @@ describe("Delete", () => {
 
         // The placement it was given has a link this delete would orphan
         expect((e as TransactionWriteFailedError).errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Poster with ID '9' was given a parent through its foreign key 'placementId' by a concurrent write"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Poster with ID '9' was given a parent through its foreign key 'placementId' by a concurrent write",
+            { entity: "Poster", id: "9", reason: "rowChanged" }
           )
         ]);
       });
@@ -2837,8 +3093,9 @@ describe("Delete", () => {
         }).catch((error: unknown) => error);
 
         expect((e as TransactionWriteFailedError).errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Photo with ID '1' is not associated with Product with ID 'x' through 'photos'"
+          new RelationshipConstraintError(
+            "ConditionalCheckFailed: Photo with ID '1' is not associated with Product with ID 'x' through 'photos'",
+            { entity: "Photo", id: "1", write: { entity: "Product", id: "x" } }
           )
         ]);
       });
@@ -2969,8 +3226,9 @@ describe("Delete", () => {
       const e = await Photo.delete("1").catch((error: unknown) => error);
 
       expect((e as TransactionWriteFailedError).errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Photo with ID '1' no longer references Showroom with ID 's1': its foreign key 'ownerId' was changed by a concurrent write"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Photo with ID '1' no longer references Showroom with ID 's1': its foreign key 'ownerId' was changed by a concurrent write",
+          { entity: "Photo", id: "1", reason: "rowChanged" }
         )
       ]);
     });
@@ -6000,8 +6258,9 @@ describe("Delete with write conditions", () => {
         });
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Order with ID '123' was deleted by a concurrent write after it was read"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Order with ID '123' was deleted by a concurrent write after it was read",
+            { entity: "Order", id: "123" }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -6028,8 +6287,9 @@ describe("Delete with write conditions", () => {
         });
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Order with ID '123' was changed by a concurrent write after it was read"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Order with ID '123' was changed by a concurrent write after it was read",
+            { entity: "Order", id: "123", reason: "rowChanged" }
           )
         ]);
       });
@@ -6170,8 +6430,9 @@ describe("Delete with write conditions", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Order with ID '123' does not exist"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Order with ID '123' does not exist",
+            { entity: "Order", id: "123" }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -6384,8 +6645,9 @@ describe("Delete with write conditions", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Order with ID '123' no longer references Customer with ID 'c1': its foreign key 'customerId' was changed by a concurrent write"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: Order with ID '123' no longer references Customer with ID 'c1': its foreign key 'customerId' was changed by a concurrent write",
+            { entity: "Order", id: "123", reason: "rowChanged" }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -6413,8 +6675,9 @@ describe("Delete with write conditions", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Order with ID '123' does not exist"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Order with ID '123' does not exist",
+            { entity: "Order", id: "123" }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -6435,8 +6698,13 @@ describe("Delete with write conditions", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Customer with ID 'c1' does not exist"
+          new ForeignKeyConstraintError(
+            "ConditionalCheckFailed: Customer with ID 'c1' does not exist",
+            {
+              entity: "Customer",
+              id: "c1",
+              write: { entity: "Order", id: "123" }
+            }
           )
         ]);
       });
@@ -6812,8 +7080,14 @@ describe("Delete with write conditions", () => {
       });
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Pet with ID '001' no longer references Person with ID '123': it was changed by a concurrent write"
+        new OptimisticLockError(
+          "ConditionalCheckFailed: Pet with ID '001' no longer references Person with ID '123': it was changed by a concurrent write",
+          {
+            entity: "Pet",
+            id: "001",
+            write: { entity: "Person", id: "123" },
+            reason: "rowChanged"
+          }
         )
       ]);
       expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -6893,8 +7167,9 @@ describe("Delete with write conditions", () => {
         });
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Pet with ID '001' is not associated with Person with ID '123' through 'pets'"
+          new RelationshipConstraintError(
+            "ConditionalCheckFailed: Pet with ID '001' is not associated with Person with ID '123' through 'pets'",
+            { entity: "Pet", id: "001", write: { entity: "Person", id: "123" } }
           )
         ]);
         expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -6952,8 +7227,9 @@ describe("Delete with write conditions", () => {
         });
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Pet with ID '009' is not associated with Person with ID '123' through 'pets'"
+          new RelationshipConstraintError(
+            "ConditionalCheckFailed: Pet with ID '009' is not associated with Person with ID '123' through 'pets'",
+            { entity: "Pet", id: "009", write: { entity: "Person", id: "123" } }
           )
         ]);
         expect(mockTransactWriteCommand.mock.calls).toEqual([
@@ -7398,8 +7674,9 @@ describe("Delete with write conditions", () => {
       });
 
       expect(e.errors).toEqual([
-        new ConditionalCheckFailedError(
-          "ConditionalCheckFailed: Author with ID '456' is not linked to Book with ID '123' through 'authors'"
+        new RelationshipConstraintError(
+          "ConditionalCheckFailed: Author with ID '456' is not linked to Book with ID '123' through 'authors'",
+          { entity: "Author", id: "456", write: { entity: "Book", id: "123" } }
         )
       ]);
       expect(e.errors[0]).not.toBeInstanceOf(WriteConditionFailedError);
@@ -7870,8 +8147,13 @@ describe("Delete with write conditions", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: MyClassWithAllAttributeTypes with ID '123' no longer references Customer with ID 'c1': its foreign key 'nullableForeignKeyAttribute' was changed by a concurrent write"
+          new OptimisticLockError(
+            "ConditionalCheckFailed: MyClassWithAllAttributeTypes with ID '123' no longer references Customer with ID 'c1': its foreign key 'nullableForeignKeyAttribute' was changed by a concurrent write",
+            {
+              entity: "MyClassWithAllAttributeTypes",
+              id: "123",
+              reason: "rowChanged"
+            }
           )
         ]);
       });
@@ -8057,8 +8339,9 @@ describe("Delete with write conditions", () => {
         const e = await failureOf(remove);
 
         expect(e.errors).toEqual([
-          new ConditionalCheckFailedError(
-            "ConditionalCheckFailed: Category with ID 'c1' does not exist"
+          new EntityNotFoundError(
+            "ConditionalCheckFailed: Category with ID 'c1' does not exist",
+            { entity: "Category", id: "c1" }
           )
         ]);
       });
