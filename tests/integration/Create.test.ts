@@ -70,6 +70,7 @@ import {
   ObjectAttribute,
   PartitionKeyAttribute,
   Searchable,
+  SearchFilterable,
   SortKeyAttribute,
   StringAttribute,
   Table
@@ -167,7 +168,7 @@ class Sku extends MockTable {
 
   @IdAttribute
   @StringAttribute({ alias: "Code" })
-  public readonly code: string;
+  public readonly code: IdAttribute;
 
   @StringAttribute({ alias: "Name" })
   public readonly name: string;
@@ -5048,6 +5049,63 @@ describe("Create", () => {
       // Mock return values as empty since it doesn't matter for type does
       mockTransactGetItems.mockResolvedValue({
         Responses: []
+      });
+    });
+
+    describe("id fields", () => {
+      it("takes a plain value for an id field declared as IdAttribute", async () => {
+        // @ts-expect-no-error: the id field takes a plain string
+        await Sku.create({ code: "sku1", name: "Widget" }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("takes a plain value for a foreign key used as the id", async () => {
+        // @ts-expect-no-error: a polymorphic foreign key used as the id takes a plain string
+        await Thumbnail.create({
+          ownerId: "p1",
+          ownerType: "Product",
+          url: "a.png"
+        }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("takes a plain value for an id field that is also filterable, in either nesting", async () => {
+        class FilterableIdOuter extends MockTable {
+          declare readonly type: "FilterableIdOuter";
+
+          @SearchFilterable()
+          @IdAttribute
+          @StringAttribute({ alias: "Code" })
+          public readonly code: SearchFilterable<IdAttribute>;
+        }
+
+        class FilterableIdInner extends MockTable {
+          declare readonly type: "FilterableIdInner";
+
+          @SearchFilterable()
+          @IdAttribute
+          @StringAttribute({ alias: "Code" })
+          public readonly code: IdAttribute<SearchFilterable<string>>;
+        }
+
+        // @ts-expect-no-error: the marker and the filterable brand are both stripped
+        await FilterableIdOuter.create({ code: "c1" }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-no-error: the marker and the filterable brand are both stripped
+        await FilterableIdInner.create({ code: "c1" }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
+      it("still requires the id field", async () => {
+        // @ts-expect-error: the id field is required
+        await Sku.create({ name: "Widget" }).catch(() => {
+          Logger.log("Testing types");
+        });
       });
     });
 

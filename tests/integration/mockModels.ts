@@ -372,7 +372,7 @@ class User extends MockTable {
 
   @IdAttribute
   @StringAttribute({ alias: "Email" })
-  public readonly email: string;
+  public readonly email: IdAttribute;
 
   @StringAttribute({ alias: "Name" })
   public readonly name: string;
@@ -999,7 +999,7 @@ class Discovery extends MockTable {
 
   @IdAttribute
   @ForeignKeyAttribute(() => Vendor, { alias: "VendorId" })
-  public readonly vendorId: ForeignKey<Vendor>;
+  public readonly vendorId: IdAttribute<ForeignKey<Vendor>>;
 
   @StringAttribute({ alias: "Details" })
   public readonly details: string;
@@ -1384,7 +1384,7 @@ class Thumbnail extends GalleryTable {
   @ForeignKeyAttribute(() => [Product, Showroom], {
     alias: "OwnerId"
   })
-  public readonly ownerId: ForeignKey<Product | Showroom>;
+  public readonly ownerId: IdAttribute<ForeignKey<Product | Showroom>>;
 
   @TypeFieldAttribute({ foreignKey: "ownerId", alias: "OwnerType" })
   public readonly ownerType: TypeField<Product | Showroom, "ownerId">;

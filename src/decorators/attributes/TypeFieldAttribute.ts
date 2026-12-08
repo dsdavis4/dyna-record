@@ -1,6 +1,11 @@
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
-import type { Equals, ForeignKey, NullableForeignKey } from "../../types.js";
+import type {
+  Equals,
+  ForeignKey,
+  NullableForeignKey,
+  WithoutIdAttribute
+} from "../../types.js";
 
 /**
  * Options for {@link TypeFieldAttribute}: the polymorphic foreign key the type
@@ -120,7 +125,7 @@ type ForeignKeyDeclaration<
   FK,
   Targets extends DynaRecord
 > = FK extends keyof T
-  ? Equals<T[FK], ForeignKey<Targets>> extends true
+  ? Equals<WithoutIdAttribute<T[FK]>, ForeignKey<Targets>> extends true
     ? "required"
     : Equals<
           NonNullable<T[FK]>,

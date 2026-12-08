@@ -1,5 +1,6 @@
 import {
   type ForeignKey,
+  type IdAttribute,
   type NullableForeignKey,
   type PartitionKey,
   type SortKey
@@ -19,7 +20,7 @@ export type CapitalizeFirst<T extends string> =
  * Mapping rules:
  * - Exclude attributes that are Functions, DynaRecord, or DynaRecord[]
  * - Map "pk" to "PK" and "sk" to "SK" (string)
- * - Map ForeignKey to string
+ * - Map IdAttribute and ForeignKey to string
  * - Map NullableForeignKey to string | undefined
  * - Convert other keys to PascalCase
  * - Map Date attributes to ISO strings
@@ -34,15 +35,17 @@ export type MockTableEntityTableItem<T extends MockTable> = {
       ? "PK"
       : K extends "sk"
         ? "SK"
-        : CapitalizeFirst<string & K>]: T[K] extends ForeignKey
+        : CapitalizeFirst<string & K>]: T[K] extends IdAttribute
     ? string
-    : T[K] extends NullableForeignKey
-      ? string | undefined
-      : T[K] extends Date
-        ? string
-        : K extends "pk" | "sk"
+    : T[K] extends ForeignKey
+      ? string
+      : T[K] extends NullableForeignKey
+        ? string | undefined
+        : T[K] extends Date
           ? string
-          : T[K];
+          : K extends "pk" | "sk"
+            ? string
+            : T[K];
 };
 
 /**
@@ -60,15 +63,17 @@ export type OtherTableEntityTableItem<T> = {
     | DynaRecord
     | DynaRecord[]
     ? never
-    : K]: T[K] extends PartitionKey
+    : K]: T[K] extends IdAttribute
     ? string
-    : T[K] extends SortKey
+    : T[K] extends PartitionKey
       ? string
-      : T[K] extends ForeignKey
+      : T[K] extends SortKey
         ? string
-        : T[K] extends NullableForeignKey
-          ? string | undefined
-          : T[K] extends Date
-            ? string
-            : T[K];
+        : T[K] extends ForeignKey
+          ? string
+          : T[K] extends NullableForeignKey
+            ? string | undefined
+            : T[K] extends Date
+              ? string
+              : T[K];
 };

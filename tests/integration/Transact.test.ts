@@ -204,7 +204,7 @@ class Member extends MockTable {
 
   @IdAttribute
   @StringAttribute({ alias: "Email" })
-  public readonly email: string;
+  public readonly email: IdAttribute;
 
   @StringAttribute({ alias: "Name" })
   public readonly name: string;

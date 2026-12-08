@@ -24397,7 +24397,7 @@ describe("Update", () => {
 
       @IdAttribute
       @ForeignKeyAttribute(() => GroupedPlan, { alias: "GroupedPlanId" })
-      public readonly groupedPlanId: ForeignKey<GroupedPlan>;
+      public readonly groupedPlanId: IdAttribute<ForeignKey<GroupedPlan>>;
 
       @DateAttribute({ alias: "AcquiredAt" })
       public readonly acquiredAt: Date;

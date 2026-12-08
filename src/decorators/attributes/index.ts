@@ -18,7 +18,7 @@ export { default as StringAttribute } from "./StringAttribute.js";
 export { default as BooleanAttribute } from "./BooleanAttribute.js";
 export { default as NumberAttribute } from "./NumberAttribute.js";
 export { default as EnumAttribute } from "./EnumAttribute.js";
-export { default as IdAttribute } from "./IdAttribute.js";
+export { IdAttribute } from "./IdAttribute.js";
 // Single specifier carries both meanings: the decorator (value) and the brand (type)
 export { Searchable } from "./Searchable.js";
 export { SearchFilterable } from "./SearchFilterable.js";

@@ -194,6 +194,9 @@ export type ForeignKeyProperty = keyof DynaRecord & ForeignKey;
  *   `undefined` in its own definition. Unguarded, an optional attribute's
  *   `undefined` member matches that branch and widens the whole property to
  *   `string`.
+ * - The {@link IdAttribute} marker is unwrapped next and its payload stripped
+ *   again, so a marked foreign key (`IdAttribute<ForeignKey<T>>`) and a
+ *   marked filterable (in either nesting order) reduce to the plain value.
  * - The {@link SearchFilterable} payload is recovered after the brand
  *   branches, so a filterable that wraps a library brand
  *   (`SearchFilterable<ForeignKey<T>>`) strips through the outer branch while
@@ -207,17 +210,19 @@ export type ForeignKeyProperty = keyof DynaRecord & ForeignKey;
  */
 export type LibraryBrandToValue<T> = T extends undefined
   ? undefined
-  : T extends NullableForeignKey
-    ? string
-    : T extends ForeignKey
+  : T extends { readonly __idAttribute: infer U }
+    ? LibraryBrandToValue<U>
+    : T extends NullableForeignKey
       ? string
-      : T extends Searchable
+      : T extends ForeignKey
         ? string
-        : T extends { readonly __brand: { kind: "TypeField" } }
-          ? TypeFieldValue<T>
-          : T extends { readonly __searchFilterable: infer U }
-            ? LibraryBrandToValue<U>
-            : T;
+        : T extends Searchable
+          ? string
+          : T extends { readonly __brand: { kind: "TypeField" } }
+            ? TypeFieldValue<T>
+            : T extends { readonly __searchFilterable: infer U }
+              ? LibraryBrandToValue<U>
+              : T;
 
 /**
  * A branded string type marking an attribute as the entity's searchable text
@@ -264,6 +269,78 @@ export type SearchFilterable<T extends Optional<string | number> = string> =
     : T & {
         readonly __searchFilterable: T;
       };
+
+/**
+ * Marks the property an `@IdAttribute` decorates as the entity's id. Declare
+ * the property with this type: `@IdAttribute` on a property declared without
+ * it is a compile error.
+ *
+ * The marker is what lets the types tell the id field apart from the other
+ * attributes. `create` takes it as a plain value, because the id field sets
+ * the entity's id. `update` never takes it, because an id cannot change once
+ * the entity is created: the id field and the entity's `id` always hold the
+ * same value.
+ *
+ * The marker uses its own phantom key (not the shared {@link Brand} utility)
+ * so it composes with the library's brands: a foreign key used as the id is
+ * declared `IdAttribute<ForeignKey<Store>>`, and stays a foreign key. The
+ * phantom key also carries the underlying type, so inputs recover it.
+ *
+ * The marker never leaks into consumer ergonomics: it is assignable to its
+ * underlying type on read, and `create` inputs, filters and conditions take
+ * plain values.
+ *
+ * @typeParam T - The underlying string type, which may be a library brand
+ * such as {@link ForeignKey}. Defaults to `string`.
+ *
+ * @example A string attribute as the id
+ * ```typescript
+ * @Entity
+ * class Customer extends MyTable {
+ *   declare readonly type: "Customer";
+ *
+ *   @IdAttribute
+ *   @StringAttribute({ alias: "Email" })
+ *   public readonly email: IdAttribute;
+ * }
+ *
+ * const customer = await Customer.create({ email: "jane@example.com" });
+ * customer.id; // "jane@example.com"
+ * ```
+ *
+ * @example A foreign key as the id
+ * ```typescript
+ * @Entity
+ * class StoreSettings extends MyTable {
+ *   declare readonly type: "StoreSettings";
+ *
+ *   @IdAttribute
+ *   @ForeignKeyAttribute(() => Store)
+ *   public readonly storeId: IdAttribute<ForeignKey<Store>>;
+ * }
+ * ```
+ */
+export type IdAttribute<T extends string = string> = T & {
+  readonly __idAttribute: T;
+};
+
+/**
+ * The type an {@link IdAttribute} marker wraps, or the type itself when it is
+ * not marked. The exact-declaration checks of the polymorphic
+ * `@ForeignKeyAttribute` and `@TypeFieldAttribute` compare through it, so a
+ * polymorphic foreign key used as the id is checked as the foreign key it
+ * wraps.
+ *
+ * Internal: exported for the decorator types in `src`, never from the package
+ * entry point.
+ *
+ * @typeParam T - A property's declared type.
+ */
+export type WithoutIdAttribute<T> = T extends {
+  readonly __idAttribute: infer U;
+}
+  ? U
+  : T;
 
 /**
  * Mutual assignability. Both sides are wrapped in tuples so a union does not
