@@ -421,7 +421,7 @@ abstract class DynaRecord implements DynaRecordBase {
    * @param attributes - Attributes of the model to create. A nullable attribute is omitted rather than set to `null`, inside a list element as anywhere else.
    * @param options - Optional operation options: the referentialIntegrityCheck flag and a write condition on the rows the new entity references, checked in the same transaction as the create. See {@link CreateOperationOptions}
    * @returns The new Entity
-   * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema.
+   * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema, including a nullable attribute passed as `null`: leave an unset attribute out instead.
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid, such as a guard on a foreign key the attributes leave unset.
    * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a subclass of {@link ConditionalCheckFailedError} naming each library check that failed: a {@link UniqueConstraintError} when the entity already exists or a has-one parent's link is already held by this entity, a {@link HasOneConstraintError} when a has-one parent's link is held by a different child, a {@link ForeignKeyConstraintError} when a referenced entity does not exist, and an {@link OptimisticLockError} when a parent copied into the new entity's partition was changed by a concurrent write after the create read it. A concurrent change is safe to retry: the retry reads again.
    *

@@ -360,7 +360,7 @@ Use the attribute decorators below to define attributes on a model. The decorato
 
 - The [alias](https://docs.dyna-record.com/interfaces/AttributeOptions.html#alias) option allows you to specify the attribute name as it appears in the DynamoDB table, different from your class property name.
 - Each property an entity stores needs its own table attribute name, distinct from its other attributes, foreign keys and type fields, and from the table's keys and default fields. Two properties stored under the same name, through their aliases or a property name, throw an error when metadata initializes. Different entities on the same table may reuse a name.
-- Set nullable attributes as optional for optimal type safety
+- Set nullable attributes as optional for optimal type safety. To create an entity without a value for a nullable attribute, leave the attribute out: passing `null` to `create` throws a [ValidationError](https://docs.dyna-record.com/classes/ValidationError.html). To remove a value later, pass `null` to `update`.
 - Attempting to remove a non-nullable attribute will result in a [NullConstrainViolationError](https://docs.dyna-record.com/classes/NullConstraintViolationError.html)
 
 ```typescript

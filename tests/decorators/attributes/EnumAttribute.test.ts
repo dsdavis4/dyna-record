@@ -38,7 +38,8 @@ describe("EnumAttribute", () => {
       nullable: false,
       kind: "enum",
       enumValues: ["val-1", "val-2"],
-      type: expect.any(ZodEnum)
+      type: expect.any(ZodEnum),
+      createType: expect.any(ZodEnum)
     });
   });
 
@@ -51,7 +52,8 @@ describe("EnumAttribute", () => {
       nullable: false,
       kind: "enum",
       enumValues: ["val-1", "val-2"],
-      type: expect.any(ZodEnum)
+      type: expect.any(ZodEnum),
+      createType: expect.any(ZodEnum)
     });
   });
 
@@ -65,7 +67,8 @@ describe("EnumAttribute", () => {
       nullable: true,
       kind: "enum",
       enumValues: ["val-1", "val-2"],
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
     expect(attr.type).toBeInstanceOf(ZodNullable);
     expect((attr.type as ZodNullable).unwrap()).toBeInstanceOf(ZodOptional);

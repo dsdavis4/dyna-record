@@ -36,7 +36,8 @@ describe("ForeignKeyAttribute", () => {
       nullable: false,
       kind: "foreignKey",
       foreignKeyTarget: Customer,
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -49,7 +50,8 @@ describe("ForeignKeyAttribute", () => {
       nullable: false,
       kind: "foreignKey",
       foreignKeyTarget: Course,
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -65,7 +67,8 @@ describe("ForeignKeyAttribute", () => {
       nullable: true,
       kind: "foreignKey",
       foreignKeyTarget: Customer,
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
     expect(attr.type).toBeInstanceOf(ZodNullable);
     expect((attr.type as ZodNullable).unwrap()).toBeInstanceOf(ZodOptional);
@@ -91,7 +94,8 @@ describe("ForeignKeyAttribute", () => {
         objectSchema: undefined,
         partialType: undefined,
         serializers: undefined,
-        type: expect.any(ZodString)
+        type: expect.any(ZodString),
+        createType: expect.any(ZodString)
       });
     });
   });

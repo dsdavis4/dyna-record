@@ -55,6 +55,7 @@ describe("ObjectAttribute", () => {
       kind: "object",
       nullable: false,
       type: expect.any(ZodObject),
+      createType: expect.any(ZodObject),
       partialType: expect.any(ZodObject),
       objectSchema: contactSchema,
       serializers: {
@@ -944,6 +945,7 @@ describe("ObjectAttribute", () => {
         kind: "object",
         nullable: false,
         type: expect.any(ZodObject),
+        createType: expect.any(ZodObject),
         partialType: expect.any(ZodObject),
         objectSchema: paymentSchema,
         serializers: {

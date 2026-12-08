@@ -16,7 +16,7 @@ import {
   Store
 } from "../../integration/mockModels.js";
 import Metadata from "../../../src/metadata/index.js";
-import { ZodString, ZodType } from "zod";
+import { ZodString, ZodType, ZodOptional } from "zod";
 import { type ForeignKey } from "../../../src/index.js";
 
 describe("SearchFilterable", () => {
@@ -33,7 +33,8 @@ describe("SearchFilterable", () => {
         alias: "Category",
         nullable: false,
         kind: "string",
-        type: expect.any(ZodString)
+        type: expect.any(ZodString),
+        createType: expect.any(ZodString)
       },
       {
         name: "tier",
@@ -41,7 +42,8 @@ describe("SearchFilterable", () => {
         nullable: true,
         kind: "enum",
         enumValues: ["gold", "silver"],
-        type: expect.any(ZodType)
+        type: expect.any(ZodType),
+        createType: expect.any(ZodOptional)
       }
     ]);
     // The mark resolves to the exact metadata registered by the base decorator
@@ -61,7 +63,8 @@ describe("SearchFilterable", () => {
       alias: "Category",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 

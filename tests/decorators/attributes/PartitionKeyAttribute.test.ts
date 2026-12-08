@@ -17,7 +17,8 @@ describe("PartitionKeyAttribute", () => {
       alias: "PK",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -29,7 +30,8 @@ describe("PartitionKeyAttribute", () => {
       alias: "myPk",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 

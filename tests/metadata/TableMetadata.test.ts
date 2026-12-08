@@ -4836,6 +4836,12 @@ describe("TableMetadata", () => {
       kind: "string",
       nullable: false
     };
+    const note = {
+      name: "note",
+      alias: "Note",
+      kind: "string",
+      nullable: true
+    };
 
     it("serializes a polymorphic foreign key, its type field and its relationships", () => {
       expect.assertions(1);
@@ -4970,13 +4976,15 @@ describe("TableMetadata", () => {
             ...defaultAttributes,
             placementId,
             placementType,
-            caption
+            caption,
+            note
           },
           tableAttributes: {
             ...defaultAttributes,
             PlacementId: placementId,
             PlacementType: placementType,
-            Caption: caption
+            Caption: caption,
+            Note: note
           },
           relationships: {
             placement: {

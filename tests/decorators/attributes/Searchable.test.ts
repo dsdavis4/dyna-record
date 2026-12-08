@@ -10,7 +10,7 @@ import {
 } from "../../../src/decorators/index.js";
 import { MockTable, Listing, Article } from "../../integration/mockModels.js";
 import Metadata from "../../../src/metadata/index.js";
-import { ZodNullable, ZodString } from "zod";
+import { ZodNullable, ZodString, ZodOptional } from "zod";
 import { type ForeignKey } from "../../../src/index.js";
 
 describe("Searchable", () => {
@@ -24,7 +24,8 @@ describe("Searchable", () => {
       alias: "Description",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
     // The mark resolves to the exact metadata registered by the base decorator
     expect(entityMetadata.searchableAttribute).toBe(
@@ -40,7 +41,8 @@ describe("Searchable", () => {
       alias: "Description",
       nullable: false,
       kind: "string",
-      type: expect.any(ZodString)
+      type: expect.any(ZodString),
+      createType: expect.any(ZodString)
     });
   });
 
@@ -52,7 +54,8 @@ describe("Searchable", () => {
       alias: "Content",
       nullable: true,
       kind: "string",
-      type: expect.any(ZodNullable)
+      type: expect.any(ZodNullable),
+      createType: expect.any(ZodOptional)
     });
   });
 
