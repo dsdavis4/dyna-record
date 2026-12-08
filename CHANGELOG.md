@@ -1,3 +1,45 @@
+## 4.1.0 - 2026-12-07
+
+> **Closes the gap that let `update` change an entity's id field.** An `@IdAttribute` property is now declared with the new `IdAttribute` type, and `update` no longer takes it, so the id field and the entity's `id` always hold the same value. Each `@IdAttribute` declaration needs its type changed, a one-line edit shown below. Nothing is stored differently, and an `update` that left the id field alone sends exactly the same command as before.
+
+### Added
+
+- **The `IdAttribute` type marks the property an `@IdAttribute` decorates as the entity's id.** Like `SearchFilterable`, it shares its name with its decorator and wraps the property's declared type, so a foreign key used as the id stays a foreign key (`IdAttribute<ForeignKey<Store>>`). It reads as its underlying type, and `create`, filters and write conditions take a plain value for it.
+
+### Changed
+
+- **`update` no longer takes an entity's id field, closing the gap that let the id field and the id drift apart.** An entity's `id` and keys are built from its id field when it is created. Until now `update` accepted the id field and wrote the new value, leaving `id` and the keys on the old one, so the entity was found under one id and reported another. A payload that carries the id field is now a compile error, even set to its current value, and even when it is spread from an entity. A payload that bypasses the types throws a `ValidationError` before anything is read or written, and a prepared update throws it when it is prepared:
+
+  ```
+  Customer.email is Customer's id and cannot change: leave it out of the update
+  ```
+
+  When the id field is a polymorphic foreign key, its type field cannot change either, since it names which parent the id refers to.
+
+- **`@IdAttribute` requires the property to be declared with the `IdAttribute` type.** The type is how `update` tells the id field apart from the other attributes, so applying the decorator to a property declared without it is a compile error. Wrap each existing declaration's type:
+
+  ```typescript
+  // Before (4.0.1)
+  @IdAttribute
+  @StringAttribute({ alias: "Email" })
+  public readonly email: string;
+
+  @IdAttribute
+  @ForeignKeyAttribute(() => Store)
+  public readonly storeId: ForeignKey<Store>;
+
+  // After (4.1.0)
+  @IdAttribute
+  @StringAttribute({ alias: "Email" })
+  public readonly email: IdAttribute;
+
+  @IdAttribute
+  @ForeignKeyAttribute(() => Store)
+  public readonly storeId: IdAttribute<ForeignKey<Store>>;
+  ```
+
+  Code that reads the id field, or passes it to `create`, filters or write conditions, needs no change. An object built by hand and typed as the entity, such as a test fixture, needs its id field typed as the entity declares it, as a `ForeignKey` attribute already does.
+
 ## 4.0.1 - 2026-12-07
 
 ### Fixed
