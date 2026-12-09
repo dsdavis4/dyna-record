@@ -1,3 +1,17 @@
+## 4.1.2 - 2026-12-08
+
+> **No change to how the library behaves.** A correction to the 3.6.1 entry, CI on current GitHub Actions with Node 26 tested, and updated development tooling.
+
+### Fixed
+
+- **The 3.6.1 entry overstated when `update` pins the entity's own row.** It said `update` pins its row whenever it adds, moves or clears a foreign key. The pin applies only when a BelongsTo or OwnedBy relationship covers the foreign key: an update that changes a foreign key no relationship covers, such as a standalone `ForeignKey`, reads no links and is written without the pin, last writer wins. The library has always behaved this way, and the 3.6.1 entry now says so.
+
+### Changed
+
+- **CI tests Node 26** as well as 22 and 24. Node 22.12 remains the minimum supported version.
+- **CI uses the current release of every GitHub Action, pinned to its commit SHA** with the version in a comment, so a moved or compromised tag cannot change what CI runs, and no job runs on the deprecated Node 20 action runtime. The publish job creates its GitHub release with the `gh` CLI in place of the archived `actions/create-release`, and reads the package version with `node` in place of `npm-get-version-action`. The release keeps its tag, name and target.
+- **Development tooling updated** within its ranges, with `globals` moving to 17. The AWS SDK packages resolve to their newest versions within the published ranges in the lockfile, and the ranges are unchanged.
+
 ## 4.1.1 - 2026-12-08
 
 > **Development dependencies only: nothing in the published package changes.** The test runner moves to vitest 5, which clears the critical and most of the moderate `npm audit` findings.
