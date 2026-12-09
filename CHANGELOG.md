@@ -314,13 +314,13 @@
   Each write now pins, in its transaction, the rows it was built from to the `updatedAt` each was stored with when read, and fails as a concurrent change when one of them changed:
 
   - `create` pins each BelongsTo parent it copies.
-  - `update` pins the entity's own row when it adds, moves or clears a foreign key, and each new BelongsTo parent it copies.
+  - `update` pins the entity's own row when it adds, moves or clears a foreign key that a BelongsTo or OwnedBy relationship covers, and each new BelongsTo parent it copies. A foreign key no relationship covers, such as a standalone `ForeignKey` or a polymorphic foreign key whose new type no relationship covers, is written without this pin.
   - `delete` of an entity with relationships pins the entity's own row and requires it to still exist. It pins each child whose foreign key it clears to still reference the entity.
   - `JoinTable.create` pins both linked entities.
 
   With `referentialIntegrityCheck: false`, a pinned parent may still be deleted before the commit, as the option never requires it to exist. A change to it still fails the write.
 
-  The failure is a `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, as the library's other concurrent-change failures are, with a message such as `Order with ID 'order-1' was changed by a concurrent write after it was read`. It is safe to retry: the retry reads again. No option, type or signature changes. Writes that are not pinned behave as before: an update that changes no foreign key stays last-writer-wins, and a delete of an entity with no relationships is unchanged. A row added to a partition after a write read it is not detected: a child created while its parent is deleted is left linked to the deleted parent, as before.
+  The failure is a `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, as the library's other concurrent-change failures are, with a message such as `Order with ID 'order-1' was changed by a concurrent write after it was read`. It is safe to retry: the retry reads again. No option, type or signature changes. Writes that are not pinned behave as before: an update that changes no foreign key, or only foreign keys no relationship covers, stays last-writer-wins, and a delete of an entity with no relationships is unchanged. A row added to a partition after a write read it is not detected: a child created while its parent is deleted is left linked to the deleted parent, as before.
 
   Two existing messages change. A delete without a write condition, of an entity with relationships, whose row another writer deleted between the read and the commit, used to report success (a polymorphic entity with a parent failed with `… does not exist` instead). It now fails with `Order with ID 'order-1' was deleted by a concurrent write after it was read`. And when a pin and a write condition's guard both fail on the same row, the concurrent change is reported, not a `WriteConditionFailedError`, because the guard was evaluated against a row that changed under it.
 
