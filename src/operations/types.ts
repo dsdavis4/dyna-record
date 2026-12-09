@@ -245,10 +245,7 @@ export type WithPolymorphicPairs<
  * that should not be recursed into when generating filter key paths.
  */
 export type NonRecursiveLeaf =
-  | Date
-  | unknown[]
-  | DynaRecord
-  | ((...args: never[]) => unknown);
+  Date | unknown[] | DynaRecord | ((...args: never[]) => unknown);
 
 /**
  * Maximum recursion depth for {@link DotPathKeys}.
@@ -302,14 +299,13 @@ export type DotPathKeys<
           [K in keyof T & string]:
             | K
             | (NonNullable<T[K]> extends readonly (infer Element)[]
-                ?
-                    | `${K}[${ListIndex}]`
-                    | (DotPathKeys<
-                        Element,
-                        [...Depth, unknown]
-                      > extends infer D extends string
-                        ? `${K}[${ListIndex}].${D}`
-                        : never)
+                ? | `${K}[${ListIndex}]`
+                  | (DotPathKeys<
+                      Element,
+                      [...Depth, unknown]
+                    > extends infer D extends string
+                      ? `${K}[${ListIndex}].${D}`
+                      : never)
                 : DotPathKeys<T[K], [...Depth, unknown]> extends infer D extends
                       string
                   ? `${K}.${D}`

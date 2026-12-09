@@ -384,12 +384,7 @@ export type Assert<T extends true> = T;
  * attribute type.
  */
 export type DynamoScalarValue =
-  | string
-  | number
-  | bigint
-  | boolean
-  | null
-  | Uint8Array;
+  string | number | bigint | boolean | null | Uint8Array;
 
 /**
  * Holds {@link DynamoScalarValue} within the SDK's own scalar union, so a type

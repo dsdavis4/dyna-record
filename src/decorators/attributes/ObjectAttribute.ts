@@ -28,8 +28,9 @@ import { objectSchemaToZod, objectSchemaToZodPartial } from "./fieldZod.js";
  * public readonly address: InferObjectSchema<typeof addressSchema>;
  * ```
  */
-export interface ObjectAttributeOptions<S extends ObjectSchema>
-  extends NonNullAttributeOptions {
+export interface ObjectAttributeOptions<
+  S extends ObjectSchema
+> extends NonNullAttributeOptions {
   /**
    * The {@link ObjectSchema} defining the structure of the object attribute.
    *

@@ -26,16 +26,16 @@ export type CapitalizeFirst<T extends string> =
  * - Map Date attributes to ISO strings
  */
 export type MockTableEntityTableItem<T extends MockTable> = {
-  [K in keyof T as T[K] extends
-    | ((...args: never[]) => unknown)
-    | DynaRecord
-    | DynaRecord[]
-    ? never
-    : K extends "pk"
-      ? "PK"
-      : K extends "sk"
-        ? "SK"
-        : CapitalizeFirst<string & K>]: T[K] extends IdAttribute
+  [
+    K in keyof T as T[K] extends
+      ((...args: never[]) => unknown) | DynaRecord | DynaRecord[]
+      ? never
+      : K extends "pk"
+        ? "PK"
+        : K extends "sk"
+          ? "SK"
+          : CapitalizeFirst<string & K>
+  ]: T[K] extends IdAttribute
     ? string
     : T[K] extends ForeignKey
       ? string
@@ -58,12 +58,12 @@ export type MockTableEntityTableItem<T extends MockTable> = {
  * - Map Date attributes to ISO strings
  */
 export type OtherTableEntityTableItem<T> = {
-  [K in keyof T as T[K] extends
-    | ((...args: never[]) => unknown)
-    | DynaRecord
-    | DynaRecord[]
-    ? never
-    : K]: T[K] extends IdAttribute
+  [
+    K in keyof T as T[K] extends
+      ((...args: never[]) => unknown) | DynaRecord | DynaRecord[]
+      ? never
+      : K
+  ]: T[K] extends IdAttribute
     ? string
     : T[K] extends PartitionKey
       ? string

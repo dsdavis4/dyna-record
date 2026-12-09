@@ -1,3 +1,21 @@
+## 4.1.2 - 2026-12-08
+
+> **No change to how the library behaves.** A correction to the 3.6.1 entry, a new migration guide, CI on current GitHub Actions with Node 26 tested, and updated development tooling.
+
+### Fixed
+
+- **The 3.6.1 entry overstated when `update` pins the entity's own row.** It said `update` pins its row whenever it adds, moves or clears a foreign key. The pin applies only when a BelongsTo or OwnedBy relationship covers the foreign key: an update that changes a foreign key no relationship covers, such as a standalone `ForeignKey`, reads no links and is written without the pin, last writer wins. The library has always behaved this way, and the 3.6.1 entry now says so.
+
+### Documentation
+
+- **Upgrade and backfill procedures move from the README to [MIGRATING.md](MIGRATING.md):** adopting a polymorphic foreign key over existing data, adopting vector search on an existing table, and migrating from 2.x. Their content is unchanged. The README keeps a short note wherever the library behaves differently on old data, and links to the guide.
+
+### Changed
+
+- **CI tests Node 26** as well as 22 and 24. Node 22.12 remains the minimum supported version.
+- **CI uses the current release of every GitHub Action, pinned to its commit SHA** with the version in a comment, so a moved or compromised tag cannot change what CI runs, and no job runs on the deprecated Node 20 action runtime. Dependabot opens a weekly PR that bumps the pins. The publish job creates its GitHub release with the `gh` CLI in place of the archived `actions/create-release`, and reads the package version with `node` in place of `npm-get-version-action`. The release keeps its tag, name and target.
+- **Development tooling updated** within its ranges, with `globals` moving to 17. The AWS SDK packages resolve to their newest versions within the published ranges in the lockfile, and the ranges are unchanged.
+
 ## 4.1.1 - 2026-12-08
 
 > **Development dependencies only: nothing in the published package changes.** The test runner moves to vitest 5, which clears the critical and most of the moderate `npm audit` findings.
@@ -314,13 +332,13 @@
   Each write now pins, in its transaction, the rows it was built from to the `updatedAt` each was stored with when read, and fails as a concurrent change when one of them changed:
 
   - `create` pins each BelongsTo parent it copies.
-  - `update` pins the entity's own row when it adds, moves or clears a foreign key, and each new BelongsTo parent it copies.
+  - `update` pins the entity's own row when it adds, moves or clears a foreign key that a BelongsTo or OwnedBy relationship covers, and each new BelongsTo parent it copies. A foreign key no relationship covers, such as a standalone `ForeignKey` or a polymorphic foreign key whose new type no relationship covers, is written without this pin.
   - `delete` of an entity with relationships pins the entity's own row and requires it to still exist. It pins each child whose foreign key it clears to still reference the entity.
   - `JoinTable.create` pins both linked entities.
 
   With `referentialIntegrityCheck: false`, a pinned parent may still be deleted before the commit, as the option never requires it to exist. A change to it still fails the write.
 
-  The failure is a `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, as the library's other concurrent-change failures are, with a message such as `Order with ID 'order-1' was changed by a concurrent write after it was read`. It is safe to retry: the retry reads again. No option, type or signature changes. Writes that are not pinned behave as before: an update that changes no foreign key stays last-writer-wins, and a delete of an entity with no relationships is unchanged. A row added to a partition after a write read it is not detected: a child created while its parent is deleted is left linked to the deleted parent, as before.
+  The failure is a `ConditionalCheckFailedError` inside `TransactionWriteFailedError`, as the library's other concurrent-change failures are, with a message such as `Order with ID 'order-1' was changed by a concurrent write after it was read`. It is safe to retry: the retry reads again. No option, type or signature changes. Writes that are not pinned behave as before: an update that changes no foreign key, or only foreign keys no relationship covers, stays last-writer-wins, and a delete of an entity with no relationships is unchanged. A row added to a partition after a write read it is not detected: a child created while its parent is deleted is left linked to the deleted parent, as before.
 
   Two existing messages change. A delete without a write condition, of an entity with relationships, whose row another writer deleted between the read and the commit, used to report success (a polymorphic entity with a parent failed with `… does not exist` instead). It now fails with `Order with ID 'order-1' was deleted by a concurrent write after it was read`. And when a pin and a write condition's guard both fail on the same row, the concurrent change is reported, not a `WriteConditionFailedError`, because the guard was evaluated against a row that changed under it.
 
@@ -823,7 +841,7 @@ A filter or key condition on an attribute or object field whose name has the pro
 
 ## 3.0.0 - 2026-09-16
 
-> **Major release: per-index vector attributes and explicit membership.** The version is major because previously-valid vector search declarations no longer compile or initialize: the per-call `vectorIndex()` static is removed in favor of a single `vectorIndexes({...})` declaration per table, every index must declare its own unique `vectorAttribute` and its complete `members` list, and the pre-3.0 shared-attribute model — where all of a table's indexes derived overlapping membership over one `__dyna_vector` attribute — is gone, and the entity-anchored `Parent.search(...)` surface is removed in favor of searching the index construct. **The DynamoDB side is not breaking**: an existing index migrated with `vectorAttribute: "__dyna_vector"` keeps its exact provisioning contract — no re-provision, no data migration (its `fingerprint` changes format once; see below). The migration is mechanical; the README's [Migrating from 2.x](README.md#migrating-from-2x) section is the complete guide. Tables without vector indexes upgrade with no source changes.
+> **Major release: per-index vector attributes and explicit membership.** The version is major because previously-valid vector search declarations no longer compile or initialize: the per-call `vectorIndex()` static is removed in favor of a single `vectorIndexes({...})` declaration per table, every index must declare its own unique `vectorAttribute` and its complete `members` list, and the pre-3.0 shared-attribute model — where all of a table's indexes derived overlapping membership over one `__dyna_vector` attribute — is gone, and the entity-anchored `Parent.search(...)` surface is removed in favor of searching the index construct. **The DynamoDB side is not breaking**: an existing index migrated with `vectorAttribute: "__dyna_vector"` keeps its exact provisioning contract — no re-provision, no data migration (its `fingerprint` changes format once; see below). The migration is mechanical; [Migrating from 2.x](MIGRATING.md#migrating-from-2x-300) is the complete guide. Tables without vector indexes upgrade with no source changes.
 
 ### Added
 

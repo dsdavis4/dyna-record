@@ -23,14 +23,14 @@ const mockSend = vi.fn();
 vi.mock("@aws-sdk/lib-dynamodb", () => {
   return {
     DynamoDBDocumentClient: {
-      from: vi.fn().mockImplementation(
-        (): Pick<DynamoDBDocumentClient, "send"> => ({
+      from: vi
+        .fn()
+        .mockImplementation((): Pick<DynamoDBDocumentClient, "send"> => ({
           send: vi.fn().mockImplementation(async command => {
             mockSend(command);
             return await Promise.resolve({});
           })
-        })
-      )
+        }))
     },
     TransactWriteCommand: vi.fn().mockImplementation(function () {
       return { name: "TransactWriteCommand" };

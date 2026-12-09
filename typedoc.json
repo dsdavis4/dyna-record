@@ -4,5 +4,6 @@
   "entryPointStrategy": "resolve",
   "out": "./docs",
   "plugin": ["typedoc-plugin-missing-exports"],
-  "excludeExternals": true
+  "excludeExternals": true,
+  "projectDocuments": ["MIGRATING.md"]
 }

@@ -574,10 +574,7 @@ export type AndOrFilter = FilterParams & OrFilter;
  * name it, and a typo cannot reach a caller.
  */
 export type FilterContext =
-  | "query filters"
-  | "search filters"
-  | "key conditions"
-  | "write conditions";
+  "query filters" | "search filters" | "key conditions" | "write conditions";
 
 /**
  * Declares the filter vocabulary a context supports. The

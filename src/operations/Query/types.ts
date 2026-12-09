@@ -176,8 +176,7 @@ export type QueryResult<T extends DynaRecord> = QueryResults<T>[number];
  * When querying an index, this can be any key on the table, but must be the keys for that index
  */
 export type EntityQueryKeyConditions<T extends DynaRecord = DynaRecord> =
-  | EntityKeyConditions<T>
-  | IndexKeyConditions<T>;
+  EntityKeyConditions<T> | IndexKeyConditions<T>;
 
 // ─── Typed Query Filter Types ───────────────────────────────────────────────
 
@@ -194,8 +193,7 @@ export type EntityQueryKeyConditions<T extends DynaRecord = DynaRecord> =
  * `Customer | Order | PaymentMethod | ContactInformation`
  */
 export type PartitionEntities<T extends DynaRecord> =
-  | T
-  | RelationshipEntities<T>;
+  T | RelationshipEntities<T>;
 
 /**
  * Union of entity name string literals for the entity and its related entities.
@@ -245,11 +243,10 @@ export type QueryFilterValue<V> = FilterConditionFor<
 export type QueryKeyConditionValue<V> = [KeyConditionDeclaredValue<V>] extends [
   FilterValue
 ]
-  ?
-      | KeyConditionDeclaredValue<V>
-      | BeginsWithConditionFor<KeyConditionDeclaredValue<V>>
-      | SingleComparisonConditionFor<KeyConditionDeclaredValue<V>>
-      | BetweenConditionFor<KeyConditionDeclaredValue<V>>
+  ? | KeyConditionDeclaredValue<V>
+    | BeginsWithConditionFor<KeyConditionDeclaredValue<V>>
+    | SingleComparisonConditionFor<KeyConditionDeclaredValue<V>>
+    | BetweenConditionFor<KeyConditionDeclaredValue<V>>
   : SortKeyCondition;
 
 /**
@@ -568,8 +565,7 @@ export type TypedSortKeyCondition<T extends DynaRecord> =
  * @template T - The entity type being queried.
  */
 type SortKeyValueFor<T extends DynaRecord> =
-  | PartitionEntityNames<T>
-  | `${PartitionEntityNames<T>}${string}`;
+  PartitionEntityNames<T> | `${PartitionEntityNames<T>}${string}`;
 
 /**
  * Extracts entity names from a typed sort key condition for return type narrowing.

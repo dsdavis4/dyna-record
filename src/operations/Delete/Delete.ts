@@ -568,8 +568,7 @@ class Delete<T extends DynaRecord> extends OperationBase<T> {
       .forEach(relMeta => {
         if (isKeyOfObject(item, relMeta.foreignKey)) {
           const foreignKeyValue = item[relMeta.foreignKey] as
-            | string
-            | undefined;
+            string | undefined;
           if (foreignKeyValue === undefined) return;
 
           const belongsToLinksKeys = buildBelongsToLinkKey(

@@ -143,8 +143,7 @@ export interface CompiledHasManyGuard extends CompiledTargetGuardBase {
  *
  * @property {string} id - The partner's id
  */
-export interface CompiledHasAndBelongsToManyGuard
-  extends CompiledTargetGuardBase {
+export interface CompiledHasAndBelongsToManyGuard extends CompiledTargetGuardBase {
   kind: "hasAndBelongsToMany";
   id: string;
 }

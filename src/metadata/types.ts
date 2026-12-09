@@ -124,13 +124,7 @@ export interface Serializers {
  * attribute's logical type.
  */
 export type AttributeKind =
-  | "string"
-  | "number"
-  | "boolean"
-  | "date"
-  | "enum"
-  | "object"
-  | "foreignKey";
+  "string" | "number" | "boolean" | "date" | "enum" | "object" | "foreignKey";
 
 /**
  * Defines the options for configuring attribute metadata within the ORM system. This interface specifies the settings used to describe and manage an attribute's representation and behavior in both the entity model and the underlying database schema, particularly focusing on attributes' names, aliases, nullability, and serialization strategies.
@@ -219,8 +213,7 @@ export type BelongsToOrOwnedByRelationship =
  * `resolveRelationshipTarget`).
  */
 export type SingleTargetBelongsToOrOwnedBy =
-  | BelongsToRelationship
-  | OwnedByRelationship;
+  BelongsToRelationship | OwnedByRelationship;
 
 /**
  * Attribute metadata for foreign key attributes where {@link AttributeMetadata.foreignKeyTarget} is guaranteed.
@@ -250,8 +243,7 @@ export interface PolymorphicParentReference {
  * {@link AttributeMetadata.foreignKeyTargets} and
  * {@link AttributeMetadata.typeField} are guaranteed.
  */
-export interface PolymorphicForeignKeyAttributeMetadata
-  extends AttributeMetadata {
+export interface PolymorphicForeignKeyAttributeMetadata extends AttributeMetadata {
   foreignKeyTargets: NonNullable<AttributeMetadata["foreignKeyTargets"]>;
   typeField: NonNullable<AttributeMetadata["typeField"]>;
 }

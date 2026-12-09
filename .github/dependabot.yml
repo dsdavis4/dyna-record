@@ -1,0 +1,14 @@
+# Keeps the SHA-pinned GitHub Actions current. Each update bumps the commit
+# SHA and its trailing version comment together, grouped into one weekly PR.
+# A Dependabot PR does not bump package.json, so the check-version job fails
+# on it until the update rides along with a release.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
