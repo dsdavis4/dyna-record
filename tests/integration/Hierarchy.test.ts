@@ -35,7 +35,9 @@ const mockedTransactWriteCommand = vi.mocked(TransactWriteCommand);
 const mockSend = vi.fn();
 
 vi.mock("@aws-sdk/client-dynamodb", () => ({
-  DynamoDBClient: vi.fn().mockImplementation(() => ({ key: "mock" }))
+  DynamoDBClient: vi.fn().mockImplementation(function () {
+    return { key: "mock" };
+  })
 }));
 
 vi.mock("@aws-sdk/lib-dynamodb", () => ({
@@ -48,9 +50,9 @@ vi.mock("@aws-sdk/lib-dynamodb", () => ({
         )
     }))
   },
-  TransactWriteCommand: vi
-    .fn()
-    .mockImplementation(() => ({ name: "TransactWriteCommand" })),
+  TransactWriteCommand: vi.fn().mockImplementation(function () {
+    return { name: "TransactWriteCommand" };
+  }),
   SearchVectorsCommand: vi.fn(),
   GetCommand: vi.fn(),
   QueryCommand: vi.fn(),

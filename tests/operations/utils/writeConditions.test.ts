@@ -65,7 +65,7 @@ import {
 
 vi.mock("@aws-sdk/lib-dynamodb", () => {
   return {
-    TransactWriteCommand: vi.fn().mockImplementation(input => {
+    TransactWriteCommand: vi.fn().mockImplementation(function (input) {
       return { name: "TransactWriteCommand", input };
     })
   };

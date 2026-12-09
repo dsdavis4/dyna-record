@@ -6,7 +6,7 @@ const mockSend = vi.fn();
 
 vi.mock("@aws-sdk/lib-dynamodb", () => {
   return {
-    TransactGetCommand: vi.fn().mockImplementation(input => {
+    TransactGetCommand: vi.fn().mockImplementation(function (input) {
       return { name: "TransactGetCommand", input };
     })
   };

@@ -38,7 +38,7 @@ const mockSearchVectors = vi.fn();
 
 vi.mock("@aws-sdk/client-dynamodb", () => {
   return {
-    DynamoDBClient: vi.fn().mockImplementation(() => {
+    DynamoDBClient: vi.fn().mockImplementation(function () {
       return { key: "MockDynamoDBClient" };
     })
   };
@@ -58,16 +58,16 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
         };
       })
     },
-    SearchVectorsCommand: vi.fn().mockImplementation(() => {
+    SearchVectorsCommand: vi.fn().mockImplementation(function () {
       return { name: "SearchVectorsCommand" };
     }),
-    GetCommand: vi.fn().mockImplementation(() => {
+    GetCommand: vi.fn().mockImplementation(function () {
       return { name: "GetCommand" };
     }),
-    QueryCommand: vi.fn().mockImplementation(() => {
+    QueryCommand: vi.fn().mockImplementation(function () {
       return { name: "QueryCommand" };
     }),
-    TransactWriteCommand: vi.fn().mockImplementation(() => {
+    TransactWriteCommand: vi.fn().mockImplementation(function () {
       return { name: "TransactWriteCommand" };
     })
   };

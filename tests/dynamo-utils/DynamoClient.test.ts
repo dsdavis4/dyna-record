@@ -13,13 +13,13 @@ const mockedTransactWriteCommand = vi.mocked(TransactWriteCommand);
 
 vi.mock("@aws-sdk/lib-dynamodb", () => {
   return {
-    QueryCommand: vi.fn().mockImplementation(input => {
+    QueryCommand: vi.fn().mockImplementation(function (input) {
       return { name: "QueryCommand", input };
     }),
-    SearchVectorsCommand: vi.fn().mockImplementation(input => {
+    SearchVectorsCommand: vi.fn().mockImplementation(function (input) {
       return { name: "SearchVectorsCommand", input };
     }),
-    TransactWriteCommand: vi.fn().mockImplementation(input => {
+    TransactWriteCommand: vi.fn().mockImplementation(function (input) {
       return { name: "TransactWriteCommand", input };
     })
   };

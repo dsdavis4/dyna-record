@@ -11,7 +11,7 @@ import {
 
 vi.mock("@aws-sdk/client-dynamodb", () => {
   return {
-    DynamoDBClient: vi.fn().mockImplementation(config => {
+    DynamoDBClient: vi.fn().mockImplementation(function (config) {
       return { key: "MockDynamoDBClient", config };
     })
   };

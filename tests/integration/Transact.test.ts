@@ -62,12 +62,14 @@ const mockedGenerateId = vi.mocked(generateId);
 
 vi.mock("@aws-sdk/client-dynamodb", () => {
   return {
-    TransactionCanceledException: vi.fn().mockImplementation((...params) => {
+    TransactionCanceledException: vi.fn().mockImplementation(function (
+      ...params
+    ) {
       const obj = Object.create(TransactionCanceledException.prototype);
       Object.assign(obj, ...params);
       return obj;
     }),
-    DynamoDBClient: vi.fn().mockImplementation(() => {
+    DynamoDBClient: vi.fn().mockImplementation(function () {
       return { key: "MockDynamoDBClient" };
     })
   };
@@ -98,13 +100,13 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
     },
     // Each command carries its input, so the calls to send record every
     // command in order with exactly what it sent
-    QueryCommand: vi.fn().mockImplementation(input => {
+    QueryCommand: vi.fn().mockImplementation(function (input) {
       return { name: "QueryCommand", input };
     }),
-    TransactGetCommand: vi.fn().mockImplementation(input => {
+    TransactGetCommand: vi.fn().mockImplementation(function (input) {
       return { name: "TransactGetCommand", input };
     }),
-    TransactWriteCommand: vi.fn().mockImplementation(input => {
+    TransactWriteCommand: vi.fn().mockImplementation(function (input) {
       return { name: "TransactWriteCommand", input };
     })
   };

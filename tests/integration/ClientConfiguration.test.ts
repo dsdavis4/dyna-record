@@ -13,7 +13,7 @@ const mockDefaultSend = vi.fn();
 
 vi.mock("@aws-sdk/client-dynamodb", () => {
   return {
-    DynamoDBClient: vi.fn().mockImplementation(config => {
+    DynamoDBClient: vi.fn().mockImplementation(function (config) {
       return { key: "MockDynamoDBClient", config };
     })
   };
@@ -31,7 +31,7 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
         };
       })
     },
-    GetCommand: vi.fn().mockImplementation(input => {
+    GetCommand: vi.fn().mockImplementation(function (input) {
       return { name: "GetCommand", input };
     })
   };

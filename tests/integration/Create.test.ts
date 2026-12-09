@@ -105,12 +105,14 @@ const mockedGenerateId = vi.mocked(generateId);
 
 vi.mock("@aws-sdk/client-dynamodb", () => {
   return {
-    TransactionCanceledException: vi.fn().mockImplementation((...params) => {
+    TransactionCanceledException: vi.fn().mockImplementation(function (
+      ...params
+    ) {
       const obj = Object.create(TransactionCanceledException.prototype);
       Object.assign(obj, ...params);
       return obj;
     }),
-    DynamoDBClient: vi.fn().mockImplementation(() => {
+    DynamoDBClient: vi.fn().mockImplementation(function () {
       return { key: "MockDynamoDBClient" };
     })
   };
@@ -136,10 +138,10 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
       })
     },
 
-    TransactWriteCommand: vi.fn().mockImplementation(() => {
+    TransactWriteCommand: vi.fn().mockImplementation(function () {
       return { name: "TransactWriteCommand" };
     }),
-    TransactGetCommand: vi.fn().mockImplementation(() => {
+    TransactGetCommand: vi.fn().mockImplementation(function () {
       return { name: "TransactGetCommand" };
     })
   };

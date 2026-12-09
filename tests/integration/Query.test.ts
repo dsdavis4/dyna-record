@@ -55,7 +55,7 @@ const mockedQueryCommand = vi.mocked(QueryCommand);
 
 vi.mock("@aws-sdk/client-dynamodb", () => {
   return {
-    DynamoDBClient: vi.fn().mockImplementation(() => {
+    DynamoDBClient: vi.fn().mockImplementation(function () {
       return { key: "MockDynamoDBClient" };
     })
   };
@@ -75,7 +75,7 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
         };
       })
     },
-    QueryCommand: vi.fn().mockImplementation(() => {
+    QueryCommand: vi.fn().mockImplementation(function () {
       return { name: "QueryCommand" };
     })
   };
