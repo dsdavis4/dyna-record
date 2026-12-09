@@ -24,9 +24,9 @@ jobs:
     needs: [if-merged]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
@@ -38,20 +38,18 @@ jobs:
 
       - run: npm run build
 
-      - name: get-npm-version
+      - name: Get package version
         id: package-version
-        uses: martinbeentjes/npm-get-version-action@v1.3.1
+        run: echo "current-version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
+      # The version and token reach the script only through env, never through
+      # a ${{ }} expression inside run:, so package.json text is never parsed as
+      # shell in a job that can publish
       - name: Create Release
-        uses: actions/create-release@v1
-        id: create-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          commitish: ${{github.ref_name }}
-          tag_name: ${{ steps.package-version.outputs.current-version}}
-          release_name: Release ${{ steps.package-version.outputs.current-version}}
-          draft: false
-          prerelease: false
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.package-version.outputs.current-version }}
+        run: gh release create "$VERSION" --target main --title "Release $VERSION" --notes ""
 
       - run: npm publish --provenance --access public
