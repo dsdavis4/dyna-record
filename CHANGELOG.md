@@ -1,10 +1,14 @@
 ## 4.1.2 - 2026-12-08
 
-> **No change to how the library behaves.** A correction to the 3.6.1 entry, CI on current GitHub Actions with Node 26 tested, and updated development tooling.
+> **No change to how the library behaves.** A correction to the 3.6.1 entry, a new migration guide, CI on current GitHub Actions with Node 26 tested, and updated development tooling.
 
 ### Fixed
 
 - **The 3.6.1 entry overstated when `update` pins the entity's own row.** It said `update` pins its row whenever it adds, moves or clears a foreign key. The pin applies only when a BelongsTo or OwnedBy relationship covers the foreign key: an update that changes a foreign key no relationship covers, such as a standalone `ForeignKey`, reads no links and is written without the pin, last writer wins. The library has always behaved this way, and the 3.6.1 entry now says so.
+
+### Documentation
+
+- **Upgrade and backfill procedures move from the README to [MIGRATING.md](MIGRATING.md):** adopting a polymorphic foreign key over existing data, adopting vector search on an existing table, and migrating from 2.x. Their content is unchanged. The README keeps a short note wherever the library behaves differently on old data, and links to the guide.
 
 ### Changed
 
@@ -837,7 +841,7 @@ A filter or key condition on an attribute or object field whose name has the pro
 
 ## 3.0.0 - 2026-09-16
 
-> **Major release: per-index vector attributes and explicit membership.** The version is major because previously-valid vector search declarations no longer compile or initialize: the per-call `vectorIndex()` static is removed in favor of a single `vectorIndexes({...})` declaration per table, every index must declare its own unique `vectorAttribute` and its complete `members` list, and the pre-3.0 shared-attribute model — where all of a table's indexes derived overlapping membership over one `__dyna_vector` attribute — is gone, and the entity-anchored `Parent.search(...)` surface is removed in favor of searching the index construct. **The DynamoDB side is not breaking**: an existing index migrated with `vectorAttribute: "__dyna_vector"` keeps its exact provisioning contract — no re-provision, no data migration (its `fingerprint` changes format once; see below). The migration is mechanical; the README's [Migrating from 2.x](README.md#migrating-from-2x) section is the complete guide. Tables without vector indexes upgrade with no source changes.
+> **Major release: per-index vector attributes and explicit membership.** The version is major because previously-valid vector search declarations no longer compile or initialize: the per-call `vectorIndex()` static is removed in favor of a single `vectorIndexes({...})` declaration per table, every index must declare its own unique `vectorAttribute` and its complete `members` list, and the pre-3.0 shared-attribute model — where all of a table's indexes derived overlapping membership over one `__dyna_vector` attribute — is gone, and the entity-anchored `Parent.search(...)` surface is removed in favor of searching the index construct. **The DynamoDB side is not breaking**: an existing index migrated with `vectorAttribute: "__dyna_vector"` keeps its exact provisioning contract — no re-provision, no data migration (its `fingerprint` changes format once; see below). The migration is mechanical; [Migrating from 2.x](MIGRATING.md#migrating-from-2x-300) is the complete guide. Tables without vector indexes upgrade with no source changes.
 
 ### Added
 

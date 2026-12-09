@@ -60,7 +60,6 @@ Note: ACID compliant according to DynamoDB [limitations](https://docs.aws.amazon
   - [Searching](#searching)
   - [Filters, scoping, and tenant isolation](#filters-scoping-and-tenant-isolation)
   - [Provisioning](#provisioning)
-  - [Migrating from 2.x](#migrating-from-2x)
   - [Permissions and networking](#permissions-and-networking)
   - [Cost model](#cost-model)
 - [Type Safety Features](#type-safety-features)
@@ -1035,14 +1034,7 @@ A polymorphic foreign key cannot scope a vector index (`scopedBy`): one scope va
 
 #### Adopting a polymorphic foreign key over existing data
 
-Rows written before a foreign key became polymorphic hold the foreign key but no type field. dyna-record resolves a polymorphic parent from the pair, so these rows need the type field before they are written again:
-
-- **Reads work.** An included parent comes back from the copy in the child's partition, and the type field reads as `undefined`.
-- **Deleting such a row leaves the parent's link behind**, because the parent it would clean up is resolved from the missing type field.
-- **Moving such a row through `update` skips removing the old parent's link** for the same reason, and a guard on its stored parent fails as having no parent.
-- **Backfilling through `update` does not work.** Setting the type field with the same foreign key counts as a move, and the transaction fails because the parent's link already exists.
-
-Backfill with a direct write instead, before the rows are updated or deleted through dyna-record. Set the type field, under its table attribute name, on every item that holds the child's attributes: the child's own row, and its link in the parent's partition. For a HasOne parent, that link's sort key is the child's type (EX: `Image`); for a HasMany or `uniDirectional` HasMany parent, it is the child's type and id (EX: `Image#<id>`).
+Rows written before a foreign key became polymorphic hold the foreign key but no type field, and dyna-record resolves a polymorphic parent from the pair. Until the type field is backfilled with a direct write, deleting or moving such a row leaves its old parent's link behind, and `update` cannot set the type field. See [Migrating](MIGRATING.md#adopting-a-polymorphic-foreign-key-over-existing-data-360) for the backfill.
 
 #### Ids shared across types
 
@@ -2922,9 +2914,9 @@ Creating or updating a searchable entity embeds the value synchronously through 
 
 - **Failure semantics:** if the provider rejects or returns the wrong dimensions, the whole write fails with `EmbeddingError` (the provider error on `cause`) — no row is ever written searchable-but-not-embedded. Error messages carry entity, attribute, model, and dimension identities only, never your text.
 - **Unchanged values skip embedding:** updates compare the incoming searchable value against the stored one (read through the pre-update fetch) and skip the provider call and the vector write when it is unchanged. Exception: entities with no relationships have no pre-update fetch to supply the stored value, so an update carrying the searchable attribute embeds unconditionally rather than forcing a new read.
-- **`forceEmbed` overrides the skip:** `update(id, { description }, { forceEmbed: true })` embeds even when the value appears unchanged. This is the affordance for indexing rows that predate searchability — loop a backfill over existing entities re-saving their own values — and for re-embedding a table after switching embedding models.
+- **`forceEmbed` overrides the skip:** `update(id, { description }, { forceEmbed: true })` embeds even when the value appears unchanged. This is how rows that predate searchability are brought into the index, and how a table is re-embedded after switching embedding models; see [Migrating](MIGRATING.md#adopting-vector-search-on-an-existing-table) for the backfill.
 - **Clearing:** setting a nullable searchable attribute to `null` (or `""`) removes the vector — the row leaves the index. Empty text never reaches your provider.
-- **Vector writes converge the row to one attribute:** on a table with several indexes, any write that touches the vector also removes the table's _other_ vector attributes from the row (a names-only no-op when they are absent). If you move an entity between indexes, existing rows keep their old attribute — still resident and billed in the old physical index — until a vector-touching write lands; re-write moved entities with `forceEmbed` to converge them immediately (see [Migrating from 2.x](#migrating-from-2x)).
+- **Vector writes converge the row to one attribute:** on a table with several indexes, any write that touches the vector also removes the table's _other_ vector attributes from the row (a names-only no-op when they are absent). If you move an entity between indexes, existing rows keep their old attribute — still resident and billed in the old physical index — until a vector-touching write lands; re-write moved entities with `forceEmbed` to converge them immediately. Two limits on that convergence: it only happens on writes that actually embed or clear (an unchanged-value update writes no vector clauses), and it only removes attributes of indexes the table _still declares_ — so drain an index's corpus before deleting its declaration, or clear the orphaned attribute with a one-off pass afterward.
 - **Latency:** the provider call bounds write latency. Measured against Bedrock Titan V2: ~320 ms p50 / ~400 ms p90 per embed — roughly 7× the DynamoDB write it accompanies. The embed runs concurrently with the operation's existing reads where possible.
 
 ### Searching
@@ -3113,20 +3105,8 @@ Notes on the contract:
 - The provider never appears in serialized metadata — only the model descriptor's name. No credentials or client configuration can leak through `metadata()`.
 - **Index configuration is immutable in DynamoDB.** Adding or removing any `@Searchable`/`@SearchFilterable` declaration affecting a live index — or changing its `vectorAttribute`, model, dimensions, or distance function — is a **destructive re-provision**: the index must be deleted and recreated, and because vectors are written at write time, the recreated index's corpus recovers only as rows are re-written. The `fingerprint` field hashes the search schema, dimensions, distance function, and vector attribute so IaC can detect that a declaration change implies replacement before it happens. Treat a fingerprint change as a signal to diff the configuration fields, never as grounds to replace an index on its own: a dyna-record release can change the fingerprint of an index whose provisioned configuration is unchanged, as 3.0.0 and 3.7.2 did.
 - **AWS creates and deletes one vector index per table at a time** (shared with GSI online indexing), and a new index backfills before it is searchable — `SearchVectors` fails during the backfill and can briefly fail after the index first reports `ACTIVE`. Provision several indexes sequentially and treat first-search failures as retryable.
-- **Adopting vector search on an existing table:** pre-existing rows have no vector and are unsearchable until their next write. dyna-record ships no backfill — re-write rows through `update` at your own pace to bring them into the index.
+- **Adopting vector search on an existing table:** pre-existing rows have no vector and are unsearchable until their next write. dyna-record ships no backfill — see [Migrating](MIGRATING.md#adopting-vector-search-on-an-existing-table) for re-writing them into the index.
 - Configuration is validated when metadata initializes (lazily, at the first operation, with the failure cached and re-thrown on every subsequent operation). Calling `MyTable.metadata()` during startup fails fast at deploy time instead of on the first live request. `metadata()` returns the whole table's metadata whether it is called on the table class or on one of its entities, so `Listing.metadata()` returns the same object as `MyTable.metadata()`.
-
-### Migrating from 2.x
-
-3.0.0 replaces the shared `__dyna_vector` attribute with a required per-index `vectorAttribute` and makes membership explicit. The migration is mechanical, with one rule that must not be broken:
-
-1. **Wrap declarations in one `vectorIndexes` call**, keyed by export name. The per-call `vectorIndex()` API is removed.
-2. **Existing indexes must set `vectorAttribute: "__dyna_vector"`** — the attribute their deployed rows already carry. Any other value is a destructive re-provision requiring a full re-embed of the corpus. With that value kept, the serialized provisioning contract is unchanged and **no re-provision and no data migration occur**.
-3. **List every index's members explicitly.** Membership is no longer derived from the scope parent's relationships, and global indexes' automatic all-searchable-entities membership no longer exists — enumerate the corpus (the zero-owner init error lists anything you miss). A 2.x searchable entity that was silently in no index now fails fast at init.
-4. **Fingerprints have a new format** — the vector attribute joined the hash inputs — so expect a one-time fingerprint diff on upgrade with no underlying config change. Tooling must not destroy or rebuild an index on a fingerprint change alone; diff the config fields.
-5. **Move every `Parent.search(...)` call to its index construct.** The entity-anchored search surface is removed: search runs through the values `vectorIndexes({...})` returned. `Organization.search(orgId, q)` becomes `orgSearchIndex.search(orgId, q)`, and `in:` now names **member entities** rather than relationship properties — `{ in: "products" }` becomes `{ in: "Product" }`. Every call site is a compile error until moved, so nothing is missed silently. Two consequences worth having: un-narrowed results are now typed as the index's full membership (the parent surface typed them from relationships, so members with no relationship on the parent — a `Review` — were returned but typed as a sibling), and a parent may now scope any number of indexes with no ambiguity.
-6. **Moving an entity between indexes does not migrate its rows.** Rows whose searchable text never changes keep their vector under the old attribute (still resident and billed in the old index) and have none under the new one — re-write each moved entity with `forceEmbed` to converge it. Two limits on that convergence: it only happens on writes that actually embed or clear (an unchanged-value update writes no vector clauses), and it only removes attributes of indexes the table _still declares_ — so drain an index's corpus before deleting its declaration, or clear the orphaned attribute with a one-off pass afterward.
-7. `vectorSearchKeys` is no longer exported; `reservedVectorAttributePrefix` and `isValidVectorAttributeName` replace it.
 
 ### Permissions and networking
 
@@ -3178,6 +3158,8 @@ Dyna-Record integrates type safety into your DynamoDB interactions, reducing run
 To enable debug logging set `process.env.DYNA_RECORD_LOGGING_ENABLED` to `"true"`. When enabled, dyna-record will log to console the dynamo operations it is performing.
 
 ## Versioning
+
+Upgrading across a major version, or adopting a feature over existing data, may need one-time steps; [MIGRATING.md](MIGRATING.md) lists them.
 
 From 3.5.0 on, dyna-record follows [semantic versioning](https://semver.org) for its runtime behavior and its public API under the policy below: a breaking change to either ships in a new major version.
 
