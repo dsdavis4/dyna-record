@@ -1,7 +1,7 @@
 import type DynaRecord from "../../DynaRecord.js";
 import type { ForeignEntityAttribute } from "../../decorators/types.js";
 import type { FilterTypes } from "../../filter-utils/index.js";
-import type { ExtractForeignKeyTarget, IsUnion } from "../../types.js";
+import type { Equals, ExtractForeignKeyTarget, IsUnion } from "../../types.js";
 import type {
   AssertDynaRecord,
   EntityFilterRecord,
@@ -376,18 +376,10 @@ export type ForeignKeyTargetGuardFor<Target extends DynaRecord> =
     : ForeignKeyTargetGuard<Target>;
 
 /**
- * Whether two entity types are the same entity. Mutual assignability, not
+ * The single-valued relationship keys of `T` whose entity is `Target`. The
+ * entities are compared by mutual assignability ({@link Equals}), not
  * identity, because an entity reached through a relationship and one reached
  * through a foreign key's type parameter are the same class written twice.
- */
-type IsSameEntity<A, B> = [A] extends [B]
-  ? [B] extends [A]
-    ? true
-    : false
-  : false;
-
-/**
- * The single-valued relationship keys of `T` whose entity is `Target`.
  *
  * @typeParam T - The entity declaring the relationships.
  * @typeParam Target - The related entity to look for.
@@ -395,7 +387,7 @@ type IsSameEntity<A, B> = [A] extends [B]
 type SingleRelationshipKeysTo<T extends DynaRecord, Target> = {
   [K in RelationshipProperties<T>]: NonNullable<T[K]> extends readonly unknown[]
     ? never
-    : IsSameEntity<NonNullable<T[K]>, Target> extends true
+    : Equals<NonNullable<T[K]>, Target> extends true
       ? K
       : never;
 }[RelationshipProperties<T>];
@@ -560,8 +552,7 @@ type RelationshipConditions<T extends DynaRecord> = {
  */
 export type WriteCondition<T extends DynaRecord> = {
   [K in keyof EntityFilterRecord<T>]?:
-    | WriteConditionValue<T, K>
-    | ForeignKeyGuardForKey<T, K>;
+    WriteConditionValue<T, K> | ForeignKeyGuardForKey<T, K>;
 } & {
   /**
    * Condition blocks on this entity's own row, combined with OR. A block names
@@ -574,7 +565,7 @@ export type WriteCondition<T extends DynaRecord> = {
  * Whether `T` declares a foreign key typed to reference `Target`.
  */
 type HasTypedForeignKeyTo<T extends DynaRecord, Target> = true extends {
-  [K in ForeignKeyKeys<T>]: IsSameEntity<ExtractForeignKeyTarget<T[K]>, Target>;
+  [K in ForeignKeyKeys<T>]: Equals<ExtractForeignKeyTarget<T[K]>, Target>;
 }[ForeignKeyKeys<T>]
   ? true
   : false;
