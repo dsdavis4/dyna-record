@@ -24,7 +24,9 @@ import {
   Warehouse,
   Photo,
   Product,
-  Showroom
+  Showroom,
+  User,
+  Discovery
 } from "./mockModels.js";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
@@ -243,6 +245,83 @@ describe("Query", () => {
 
   describe("polymorphic foreign keys", () => {
     const at = "2024-01-01T00:00:00.000Z";
+
+    it("filters on an id field with a plain value", async () => {
+      expect.assertions(2);
+
+      mockQuery.mockResolvedValueOnce({
+        Items: [
+          {
+            PK: "User#a@example.com",
+            SK: "User",
+            Id: "a@example.com",
+            Type: "User",
+            Email: "a@example.com",
+            Name: "Jane",
+            CreatedAt: "2021-09-15T04:26:31.148Z",
+            UpdatedAt: "2021-09-15T04:26:31.148Z"
+          }
+        ]
+      });
+
+      // @ts-expect-no-error: a filter on the id field takes a plain string
+      const results = await User.query("a@example.com", {
+        filter: { email: "a@example.com" }
+      });
+
+      expect(results).toEqual([
+        {
+          pk: "User#a@example.com",
+          sk: "User",
+          id: "a@example.com",
+          type: "User",
+          email: "a@example.com",
+          name: "Jane",
+          createdAt: new Date("2021-09-15T04:26:31.148Z"),
+          updatedAt: new Date("2021-09-15T04:26:31.148Z")
+        }
+      ]);
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "mock-table",
+            KeyConditionExpression: "#PK = :PK2",
+            FilterExpression: "#Email = :Email1",
+            ExpressionAttributeNames: { "#PK": "PK", "#Email": "Email" },
+            ExpressionAttributeValues: {
+              ":PK2": "User#a@example.com",
+              ":Email1": "a@example.com"
+            },
+            ConsistentRead: false
+          }
+        ]
+      ]);
+    });
+
+    it("filters on a foreign key used as the id with a plain value", async () => {
+      expect.assertions(1);
+
+      mockQuery.mockResolvedValueOnce({ Items: [] });
+
+      // @ts-expect-no-error: a filter on a foreign key id takes a plain string
+      await Discovery.query("v1", { filter: { vendorId: "v1" } });
+
+      expect(mockedQueryCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "mock-table",
+            KeyConditionExpression: "#PK = :PK2",
+            FilterExpression: "#VendorId = :VendorId1",
+            ExpressionAttributeNames: { "#PK": "PK", "#VendorId": "VendorId" },
+            ExpressionAttributeValues: {
+              ":PK2": "Discovery#v1",
+              ":VendorId1": "v1"
+            },
+            ConsistentRead: false
+          }
+        ]
+      ]);
+    });
 
     it("returns a child with its type field and its parent's copy as that parent's class", async () => {
       expect.assertions(3);

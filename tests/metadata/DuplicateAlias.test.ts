@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import type {
   ForeignKey,
+  IdAttribute as IdAttributeValue,
   InferObjectSchema,
   NullableForeignKey,
   ObjectSchema,
@@ -423,7 +424,7 @@ describe("an entity's properties must each be stored under their own table attri
 
         @IdAttribute
         @StringAttribute({ alias: "Email" })
-        public readonly email: string;
+        public readonly email: IdAttributeValue;
 
         @StringAttribute({ alias: "Email" })
         public readonly backupEmail: string;
@@ -829,6 +830,170 @@ describe("an entity's properties must each be stored under their own table attri
       }
 
       expect(() => FreshTable.metadata()).not.toThrow();
+    });
+  });
+
+  describe("the attribute an @IdAttribute marks, against the fields dyna-record manages", () => {
+    it("throws when the id field shares the default id field's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, IdAttribute } = modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: { id: { alias: "Id" } }
+      });
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @IdAttribute
+        @StringAttribute({ alias: "Id" })
+        public readonly email: IdAttributeValue;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Customer", "default field id", "Customer.email", "Id")
+      );
+    });
+
+    it("throws when the id field shares the library's default alias for id", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, IdAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @IdAttribute
+        @StringAttribute({ alias: "id" })
+        public readonly email: IdAttributeValue;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Customer", "default field id", "Customer.email", "id")
+      );
+    });
+
+    it("throws when a foreign key used as the id shares the default id field's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, IdAttribute, ForeignKeyAttribute } =
+        modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: { id: { alias: "Id" } }
+      });
+
+      @Entity
+      class Store extends FreshTable {
+        declare readonly type: "Store";
+
+        @StringAttribute({ alias: "Name" })
+        public readonly name: string;
+      }
+
+      @Entity
+      class StoreSettings extends FreshTable {
+        declare readonly type: "StoreSettings";
+
+        @IdAttribute
+        @ForeignKeyAttribute(() => Store, { alias: "Id" })
+        public readonly storeId: IdAttributeValue<ForeignKey<Store>>;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash(
+          "StoreSettings",
+          "default field id",
+          "StoreSettings.storeId",
+          "Id"
+        )
+      );
+    });
+
+    it.each([
+      ["type", "Type"],
+      ["createdAt", "CreatedAt"],
+      ["updatedAt", "UpdatedAt"]
+    ] as const)(
+      "throws when the id field is aliased to the %s default field's alias",
+      async (field, alias) => {
+        expect.assertions(1);
+        const modules = await loadFresh();
+        const { Entity, StringAttribute, IdAttribute } = modules;
+        const FreshTable = freshTable(modules, {
+          defaultFields: {
+            id: { alias: "Id" },
+            type: { alias: "Type" },
+            createdAt: { alias: "CreatedAt" },
+            updatedAt: { alias: "UpdatedAt" }
+          }
+        });
+
+        @Entity
+        class Customer extends FreshTable {
+          declare readonly type: "Customer";
+
+          @IdAttribute
+          @StringAttribute({ alias })
+          public readonly email: IdAttributeValue;
+        }
+
+        expect(() => FreshTable.metadata()).toThrow(
+          entityClash(
+            "Customer",
+            `default field ${field}`,
+            "Customer.email",
+            alias
+          )
+        );
+      }
+    );
+
+    it("throws when the id field is aliased to the partition key's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, IdAttribute } = modules;
+      const FreshTable = freshTable(modules);
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @IdAttribute
+        @StringAttribute({ alias: "PK" })
+        public readonly email: IdAttributeValue;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Customer", "Customer.email", "partition key pk", "PK")
+      );
+    });
+
+    it("throws when an attribute that is not the id field shares the default id field's alias", async () => {
+      expect.assertions(1);
+      const modules = await loadFresh();
+      const { Entity, StringAttribute, IdAttribute } = modules;
+      const FreshTable = freshTable(modules, {
+        defaultFields: { id: { alias: "Id" } }
+      });
+
+      @Entity
+      class Customer extends FreshTable {
+        declare readonly type: "Customer";
+
+        @IdAttribute
+        @StringAttribute({ alias: "Email" })
+        public readonly email: IdAttributeValue;
+
+        @StringAttribute({ alias: "Id" })
+        public readonly reference: string;
+      }
+
+      expect(() => FreshTable.metadata()).toThrow(
+        entityClash("Customer", "default field id", "Customer.reference", "Id")
+      );
     });
   });
 

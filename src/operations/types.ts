@@ -3,6 +3,7 @@ import { type DefaultFields } from "../metadata/index.js";
 import type {
   TypeFieldValue,
   ForeignKey,
+  LibraryBrandToValue,
   NullableForeignKey,
   Optional,
   PartitionKey,
@@ -50,28 +51,33 @@ export type FunctionFields<T> = {
  *
  * Each brand needs both a plain and an optional/nullable branch — a single
  * conditional fails against the optional form (EX: `Searchable | undefined`),
- * the same reason ForeignKey needs the separate NullableForeignKey branch
+ * the same reason ForeignKey needs the separate NullableForeignKey branch.
+ * The {@link IdAttribute} marker is the exception: an id field is never
+ * optional, and its payload is stripped through {@link LibraryBrandToValue} so
+ * a marked foreign key or filterable reduces to the plain value.
  */
 export type ForeignKeyToValue<T> = {
-  [K in keyof T]: T[K] extends NullableForeignKey
-    ? Optional<string>
-    : T[K] extends ForeignKey
-      ? string
-      : T[K] extends Searchable
+  [K in keyof T]: T[K] extends { readonly __idAttribute: infer U }
+    ? LibraryBrandToValue<U>
+    : T[K] extends NullableForeignKey
+      ? Optional<string>
+      : T[K] extends ForeignKey
         ? string
-        : T[K] extends Optional<Searchable>
-          ? Optional<string>
-          : T[K] extends { readonly __searchFilterable: infer U }
-            ? U
-            : T[K] extends Optional<{ readonly __searchFilterable: infer U }>
-              ? Optional<U>
-              : T[K] extends Optional<{
-                    readonly __brand: { kind: "TypeField" };
-                  }>
-                ? undefined extends T[K]
-                  ? Optional<TypeFieldValue<T[K]>>
-                  : TypeFieldValue<T[K]>
-                : T[K];
+        : T[K] extends Searchable
+          ? string
+          : T[K] extends Optional<Searchable>
+            ? Optional<string>
+            : T[K] extends { readonly __searchFilterable: infer U }
+              ? U
+              : T[K] extends Optional<{ readonly __searchFilterable: infer U }>
+                ? Optional<U>
+                : T[K] extends Optional<{
+                      readonly __brand: { kind: "TypeField" };
+                    }>
+                  ? undefined extends T[K]
+                    ? Optional<TypeFieldValue<T[K]>>
+                    : TypeFieldValue<T[K]>
+                  : T[K];
 };
 
 /**
@@ -145,6 +151,29 @@ type TypeFieldForeignKey<T, D extends keyof T> =
   }
     ? FK & keyof T
     : never;
+
+/**
+ * The properties of `T` declared as {@link IdAttribute}, the entity's id
+ * field, and the type field paired with an id field that is a polymorphic
+ * foreign key. An update never takes them: an id cannot change once the
+ * entity is created, and a polymorphic id is identified by the pair.
+ *
+ * Internal: exported for the update input types in `src`, never from the
+ * package entry point.
+ */
+export type IdAttributeKeys<T> = {
+  [K in keyof T]-?: T[K] extends { readonly __idAttribute: unknown }
+    ? K
+    : K extends TypeFieldKeys<T>
+      ? [TypeFieldForeignKey<T, K>] extends [never]
+        ? never
+        : T[TypeFieldForeignKey<T, K>] extends {
+              readonly __idAttribute: unknown;
+            }
+          ? K
+          : never
+      : never;
+}[keyof T];
 
 /**
  * Every polymorphic foreign key of `T` and its type field.

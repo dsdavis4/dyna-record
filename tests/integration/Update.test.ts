@@ -29,7 +29,7 @@ import {
   Shipment,
   Sponsor,
   type Student,
-  type User,
+  User,
   Website,
   Warehouse,
   ArrayOfObjectsEntity,
@@ -38,7 +38,7 @@ import {
   ArrayOfUnionsEntity,
   Car,
   Vendor,
-  type Discovery,
+  Discovery,
   Category,
   Accessory,
   Author,
@@ -56,7 +56,8 @@ import {
   Annotation,
   Swatch,
   Coupon,
-  Home
+  Home,
+  Thumbnail
 } from "./mockModels.js";
 import {
   type AttributeValue,
@@ -13925,6 +13926,121 @@ describe("Update", () => {
     });
   });
 
+  describe("the entity's id field", () => {
+    const userIdError = new ValidationError(
+      "User.email is User's id and cannot change: leave it out of the update"
+    );
+    const userItem = {
+      PK: "User#a@example.com",
+      SK: "User",
+      Id: "a@example.com",
+      Type: "User",
+      Email: "a@example.com",
+      Name: "Jane",
+      CreatedAt: "2023-01-01T00:00:00.000Z",
+      UpdatedAt: "2023-01-02T00:00:00.000Z"
+    };
+
+    describe("runtime backstop", () => {
+      it("rejects a static update setting the id field before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the id field cannot change; this exercises the runtime backstop
+          User.update("a@example.com", { email: "b@example.com" })
+        ).rejects.toThrow(userIdError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects an update setting the id field to its current value before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the id field cannot be set, even to its value; this exercises the runtime backstop
+          User.update("a@example.com", { email: "a@example.com", name: "Sam" })
+        ).rejects.toThrow(userIdError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects an update setting the id field to null before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the id field cannot be cleared; this exercises the runtime backstop
+          User.update("a@example.com", { email: null })
+        ).rejects.toThrow(userIdError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects an instance update setting the id field before anything is sent", async () => {
+        expect.assertions(2);
+
+        const user = User.tableItemToEntity(userItem);
+
+        await expect(
+          // @ts-expect-error: the id field cannot change; this exercises the runtime backstop
+          user.update({ email: "b@example.com" })
+        ).rejects.toThrow(userIdError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects a payload spreading an entity's id field, a compile error too, before anything is sent", async () => {
+        expect.assertions(2);
+
+        const { email, name } = User.tableItemToEntity(userItem);
+        const stored = { email, name };
+
+        await expect(
+          // @ts-expect-error: a spread carrying the id field is a compile error; this exercises the runtime backstop
+          User.update("a@example.com", { ...stored, name: "Sam" })
+        ).rejects.toThrow(userIdError);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects an update setting a foreign key used as the id before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the id field cannot change; this exercises the runtime backstop
+          Discovery.update("v1", { vendorId: "v2" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Discovery.vendorId is Discovery's id and cannot change: leave it out of the update"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects an update setting a polymorphic foreign key used as the id, with its type field, before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the id field cannot change; this exercises the runtime backstop
+          Thumbnail.update("p1", { ownerId: "s1", ownerType: "Showroom" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Thumbnail.ownerId is Thumbnail's id and cannot change: leave it out of the update"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+
+      it("rejects an update setting only the type field of a polymorphic id before anything is sent", async () => {
+        expect.assertions(2);
+
+        await expect(
+          // @ts-expect-error: the type field of a polymorphic id cannot change; this exercises the runtime backstop
+          Thumbnail.update("p1", { ownerType: "Showroom" })
+        ).rejects.toThrow(
+          new ValidationError(
+            "Thumbnail.ownerType names the parent of Thumbnail.ownerId, Thumbnail's id, and cannot change: leave it out of the update"
+          )
+        );
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe("types", () => {
     beforeAll(() => {
       // For type tests mock the operations to nothing because we are just testing for the type interface
@@ -13944,6 +14060,59 @@ describe("Update", () => {
     });
 
     describe("static method", () => {
+      describe("id fields", () => {
+        it("never takes the id field", async () => {
+          // @ts-expect-no-error: the other attributes of an entity with an id field
+          await User.update("a@example.com", { name: "Sam" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: an id field with its own table attribute cannot change
+          await User.update("a@example.com", { email: "b@example.com" }).catch(
+            () => {
+              Logger.log("Testing types");
+            }
+          );
+
+          // @ts-expect-error: a foreign key used as the id cannot change
+          await Discovery.update("v1", { vendorId: "v2" }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("never takes a polymorphic id or its type field", async () => {
+          // @ts-expect-no-error: the other attributes of an entity with a polymorphic id
+          await Thumbnail.update("p1", { url: "b.png" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await Thumbnail.update("p1", {
+            // @ts-expect-error: a polymorphic id cannot change
+            ownerId: "s1",
+            // @ts-expect-error: the type field of a polymorphic id cannot change
+            ownerType: "Showroom"
+          }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: the type field of a polymorphic id cannot change
+          await Thumbnail.update("p1", { ownerType: "Showroom" }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("takes a plain value for the id field in a write condition", async () => {
+          // @ts-expect-no-error: a condition on the id field takes a plain string
+          await User.update(
+            "a@example.com",
+            { name: "Sam" },
+            { condition: { email: "a@example.com" } }
+          ).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+      });
+
       describe("polymorphic foreign keys", () => {
         it("takes the foreign key and its type field together or not at all", async () => {
           // @ts-expect-no-error: neither is passed
@@ -14771,6 +14940,67 @@ describe("Update", () => {
     });
 
     describe("instance method", () => {
+      describe("id fields", () => {
+        it("never takes the id field", async () => {
+          // @ts-expect-no-error: the other attributes of an entity with an id field
+          await new User().update({ name: "Sam" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          const user = new User();
+
+          // @ts-expect-error: a spread carrying the id field cannot change it
+          await user.update({ ...user }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          const changes = { email: "b@example.com" };
+
+          // @ts-expect-error: a payload held in a variable cannot carry the id field
+          await user.update(changes).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: an id field with its own table attribute cannot change
+          await new User().update({ email: "b@example.com" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          // @ts-expect-error: a foreign key used as the id cannot change
+          await new Discovery().update({ vendorId: "v2" }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("never takes a polymorphic id or its type field", async () => {
+          // @ts-expect-no-error: the other attributes of an entity with a polymorphic id
+          await new Thumbnail().update({ url: "b.png" }).catch(() => {
+            Logger.log("Testing types");
+          });
+
+          await new Thumbnail()
+            // @ts-expect-error: a polymorphic id cannot change
+            .update({ ownerId: "s1", ownerType: "Showroom" })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+
+          // @ts-expect-error: the type field of a polymorphic id cannot change
+          await new Thumbnail().update({ ownerType: "Showroom" }).catch(() => {
+            Logger.log("Testing types");
+          });
+        });
+
+        it("takes a plain value for the id field in a write condition", async () => {
+          // @ts-expect-no-error: a condition on the id field takes a plain string
+          await new User()
+            .update({ name: "Sam" }, { condition: { email: "a@example.com" } })
+            .catch(() => {
+              Logger.log("Testing types");
+            });
+        });
+      });
+
       describe("polymorphic foreign keys", () => {
         it("takes the foreign key and its type field together or not at all", async () => {
           // @ts-expect-no-error: neither is passed
@@ -24397,7 +24627,7 @@ describe("Update", () => {
 
       @IdAttribute
       @ForeignKeyAttribute(() => GroupedPlan, { alias: "GroupedPlanId" })
-      public readonly groupedPlanId: ForeignKey<GroupedPlan>;
+      public readonly groupedPlanId: IdAttribute<ForeignKey<GroupedPlan>>;
 
       @DateAttribute({ alias: "AcquiredAt" })
       public readonly acquiredAt: Date;

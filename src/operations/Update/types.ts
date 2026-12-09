@@ -2,6 +2,7 @@ import type DynaRecord from "../../DynaRecord.js";
 import type { AllowNullInWholeValue } from "../../types.js";
 import type {
   EntityDefinedAttributes,
+  IdAttributeKeys,
   WithPolymorphicPairs
 } from "../types.js";
 import type { WriteCondition } from "../WriteCondition/index.js";
@@ -65,6 +66,17 @@ type AllowNullForNullable<T> = {
 };
 
 /**
+ * The entity's id field, and the type field paired with a polymorphic id, typed `never` so that no
+ * update payload can carry them. Leaving them out of the input would not do: TypeScript checks
+ * excess properties only on an object literal, and never against an empty input, so a payload
+ * spread from an entity, held in a variable, or for an entity with no other attribute would still
+ * compile.
+ *
+ * @typeParam T - The entity being updated.
+ */
+type NoIdAttributes<T> = { [K in IdAttributeKeys<T>]?: never };
+
+/**
  * Attributes of an entity to update. Not all properties are required. Setting a nullable property to null will remove the attribute from the item.
  *
  * For `@ObjectAttribute` fields, all nested fields are `Partial` — you only need to provide the
@@ -72,6 +84,12 @@ type AllowNullForNullable<T> = {
  *
  * A list is written whole, so each element of a list of objects keeps its required fields, while a
  * nullable field inside an element takes `null` and the element is stored without it.
+ *
+ * The entity's id field, the property declared as {@link IdAttribute}, is never taken: an id cannot
+ * change once the entity is created. A payload that carries it is a compile error, including one
+ * spread from an entity, and a payload that bypasses the types throws a `ValidationError` before
+ * anything is sent. When the id field is a polymorphic foreign key, its type field is never taken
+ * either.
  *
  * @typeParam T - The entity being updated.
  *
@@ -102,7 +120,8 @@ export type UpdateOptions<T extends DynaRecord> = WithPolymorphicPairs<
   T,
   Partial<AllowNullForNullable<EntityDefinedAttributes<T>>>,
   "update"
->;
+> &
+  NoIdAttributes<T>;
 
 /**
  * Options for the static and instance `update` methods ({@link DynaRecord.update}).

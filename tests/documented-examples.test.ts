@@ -16,6 +16,7 @@ import {
   HasOne,
   BelongsTo,
   HasAndBelongsToMany,
+  IdAttribute,
   Searchable
 } from "../src/decorators/index.js";
 import type {
@@ -990,6 +991,59 @@ describe("documented examples compile", () => {
       }
 
       expect(refused).toBeDefined();
+    };
+
+    expect(examples).toBeDefined();
+  });
+
+  it("README and TSDoc: @IdAttribute", () => {
+    const examples = async (): Promise<void> => {
+      // The decorator requires the IdAttribute type
+      class EmailCustomer extends DocsTable {
+        declare readonly type: "EmailCustomer";
+
+        @IdAttribute
+        @StringAttribute({ alias: "Email" })
+        public readonly email: IdAttribute;
+      }
+
+      class UntypedCustomer extends DocsTable {
+        declare readonly type: "UntypedCustomer";
+
+        // @ts-expect-error the property must be declared as IdAttribute
+        @IdAttribute
+        @StringAttribute({ alias: "Email" })
+        public readonly email: string;
+      }
+
+      // A foreign key as the id
+      class StoreSettings extends DocsTable {
+        declare readonly type: "StoreSettings";
+
+        @IdAttribute
+        @ForeignKeyAttribute(() => Store)
+        public readonly storeId: IdAttribute<ForeignKey<Store>>;
+      }
+
+      const customer = await EmailCustomer.create({
+        email: "jane@example.com"
+      });
+      const id: string = customer.id;
+      const email: string = customer.email;
+
+      await StoreSettings.create({ storeId: "store-1" });
+
+      // "A compile error, and a ValidationError at runtime"
+      await EmailCustomer.update(customer.id, {
+        // @ts-expect-error an id cannot change
+        email: "jane.smith@example.com"
+      });
+
+      // "A payload spread from an entity is a compile error too: leave the id field out"
+      // @ts-expect-error the spread carries the id field
+      await EmailCustomer.update(customer.id, { ...customer });
+
+      expect([UntypedCustomer, id, email]).toHaveLength(3);
     };
 
     expect(examples).toBeDefined();

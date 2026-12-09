@@ -9,7 +9,8 @@ import type {
   ForeignKey,
   NullableForeignKey,
   PolymorphicTargetClasses,
-  PolymorphicTargets
+  PolymorphicTargets,
+  WithoutIdAttribute
 } from "../../types.js";
 import type { AttributeDecoratorContext, AttributeOptions } from "../types.js";
 
@@ -116,7 +117,7 @@ type DeclaresExactTargets<
   Nullable
 > = FK extends keyof T
   ? Equals<
-      T[FK],
+      WithoutIdAttribute<T[FK]>,
       // Not distributed: options left out make Nullable `boolean | undefined`,
       // which declares a required foreign key
       [Nullable] extends [true]

@@ -500,10 +500,14 @@ abstract class DynaRecord implements DynaRecordBase {
    * own row, on its related entities by relationship name, and on the rows its other foreign keys
    * reference through `target`. See {@link WriteCondition}.
    *
+   * An entity's id cannot change: the property declared as {@link IdAttribute} is never taken. A
+   * payload that carries it is a compile error, including one spread from an entity, and a payload
+   * that bypasses the types throws a {@link ValidationError} before anything is read or written.
+   *
    * @param id - The id of the entity to update
    * @param attributes - Attributes to update
    * @param options - Optional operation options: the referentialIntegrityCheck flag, forceEmbed and a write condition. See {@link UpdateOperationOptions}
-   * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema.
+   * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema or set the entity's id field.
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid, such as an `undefined` operand or a guard on a relationship whose foreign key the same update sets to `null`.
    * @throws {@link TransactionWriteFailedError} Before anything is sent, when the update's read finds a row missing: an {@link EntityNotFoundError} for the entity itself, or a {@link ForeignKeyConstraintError} for a new parent.
    * @throws {@link TransactionWriteFailedError} When DynamoDB cancels the transaction. Its `errors` hold a {@link WriteConditionFailedError} for each guarded row whose condition failed, and a subclass of {@link ConditionalCheckFailedError} naming each library check that failed: an {@link EntityNotFoundError} when the entity does not exist, a {@link ForeignKeyConstraintError} when a referenced entity does not exist, a {@link HasOneConstraintError} when a new has-one parent's link is held by a different child, an {@link OptimisticLockError} when a row the update was built from (the entity's own row when the update changes a foreign key, a new parent it copies, a relationship a guard follows, or the searchable value it embedded) was changed by a concurrent write after the update read it, including a new parent link a concurrent write put for this entity first, and a {@link RelationshipConstraintError} when a HasMany or HasAndBelongsToMany id is not related. A concurrent change is safe to retry: the retry reads again.
@@ -576,7 +580,7 @@ abstract class DynaRecord implements DynaRecordBase {
    * @param attributes - Attributes to update
    * @param options - Optional operation options: the referentialIntegrityCheck flag, forceEmbed and a write condition. See {@link UpdateOperationOptions}
    * @returns The updated instance
-   * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema.
+   * @throws {@link ValidationError} Before anything is written, when the attributes do not match the entity's schema or set the entity's id field.
    * @throws {@link FilterError} Before anything is read or written, when the write condition is invalid.
    * @throws {@link TransactionWriteFailedError} When a check fails, before anything is sent or when DynamoDB cancels the transaction; a failed condition is reported inside it as a {@link WriteConditionFailedError}, and a failed library check as the subclass of {@link ConditionalCheckFailedError} naming its outcome. See the static `update`.
    *

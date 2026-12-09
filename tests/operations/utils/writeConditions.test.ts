@@ -94,7 +94,7 @@ class Sku extends StorefrontTable {
 
   @IdAttribute
   @StringAttribute({ alias: "Code" })
-  public readonly code: string;
+  public readonly code: IdAttribute;
 
   @StringAttribute({ alias: "Name" })
   public readonly name: string;

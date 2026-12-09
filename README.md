@@ -381,6 +381,31 @@ class Student extends MyTable {
 }
 ```
 
+#### @IdAttribute
+
+By default an entity's [id](https://docs.dyna-record.com/classes/default.html#id) is a generated UUID. To use one of its attributes as the id instead, decorate it with [@IdAttribute](https://docs.dyna-record.com/functions/IdAttribute.html) and declare it with the [IdAttribute](https://docs.dyna-record.com/types/IdAttribute.html) type. Applying the decorator to a property declared without that type is a compile error.
+
+```typescript
+import { Entity, IdAttribute, StringAttribute } from "dyna-record";
+
+@Entity
+class Customer extends MyTable {
+  declare readonly type: "Customer";
+
+  @IdAttribute
+  @StringAttribute({ alias: "Email" })
+  public readonly email: IdAttribute;
+}
+
+const customer = await Customer.create({ email: "jane@example.com" });
+customer.id; // "jane@example.com"
+```
+
+- `create` takes the id field as a plain value, and the entity's `id` and keys are built from it.
+- An id cannot change once the entity is created, so `update` never takes the id field. See [An entity's id cannot change](#an-entitys-id-cannot-change).
+- A foreign key can be the id, making the child's id its parent's id. Declare it `IdAttribute<ForeignKey<Store>>`, or `IdAttribute<ForeignKey<Product | Showroom>>` for a [polymorphic foreign key](#polymorphic-relationships).
+- The id field needs its own table attribute, like any other property: an alias that is also the default `id` field's throws when metadata initializes. `create` copies its value into `id`.
+
 #### @ObjectAttribute
 
 Use `@ObjectAttribute` to define structured, typed object attributes on an entity. Objects are validated at runtime and stored as native DynamoDB Map types.
@@ -1790,6 +1815,18 @@ await Customer.update("123", {
   name: "New Name",
   address: "New Address"
 });
+```
+
+#### An entity's id cannot change
+
+An entity's id builds its keys, so it cannot change once the entity is created. When the id is an [@IdAttribute](#idattribute) property, `update` never takes that property, so the id field always equals `id`. A payload that carries it is a compile error, even set to its current value, and even when it is spread from an entity read earlier. A payload that bypasses the types, such as plain JavaScript or an `any`, throws a [ValidationError](https://docs.dyna-record.com/classes/ValidationError.html) before anything is read or written. A prepared update in a [transaction](#transactions) throws the same error when it is prepared. When the id field is a polymorphic foreign key, its type field cannot change either.
+
+```typescript
+// A compile error, and a ValidationError at runtime
+await Customer.update(customer.id, { email: "jane.smith@example.com" });
+
+// Also a compile error: the spread carries the id field. Leave it out
+await Customer.update(customer.id, { ...customer });
 ```
 
 #### Removing attributes

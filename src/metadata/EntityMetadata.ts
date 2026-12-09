@@ -451,6 +451,44 @@ class EntityMetadata {
   }
 
   /**
+   * Throws when an update sets the entity's id field, the property its
+   * `@IdAttribute` marks, or the type field paired with an id field that is a
+   * polymorphic foreign key. An id cannot change once the entity is created:
+   * the id field and the entity's `id` always hold the same value, which also
+   * builds its keys. Setting it to its current value is rejected too, so the
+   * rule does not depend on a read.
+   *
+   * The update's input type already refuses these properties; this catches a
+   * payload that bypasses the types, such as plain JavaScript or an `any`.
+   *
+   * @param attributes - The attributes passed to the update, keyed by attribute name.
+   * @throws {ValidationError} When the update sets the id field or its paired type field.
+   */
+  public assertIdFieldNotUpdated(attributes: object): void {
+    const { idField } = this;
+    if (idField === undefined) return;
+    const entityName = this.EntityClass.name;
+
+    if (this.attributeValue(attributes, idField) !== undefined) {
+      throw new ValidationError(
+        `${entityName}.${idField} is ${entityName}'s id and cannot change: leave it out of the update`
+      );
+    }
+
+    const typeField = this.polymorphicForeignKeyAttributes.find(
+      attr => attr.name === idField
+    )?.typeField;
+    if (
+      typeField !== undefined &&
+      this.attributeValue(attributes, typeField) !== undefined
+    ) {
+      throw new ValidationError(
+        `${entityName}.${typeField} names the parent of ${entityName}.${idField}, ${entityName}'s id, and cannot change: leave it out of the update`
+      );
+    }
+  }
+
+  /**
    * Validates a create's attributes: each against its schema, and each
    * polymorphic foreign key with its type field. A create and its prepared
    * form both run it, so a prepared create rejects exactly what the create
@@ -468,17 +506,18 @@ class EntityMetadata {
   }
 
   /**
-   * Validates an update's attributes: each one given against its schema, and
-   * each polymorphic foreign key with its type field. An update and its
-   * prepared forms all run it, so a prepared update rejects exactly what the
-   * update rejects, when it is prepared
+   * Validates an update's attributes: that the id field is left out, each one
+   * given against its schema, and each polymorphic foreign key with its type
+   * field. An update and its prepared forms all run it, so a prepared update
+   * rejects exactly what the update rejects, when it is prepared
    * @param attributes - The attributes passed to the update
    * @returns The entity defined attributes given, parsed
-   * @throws {ValidationError} When an attribute does not match its schema, or a polymorphic pair is not written together
+   * @throws {ValidationError} When the update sets the id field, an attribute does not match its schema, or a polymorphic pair is not written together
    */
   public parseUpdateAttributes(
     attributes: EntityAttributeValues
   ): EntityAttributeValues {
+    this.assertIdFieldNotUpdated(attributes);
     const entityAttrs = this.parseRawEntityDefinedAttributesPartial(attributes);
     this.assertPolymorphicPairs(entityAttrs, "update");
     return entityAttrs;
