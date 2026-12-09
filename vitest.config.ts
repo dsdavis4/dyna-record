@@ -1,13 +1,30 @@
+import { transform } from "esbuild";
 import { defineConfig } from "vitest/config";
 
-// Pinned to vitest 3.x: vitest 4.x (4.1.7 as of mid-2026) has a regression
-// that fails to parse TC39 Stage 3 decorators in test files, surfacing as
-// an opaque `SyntaxError: Invalid or unexpected token` for any file using
-// `@Entity`, `@Table`, `@Attribute`, etc. Track upstream:
-//   https://github.com/vitest-dev/vitest/issues
-// Test for fix by dropping a minimal decorator file into tests/ and running
-// it under the candidate vitest version; if it passes, the pin can move.
+// Vite 8 transforms TypeScript with oxc, which lowers only legacy decorators:
+// it leaves this library's TC39 Stage 3 decorators (`@Entity`, `@Table`,
+// `@StringAttribute`, ...) in place, and Node cannot run them yet, so every
+// file that declares an entity fails with `SyntaxError: Invalid or unexpected
+// token`. esbuild lowers Stage 3 decorators for any target short of `esnext`,
+// so it transforms the TypeScript here instead, at tsconfig.json's target.
 export default defineConfig({
+  oxc: false,
+  plugins: [
+    {
+      name: "lower-stage-3-decorators",
+      enforce: "pre",
+      async transform(code: string, id: string) {
+        if (!id.endsWith(".ts")) return null;
+        const result = await transform(code, {
+          loader: "ts",
+          target: "es2025",
+          sourcemap: true,
+          sourcefile: id
+        });
+        return { code: result.code, map: result.map };
+      }
+    }
+  ],
   test: {
     globals: true,
     environment: "node",
