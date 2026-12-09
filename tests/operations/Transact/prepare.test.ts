@@ -32,13 +32,13 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
         })
       )
     },
-    TransactWriteCommand: vi.fn().mockImplementation(() => {
+    TransactWriteCommand: vi.fn().mockImplementation(function () {
       return { name: "TransactWriteCommand" };
     }),
-    TransactGetCommand: vi.fn().mockImplementation(() => {
+    TransactGetCommand: vi.fn().mockImplementation(function () {
       return { name: "TransactGetCommand" };
     }),
-    QueryCommand: vi.fn().mockImplementation(() => {
+    QueryCommand: vi.fn().mockImplementation(function () {
       return { name: "QueryCommand" };
     })
   };

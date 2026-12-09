@@ -1,3 +1,12 @@
+## 4.1.1 - 2026-12-08
+
+> **Development dependencies only: nothing in the published package changes.** The test runner moves to vitest 5, which clears the critical and most of the moderate `npm audit` findings.
+
+### Changed
+
+- **vitest and `@vitest/coverage-v8` move from 3.x to 5.1.2,** which removes the two critical tinypool advisories and the moderate `@vitest/mocker`, glob and test-exclude ones. `npm audit` goes from 9 findings to 3. The 3 that remain are moderate `minimatch` advisories through typedoc, which builds the API docs: typedoc 0.28.20, the latest release, requires `minimatch ^10`, and the fix is only in 11.x. They need an attacker-controlled glob pattern, and typedoc only reads the repository's own `typedoc.json`. They clear when typedoc releases its move to `minimatch` 11 ([TypeStrong/typedoc#3150](https://github.com/TypeStrong/typedoc/issues/3150)).
+- **Tests compile TypeScript with esbuild,** a new development dependency. Vite 8 transforms TypeScript with oxc, which lowers only legacy decorators, so dyna-record's TC39 decorators reached Node untransformed. This is what had kept vitest on 3.x. The published code is still compiled by `tsc`.
+
 ## 4.1.0 - 2026-12-07
 
 > **Closes the gap that let `update` change an entity's id field.** An `@IdAttribute` property is now declared with the new `IdAttribute` type, and `update` no longer takes it, so the id field and the entity's `id` always hold the same value. Each `@IdAttribute` declaration needs its type changed, a one-line edit shown below. Nothing is stored differently, and an `update` that left the id field alone sends exactly the same command as before.
