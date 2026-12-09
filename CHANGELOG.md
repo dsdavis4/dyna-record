@@ -9,7 +9,7 @@
 ### Changed
 
 - **CI tests Node 26** as well as 22 and 24. Node 22.12 remains the minimum supported version.
-- **CI uses the current release of every GitHub Action, pinned to its commit SHA** with the version in a comment, so a moved or compromised tag cannot change what CI runs, and no job runs on the deprecated Node 20 action runtime. The publish job creates its GitHub release with the `gh` CLI in place of the archived `actions/create-release`, and reads the package version with `node` in place of `npm-get-version-action`. The release keeps its tag, name and target.
+- **CI uses the current release of every GitHub Action, pinned to its commit SHA** with the version in a comment, so a moved or compromised tag cannot change what CI runs, and no job runs on the deprecated Node 20 action runtime. Dependabot opens a weekly PR that bumps the pins. The publish job creates its GitHub release with the `gh` CLI in place of the archived `actions/create-release`, and reads the package version with `node` in place of `npm-get-version-action`. The release keeps its tag, name and target.
 - **Development tooling updated** within its ranges, with `globals` moving to 17. The AWS SDK packages resolve to their newest versions within the published ranges in the lockfile, and the ranges are unchanged.
 
 ## 4.1.1 - 2026-12-08
