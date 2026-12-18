@@ -1,4 +1,5 @@
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import { type JoinTable } from "../../relationships/index.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { EntityClass } from "../../types.js";
@@ -96,7 +97,7 @@ function HasAndBelongsToMany<
   props: HasAndBelongsToManyProps<T, K, J, L>
 ) {
   return (_value: undefined, context: ClassFieldDecoratorContext<K, T[]>) => {
-    context.addInitializer(function (this: K) {
+    registerOnce(context, function (this: K) {
       const target = getTarget();
       const { joinTable, foreignKey } = props.through();
 

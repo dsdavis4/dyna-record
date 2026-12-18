@@ -1,4 +1,5 @@
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { EntityClass, ForeignKeyProperty, Optional } from "../../types.js";
 import { type ForeignKeyTo } from "../types.js";
@@ -75,7 +76,7 @@ function HasOne<T extends DynaRecord, K extends DynaRecord>(
     _value: undefined,
     context: ClassFieldDecoratorContext<K, Optional<T>>
   ) {
-    context.addInitializer(function (this: K) {
+    registerOnce(context, function (this: K) {
       Metadata.addEntityRelationship(this.constructor.name, {
         type: "HasOne",
         propertyName: context.name as keyof DynaRecord,

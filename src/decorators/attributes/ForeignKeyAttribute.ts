@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import { isPolymorphicTargetList } from "../../metadata/utils.js";
 import type {
   EntityClass,
@@ -296,7 +297,7 @@ function ForeignKeyAttribute(
   ) {
     const attributeName = context.name.toString();
 
-    context.addInitializer(function (this: DynaRecord) {
+    registerOnce(context, function (this: DynaRecord) {
       const target = getTarget();
 
       // A polymorphic foreign key's type field is its own attribute, declared

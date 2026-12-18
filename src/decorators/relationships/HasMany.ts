@@ -1,4 +1,5 @@
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type { EntityClass, ForeignKeyProperty } from "../../types.js";
 import { type ForeignKeyTo } from "../types.js";
@@ -80,7 +81,7 @@ function HasMany<T extends DynaRecord, K extends DynaRecord>(
   props: HasManyProps<T, K>
 ) {
   return (_value: undefined, context: ClassFieldDecoratorContext<K, T[]>) => {
-    context.addInitializer(function (this: K) {
+    registerOnce(context, function (this: K) {
       const target = getTarget();
 
       if (props.uniDirectional === true) {

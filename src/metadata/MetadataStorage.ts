@@ -168,9 +168,8 @@ class MetadataStorage {
 
   /**
    * Each polymorphic foreign key's type field, keyed by entity name and then
-   * foreign key name, once init() has paired them. Every instance runs its
-   * initializers, so a foreign key registers again on each one; the pairing
-   * is kept through those registrations
+   * foreign key name, once init() has paired them. A registration of the
+   * foreign key after the pairing keeps it, so none can drop the type field
    */
   readonly #pairedTypeFields = new Map<string, Map<string, string>>();
 
@@ -187,6 +186,16 @@ class MetadataStorage {
    * name). Reconciled against attribute metadata in init()
    */
   readonly #filterableAttributes: Record<string, string[]> = {};
+
+  /**
+   * The decorator registrations already applied to each entity class. Every
+   * instance runs its class's decorator initializers, so a registration is
+   * recorded once it has succeeded and skipped on later constructions. Keyed
+   * by the class, not its name, and by each decorator use, so a subclass that
+   * redeclares a base class field still applies its own registration after
+   * the base class's
+   */
+  readonly #registrations = new WeakMap<object, WeakSet<object>>();
 
   #initialized: boolean = false;
 
@@ -320,6 +329,35 @@ class MetadataStorage {
       [tableMeta.partitionKeyAttribute.alias]: tableMeta.partitionKeyAttribute,
       [tableMeta.sortKeyAttribute.alias]: tableMeta.sortKeyAttribute
     };
+  }
+
+  /**
+   * Applies a decorator registration the first time an instance of a class
+   * runs it, and skips it on every later construction of that class. The
+   * registration is recorded only after it returns, so one that throws runs,
+   * and throws, again on the next construction
+   * @param instance - The instance being constructed
+   * @param registration - The token identifying one use of a decorator
+   * @param register - The registration, called with the instance
+   */
+  public registerOnce<T extends object>(
+    instance: T,
+    registration: object,
+    register: (this: T) => void
+  ): void {
+    const entityClass = instance.constructor;
+    if (this.#registrations.get(entityClass)?.has(registration) === true) {
+      return;
+    }
+
+    register.call(instance);
+
+    let registered = this.#registrations.get(entityClass);
+    if (registered === undefined) {
+      registered = new WeakSet();
+      this.#registrations.set(entityClass, registered);
+    }
+    registered.add(registration);
   }
 
   /**
@@ -467,8 +505,9 @@ class MetadataStorage {
   /**
    * Records a type field declared with @TypeFieldAttribute. It is paired with
    * its polymorphic foreign key and registered as an attribute at metadata
-   * initialization. Every instance runs its initializers, so a declaration
-   * already recorded is not recorded again
+   * initialization. A subclass that redeclares a base class's type field
+   * records it under the same entity again, so a declaration already recorded
+   * is not recorded again
    * @param entityName - The entity declaring the type field.
    * @param declaration - The type field's property, foreign key and alias.
    */
@@ -759,7 +798,7 @@ class MetadataStorage {
    * polymorphic foreign key, and registers it as an enum attribute of the
    * foreign key's target names, nullable when the foreign key is. The foreign
    * key's metadata is registered again, naming its type field, and keeps
-   * naming it when each new instance's initializers register it again.
+   * naming it through any later registration of the key.
    *
    * Runs first in init(), as the type fields were registered as attributes by
    * their decorators before: every later step sees them. A polymorphic
@@ -827,8 +866,7 @@ class MetadataStorage {
           typeFieldFor: foreignKey,
           alias
         });
-        // Registered again so its metadata names the type field, as every
-        // later registration by its decorator will
+        // Registered again so its metadata names the type field
         this.addEntityAttribute(entityName, {
           attributeName: foreignKey,
           kind: keyMeta.kind,
