@@ -1011,6 +1011,21 @@ describe("Update", () => {
       });
       dbOperationAssertions();
     });
+
+    test("static method - ignores keys named like inherited object properties, which validation strips", async () => {
+      expect.assertions(5);
+
+      expect(
+        await MockInformation.update("123", {
+          state: "CO",
+          // @ts-expect-error: not an attribute of the entity
+          toString: "stored",
+          // @ts-expect-error: not an attribute of the entity
+          constructor: "stored"
+        })
+      ).toBeUndefined();
+      dbOperationAssertions();
+    });
   });
 
   describe("will update an entity and remove nullable attributes", () => {
@@ -10928,6 +10943,60 @@ describe("Update", () => {
         });
         dbOperationAssertions();
       });
+
+      test("instance method - ignores keys named like inherited object properties, at the top level and inside the ObjectAttribute", async () => {
+        expect.assertions(7);
+
+        const instance = createInstance(MyClassWithAllAttributeTypes, {
+          pk: "MyClassWithAllAttributeTypes#123" as PartitionKey,
+          sk: "MyClassWithAllAttributeTypes" as SortKey,
+          id: "123",
+          type: "MyClassWithAllAttributeTypes",
+          stringAttribute: "1",
+          dateAttribute: new Date("2023-01-02"),
+          foreignKeyAttribute: "11111" as ForeignKey<Customer>,
+          boolAttribute: false,
+          numberAttribute: 9,
+          enumAttribute: "val-2",
+          objectAttribute: {
+            name: "Old",
+            email: "old@example.com",
+            tags: ["old-tag"],
+            status: "active",
+            createdDate: new Date("2023-01-01")
+          },
+          addressAttribute: {
+            street: "123 Main St",
+            city: "Springfield",
+            geo: { lat: 1, lng: 2, accuracy: "precise" as const },
+            scores: [95]
+          },
+          createdAt: new Date("2023-10-01"),
+          updatedAt: new Date("2023-10-02")
+        });
+
+        const updatedInstance = await instance.update({
+          // @ts-expect-error: not an attribute of the entity
+          constructor: "stored",
+          objectAttribute: {
+            name: "NewName",
+            email: "new@example.com",
+            // @ts-expect-error: not a field of the object attribute
+            toString: "stored"
+          }
+        });
+
+        expect(updatedInstance).toBeInstanceOf(MyClassWithAllAttributeTypes);
+        expect(Object.hasOwn(updatedInstance, "constructor")).toBe(false);
+        expect(updatedInstance.objectAttribute).toEqual({
+          name: "NewName",
+          email: "new@example.com",
+          tags: ["old-tag"],
+          status: "active",
+          createdDate: new Date("2023-01-01")
+        });
+        dbOperationAssertions();
+      });
     });
 
     describe("partial update of nullable ObjectAttribute", () => {
@@ -14062,6 +14131,18 @@ describe("Update", () => {
     });
 
     describe("static method", () => {
+      it("does not take keys named like inherited object properties", async () => {
+        // @ts-expect-error: toString is not an attribute of the entity
+        await Customer.update("123", { toString: "stored" }).catch(() => {
+          Logger.log("Testing types");
+        });
+
+        // @ts-expect-error: constructor is not an attribute of the entity
+        await Customer.update("123", { constructor: "stored" }).catch(() => {
+          Logger.log("Testing types");
+        });
+      });
+
       describe("id fields", () => {
         it("never takes the id field", async () => {
           // @ts-expect-no-error: the other attributes of an entity with an id field

@@ -19,7 +19,7 @@ export function mergePartialObjectAttributes(
   entityAttrs: AttributeMetadataStorage
 ): void {
   for (const [key, val] of Object.entries(partial)) {
-    if (!(key in entityAttrs)) {
+    if (!Object.hasOwn(entityAttrs, key)) {
       target[key] = val;
       continue;
     }
@@ -69,7 +69,7 @@ function deepMergeObject(
       continue;
     }
 
-    if (!(key in schema)) {
+    if (!Object.hasOwn(schema, key)) {
       result[key] = val;
       continue;
     }

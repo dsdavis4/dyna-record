@@ -17,7 +17,7 @@ export const entityToTableItem = (
 
   return Object.entries(entityData).reduce<DynamoTableItem>(
     (acc, [key, rawVal]) => {
-      if (key in attributesMeta) {
+      if (Object.hasOwn(attributesMeta, key)) {
         const attrMeta = attributesMeta[key];
         const { alias, serializers } = attrMeta;
         // `Partial<DynaRecord>` types only the four base fields, while real
@@ -52,7 +52,7 @@ export const tableItemToEntity = <T extends DynaRecord>(
   const tableAttributes = Metadata.getEntityTableAttributes(EntityClass.name);
 
   Object.keys(tableItem).forEach(attrName => {
-    if (attrName in tableAttributes) {
+    if (Object.hasOwn(tableAttributes, attrName)) {
       const attrMeta = tableAttributes[attrName];
       const { name: entityKey, serializers } = attrMeta;
 
