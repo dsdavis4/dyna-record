@@ -753,7 +753,7 @@ class Update<T extends DynaRecord> extends OperationBase<T> {
     const allDocumentPathOps: DocumentPathOperation[] = [];
 
     for (const [key, val] of Object.entries(updatedAttrs)) {
-      if (!(key in entityAttrs)) {
+      if (!Object.hasOwn(entityAttrs, key)) {
         regularAttrs[key] = val;
         continue;
       }

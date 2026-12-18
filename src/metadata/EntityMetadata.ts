@@ -194,6 +194,18 @@ class EntityMetadata {
   }
 
   /**
+   * Constructs the entity before a write's attributes are validated.
+   * Decorators register an entity's attributes, id field and table keys on
+   * the entity's first construction, and an entity whose module loads after
+   * metadata initialization may not have been constructed yet; validating
+   * before that would strip every attribute of its own and skip the id field
+   * check
+   */
+  private registerEntity(): void {
+    new this.EntityClass();
+  }
+
+  /**
    * The zod attributes `create` validates against: each attribute's create
    * type, which leaves no room for `null` on a nullable attribute. A
    * polymorphic foreign key and its type field keep accepting `null` here,
@@ -500,6 +512,7 @@ class EntityMetadata {
   public parseCreateAttributes(
     attributes: EntityAttributeValues
   ): EntityAttributeValues {
+    this.registerEntity();
     const entityAttrs = this.parseRawEntityDefinedAttributes(attributes);
     this.assertPolymorphicPairs(entityAttrs, "create");
     return entityAttrs;
@@ -517,6 +530,7 @@ class EntityMetadata {
   public parseUpdateAttributes(
     attributes: EntityAttributeValues
   ): EntityAttributeValues {
+    this.registerEntity();
     this.assertIdFieldNotUpdated(attributes);
     const entityAttrs = this.parseRawEntityDefinedAttributesPartial(attributes);
     this.assertPolymorphicPairs(entityAttrs, "update");

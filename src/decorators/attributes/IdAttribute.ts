@@ -63,8 +63,13 @@ function IdAttribute<T extends DynaRecord, K extends IdAttribute>(
   _value: undefined,
   context: ClassFieldDecoratorContext<T, K>
 ) {
-  return function (this: T, value: K) {
+  const registration = {};
+  const register = function (this: T): void {
     Metadata.addEntityIdField(this.constructor.name, context.name.toString());
+  };
+
+  return function (this: T, value: K) {
+    Metadata.registerOnce(this, registration, register);
     return value;
   };
 }

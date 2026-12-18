@@ -1,5 +1,6 @@
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import type {
   Optional,
   SearchFilterable as SearchFilterableBrand
@@ -78,7 +79,7 @@ function SearchFilterable<
     _value: undefined,
     context: ClassFieldDecoratorContext<T, K>
   ) {
-    context.addInitializer(function (this: T) {
+    registerOnce(context, function (this: T) {
       Metadata.addFilterableAttribute(
         this.constructor.name,
         context.name.toString()

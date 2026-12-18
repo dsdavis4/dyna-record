@@ -1,5 +1,6 @@
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import type {
   AttributeDecoratorContext,
   NonNullAttributeOptions
@@ -165,7 +166,7 @@ function ObjectAttribute<T extends DynaRecord, const S extends ObjectSchema>(
     const partialZodSchema = objectSchemaToZodPartial(schema);
     const serializers = createObjectSerializer(schema);
 
-    context.addInitializer(function (this: T) {
+    registerOnce(context, function (this: T) {
       Metadata.addEntityAttribute(this.constructor.name, {
         attributeName: context.name.toString(),
         kind: "object",

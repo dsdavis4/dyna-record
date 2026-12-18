@@ -1,3 +1,17 @@
+## 4.1.3 - 2026-12-17
+
+> **Reading rows is about 15 times faster, and three edge cases in reading and writing items are fixed.** No exports, signatures, types or error messages change, and every command sent to DynamoDB is the same apart from the fixes below.
+
+### Fixed
+
+- **The first row read for an entity whose module loaded after metadata initialization was missing that entity's own attributes.** Hydration read the entity's attribute metadata before constructing the entity, and that first construction is what registers the attributes of an entity loaded late. The entity is now constructed first, so every row, including the first, carries all of its attributes.
+- **An entity whose module loaded after metadata initialization dropped its own attributes from every `create`, or every `update`, when that was its first operation.** Validation built and kept the entity's schema before anything had constructed the entity, so the schema had none of its attributes and stripped them from every later write for the life of the process. The entity is now constructed before a write's attributes are validated. This applies to `create` and `update`, and to those writes in a transaction. An `update` of such an entity that sets its `@IdAttribute` field, which was silently dropped, is now rejected with the same `ValidationError` as for any other entity.
+- **Stored columns and entity data keys named like inherited object properties, such as `toString` or `constructor`, no longer match an attribute.** A stored `toString` column was set on the returned entity, replacing its `toString` method, and entity data with such a key produced a column named `undefined` in the item a write built. Lookups now match only the entity's registered attributes, so these keys are ignored like any other unknown key.
+
+### Changed
+
+- **Decorators register an entity's metadata once per class instead of on every construction.** The library constructs an entity for every row it returns, and each construction rebuilt every attribute's schema and replaced its stored metadata. Hydrating 1,000 rows of a 10-attribute entity drops from about 21.7 ms to 1.5 ms in a local benchmark, and short-lived allocation from about 10.7 MB to 0.8 MB. A decorator whose registration throws, such as a foreign key whose target class is not defined yet, still throws on every construction.
+
 ## 4.1.2 - 2026-12-08
 
 > **No change to how the library behaves.** A correction to the 3.6.1 entry, a new migration guide, CI on current GitHub Actions with Node 26 tested, and updated development tooling.

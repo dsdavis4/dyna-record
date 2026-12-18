@@ -146,6 +146,47 @@ describe("FindById", () => {
       expect(mockSend.mock.calls).toEqual([[{ name: "GetCommand" }]]);
     });
 
+    it("ignores stored columns named like inherited object properties", async () => {
+      expect.assertions(4);
+
+      mockGet.mockResolvedValueOnce({
+        Item: {
+          PK: "Customer#123",
+          SK: "Customer",
+          Id: "123",
+          Name: "Some Customer",
+          Address: "11 Some St",
+          Type: "Customer",
+          UpdatedAt: "2023-09-15T04:26:31.148Z",
+          toString: "stored",
+          constructor: "stored"
+        }
+      });
+
+      const result = await Customer.findById("123");
+
+      expect(result).toEqual({
+        type: "Customer",
+        pk: "Customer#123",
+        sk: "Customer",
+        id: "123",
+        name: "Some Customer",
+        address: "11 Some St",
+        updatedAt: new Date("2023-09-15T04:26:31.148Z")
+      });
+      expect(result?.toString()).toBe("[object Object]");
+      expect(mockedGetCommand.mock.calls).toEqual([
+        [
+          {
+            TableName: "mock-table",
+            Key: { PK: "Customer#123", SK: "Customer" },
+            ConsistentRead: false
+          }
+        ]
+      ]);
+      expect(mockSend.mock.calls).toEqual([[{ name: "GetCommand" }]]);
+    });
+
     it("consistentRead - will find an Entity by id and serialize it to the model", async () => {
       expect.assertions(5);
 

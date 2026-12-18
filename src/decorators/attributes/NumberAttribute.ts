@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import type { AttributeDecoratorContext, AttributeOptions } from "../types.js";
 
 /**
@@ -35,7 +36,7 @@ function NumberAttribute<
     _value: undefined,
     context: AttributeDecoratorContext<T, K, P>
   ) {
-    context.addInitializer(function (this: T) {
+    registerOnce(context, function (this: T) {
       Metadata.addEntityAttribute(this.constructor.name, {
         attributeName: context.name.toString(),
         kind: "number",

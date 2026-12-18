@@ -1,5 +1,6 @@
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import type {
   Equals,
   ForeignKey,
@@ -234,7 +235,7 @@ function TypeFieldAttribute<T extends DynaRecord, V, const FK extends string>(
   ) {
     const attributeName = context.name.toString();
 
-    context.addInitializer(function (this: T) {
+    registerOnce(context, function (this: T) {
       // Paired with its foreign key, whose targets it records, at metadata
       // initialization: the foreign key may be declared after it
       Metadata.addTypeField(this.constructor.name, {

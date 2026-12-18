@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type DynaRecord from "../../DynaRecord.js";
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import { type SortKey } from "../../types.js";
 import type { NonNullAttributeOptions } from "../types.js";
 
@@ -29,7 +30,7 @@ function SortKeyAttribute<T extends DynaRecord, K extends SortKey>(
     _value: undefined,
     context: ClassFieldDecoratorContext<T, K>
   ) {
-    context.addInitializer(function (this: T) {
+    registerOnce(context, function (this: T) {
       Metadata.addSortKeyAttribute(this, {
         attributeName: context.name.toString(),
         kind: "string",

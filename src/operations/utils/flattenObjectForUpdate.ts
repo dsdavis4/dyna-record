@@ -26,7 +26,7 @@ export function flattenObjectForUpdate(
   const ops: DocumentPathOperation[] = [];
 
   for (const [key, val] of Object.entries(partialValue)) {
-    if (!(key in schema)) continue;
+    if (!Object.hasOwn(schema, key)) continue;
     const fieldDef = schema[key];
 
     const fieldPath = [...parentPath, key];

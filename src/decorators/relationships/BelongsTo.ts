@@ -1,4 +1,5 @@
 import Metadata from "../../metadata/index.js";
+import registerOnce from "../registerOnce.js";
 import { isPolymorphicTargetList } from "../../metadata/utils.js";
 import type DynaRecord from "../../DynaRecord.js";
 import type {
@@ -123,7 +124,7 @@ function BelongsTo(
     _value: undefined,
     context: ClassFieldDecoratorContext<DynaRecord>
   ) {
-    context.addInitializer(function (this: DynaRecord) {
+    registerOnce(context, function (this: DynaRecord) {
       const target = getTarget();
       const propertyName = context.name as keyof DynaRecord;
       const foreignKey = props.foreignKey as ForeignKeyProperty;
