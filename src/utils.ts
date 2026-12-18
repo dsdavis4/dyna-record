@@ -47,9 +47,9 @@ export const tableItemToEntity = <T extends DynaRecord>(
   EntityClass: new () => T,
   tableItem: DynamoTableItem
 ): T => {
-  const tableAttributes = Metadata.getEntityTableAttributes(EntityClass.name);
-
   const entity = new EntityClass();
+
+  const tableAttributes = Metadata.getEntityTableAttributes(EntityClass.name);
 
   Object.keys(tableItem).forEach(attrName => {
     if (attrName in tableAttributes) {

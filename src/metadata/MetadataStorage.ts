@@ -197,6 +197,19 @@ class MetadataStorage {
    */
   readonly #registrations = new WeakMap<object, WeakSet<object>>();
 
+  /**
+   * Counts registration writes that change an entity's merged attribute
+   * maps: tables, entities, attributes and table keys. A cached map built at
+   * an older count is rebuilt on its next read
+   */
+  #registrationVersion = 0;
+
+  /**
+   * Each entity's merged attribute maps, as last built. See
+   * {@link getEntityAttributes}
+   */
+  readonly #attributeMaps = new Map<string, MergedAttributeMaps>();
+
   #initialized: boolean = false;
 
   /**
@@ -301,15 +314,7 @@ class MetadataStorage {
    * @returns - {@link AttributeMetadataStorage}
    */
   public getEntityAttributes(entityName: string): AttributeMetadataStorage {
-    const entityMetadata = this.getEntity(entityName);
-    const tableMeta = this.getTable(entityMetadata.tableClassName);
-
-    return {
-      ...entityMetadata.attributes,
-      ...tableMeta.defaultAttributes,
-      [tableMeta.partitionKeyAttribute.name]: tableMeta.partitionKeyAttribute,
-      [tableMeta.sortKeyAttribute.name]: tableMeta.sortKeyAttribute
-    };
+    return this.getMergedAttributeMaps(entityName).attributes;
   }
 
   /**
@@ -320,15 +325,42 @@ class MetadataStorage {
   public getEntityTableAttributes(
     entityName: string
   ): AttributeMetadataStorage {
-    const entityMetadata = this.getEntity(entityName);
-    const tableMeta = this.getTable(entityMetadata.tableClassName);
+    return this.getMergedAttributeMaps(entityName).tableAttributes;
+  }
 
-    return {
-      ...entityMetadata.tableAttributes,
-      ...tableMeta.defaultTableAttributes,
-      [tableMeta.partitionKeyAttribute.alias]: tableMeta.partitionKeyAttribute,
-      [tableMeta.sortKeyAttribute.alias]: tableMeta.sortKeyAttribute
+  /**
+   * Returns an entity's attributes merged with its table's default fields and
+   * keys, keyed by property name and by table alias. Every row read needs
+   * them, so they are built once and reused until a registration write makes
+   * them stale. They are frozen because every caller shares them
+   * @param entityName - Name of the Entity class
+   * @returns The merged maps
+   */
+  private getMergedAttributeMaps(entityName: string): MergedAttributeMaps {
+    const entityMetadata = this.getEntity(entityName);
+
+    const cached = this.#attributeMaps.get(entityName);
+    if (cached?.version === this.#registrationVersion) return cached;
+
+    const tableMeta = this.getTable(entityMetadata.tableClassName);
+    const maps: MergedAttributeMaps = {
+      version: this.#registrationVersion,
+      attributes: Object.freeze({
+        ...entityMetadata.attributes,
+        ...tableMeta.defaultAttributes,
+        [tableMeta.partitionKeyAttribute.name]: tableMeta.partitionKeyAttribute,
+        [tableMeta.sortKeyAttribute.name]: tableMeta.sortKeyAttribute
+      }),
+      tableAttributes: Object.freeze({
+        ...entityMetadata.tableAttributes,
+        ...tableMeta.defaultTableAttributes,
+        [tableMeta.partitionKeyAttribute.alias]:
+          tableMeta.partitionKeyAttribute,
+        [tableMeta.sortKeyAttribute.alias]: tableMeta.sortKeyAttribute
+      })
     };
+    this.#attributeMaps.set(entityName, maps);
+    return maps;
   }
 
   /**
@@ -367,6 +399,7 @@ class MetadataStorage {
    */
   public addTable(tableClassName: string, options: TableMetadataOptions): void {
     this.#tables[tableClassName] = new TableMetadata(options, tableClassName);
+    this.#registrationVersion++;
   }
 
   /**
@@ -382,6 +415,7 @@ class MetadataStorage {
       entityClass,
       tableClassName
     );
+    this.#registrationVersion++;
   }
 
   /**
@@ -454,6 +488,7 @@ class MetadataStorage {
             : { ...options, typeField: pairedTypeField }
         );
     entityMetadata.addAttribute(meta);
+    this.#registrationVersion++;
   }
 
   /**
@@ -556,6 +591,7 @@ class MetadataStorage {
 
     if (tableMetadata !== undefined) {
       tableMetadata.addPartitionKeyAttribute(options);
+      this.#registrationVersion++;
     }
   }
 
@@ -572,6 +608,7 @@ class MetadataStorage {
 
     if (tableMetadata !== undefined) {
       tableMetadata.addSortKeyAttribute(options);
+      this.#registrationVersion++;
     }
   }
 
@@ -1418,6 +1455,16 @@ class MetadataStorage {
 }
 
 export default MetadataStorage;
+
+/**
+ * An entity's merged attribute maps, and the registration count they were
+ * built at
+ */
+interface MergedAttributeMaps {
+  version: number;
+  attributes: AttributeMetadataStorage;
+  tableAttributes: AttributeMetadataStorage;
+}
 
 /**
  * Whether two lists hold the same entity classes, in any order.
