@@ -13,6 +13,7 @@ export default defineConfig(
       "docs/**",
       "tmp/**",
       ".debug/**",
+      "dev-docs/**",
       "eslint.config.mjs"
     ]
   },
